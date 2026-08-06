@@ -292,11 +292,12 @@ def build_template_preview(
         width: 100%;
         height: 100%;
         min-height: 100vh;
-        background: #0000FF;
+        background: transparent;
         position: relative;
         overflow: hidden;
         box-sizing: border-box;
     }}
+
     .template-preview-stage {{
         width: 100vw;
         height: 100vh;

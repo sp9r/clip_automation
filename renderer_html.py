@@ -92,7 +92,21 @@ html, body {{
     return output_png_path
 
 
-def prepare_html_captions(project: dict) -> list[dict]:
+def _map_time_to_edl(t: float, edl: list[dict]) -> float:
+    accum = 0.0
+    for seg in edl:
+        s_start = float(seg["start"])
+        s_end = float(seg["end"])
+        s_dur = s_end - s_start
+        if t < s_start:
+            return accum
+        if s_start <= t <= s_end:
+            return accum + (t - s_start)
+        accum += s_dur
+    return accum
+
+
+def prepare_html_captions(project: dict, edl: list[dict] | None = None) -> list[dict]:
     """
     プロジェクト内の全字幕を透明PNGとしてレンダリングし、
     FFmpeg overlay フィルターで使用するパラメータリストを返す。
@@ -106,8 +120,16 @@ def prepare_html_captions(project: dict) -> list[dict]:
     
     for i, caption in enumerate(project.get("captions", [])):
         text = caption["text"]
-        start = float(caption["start"])
-        end = float(caption["end"])
+        raw_start = float(caption["start"])
+        raw_end = float(caption["end"])
+        
+        if edl:
+            start = _map_time_to_edl(raw_start, edl)
+            end = _map_time_to_edl(raw_end, edl)
+        else:
+            start = raw_start
+            end = raw_end
+
         t_id = caption.get("template_id", default_template_id)
         template = templates.get(t_id, templates.get(default_template_id, {}))
         
@@ -126,6 +148,7 @@ def prepare_html_captions(project: dict) -> list[dict]:
         })
         
     return rendered_items
+
 
 
 def build_ffmpeg_html_overlay_filter(rendered_items: list[dict]) -> tuple[list[str], str]:
@@ -147,9 +170,11 @@ def build_ffmpeg_html_overlay_filter(rendered_items: list[dict]) -> tuple[list[s
         end = item["end"]
         
         filter_chains.append(
-            f"{last_v}[{in_img_idx}:v]overlay=0:0:enable='between(t,{start:.3f},{end:.3f})'{out_v}"
+            f"{last_v}[{in_img_idx}:v]overlay=0:0:eof_action=repeat:enable='between(t,{start:.3f},{end:.3f})'{out_v}"
         )
         last_v = out_v
+
+
         
     filter_complex_str = ";".join(filter_chains)
     return input_args, filter_complex_str

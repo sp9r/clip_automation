@@ -161,7 +161,8 @@ def create_clip(
             from renderer_html import prepare_html_captions, build_ffmpeg_html_overlay_filter
             
             proj = load_caption_project(caption_project_path)
-            rendered_items = prepare_html_captions(proj)
+            rendered_items = prepare_html_captions(proj, edl)
+
             if rendered_items:
                 html_inputs, html_filter_str = build_ffmpeg_html_overlay_filter(rendered_items)
                 use_html_overlay = True
@@ -194,6 +195,15 @@ def create_clip(
     filter_lines.append(f"[0:a]aselect='{select_expression}',asetpts=N/SR/TB[final_a]")
     filter_script_path.write_text("\n".join(filter_lines), encoding="utf-8")
 
+    min_start = min(item["start"] for item in edl)
+    input_seek_args = []
+    if min_start > 1.0:
+        # キーフレーム安全マージンとして min_start より少し手前からシーク
+        seek_point = max(0.0, min_start - 0.5)
+        input_seek_args = ["-ss", f"{seek_point:.6f}"]
+    else:
+        seek_point = 0.0
+
     selected_encoder = resolve_video_encoder(encoder)
     command = [
         "ffmpeg",
@@ -201,11 +211,13 @@ def create_clip(
         "-hide_banner",
         "-loglevel",
         "warning",
+        *input_seek_args,
         "-i",
         str(Path(video_path).resolve()),
         *html_inputs,
         "-filter_complex_script",
         str(filter_script_path),
+
         "-map",
         "[final_v]",
         "-map",
@@ -216,6 +228,8 @@ def create_clip(
         "-movflags",
         "+faststart",
         "-progress",
+
+
         "pipe:1",
         "-nostats",
         str(partial_path),
