@@ -62,6 +62,7 @@
 - 再開後: `h264_nvenc`、実測6.8秒。
 - 実レンダリング回帰テストを含む自動テスト: `python -m unittest discover -s tests -v`、13件成功。
 - GUI: ブラウザで完了run、6/6進捗、完成動画、SRT、字幕9件、リアルタイム字幕反映を操作確認。
+- `start_gui.bat`: `cmd.exe /d /c start_gui.bat`で実起動し、Python子プロセス、`127.0.0.1:7860`のLISTEN、HTTP 200、画面タイトルを確認。初版の日本語UTF-8バッチは`cmd.exe`で文字化けして命令が壊れたため、コンソール文言をASCIIへ修正した。確認後は全プロセスを停止し、ポートを解放済み。
 
 ## 既存長尺runの状態
 
