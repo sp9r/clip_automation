@@ -576,10 +576,27 @@ def toggle_custom_position(enabled):
     return gr.update(interactive=bool(enabled)), gr.update(interactive=bool(enabled))
 
 
+def get_installed_ollama_models():
+    default_models = ["gemma3:latest", "qwen2.5:14b"]
+    try:
+        import urllib.request
+        req = urllib.request.Request("http://localhost:11434/api/tags")
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            models = [m["name"] for m in data.get("models", [])]
+            if models:
+                return models
+    except Exception:
+        pass
+    return default_models
+
+
 initial_template_choices = _template_choices()
 initial_project_settings_choices = _project_settings_choices()
 initial_job_choices = _job_choices()
 initial_font_choices = installed_font_names()
+initial_ollama_models = get_installed_ollama_models()
+
 
 CSS = """
 .gradio-container { max-width: 1500px !important; }
@@ -657,9 +674,11 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 value="llm", label="字幕区切り方式",
             )
             caption_model = gr.Dropdown(
-                choices=["qwen2.5:14b", "gemma3"], value="qwen2.5:14b",
+                choices=initial_ollama_models, value=initial_ollama_models[0] if initial_ollama_models else "gemma3:latest",
                 allow_custom_value=True, label="字幕分割LLM",
             )
+
+
             default_template = gr.Dropdown(
                 choices=initial_template_choices, value="standard", label="デフォルト字幕テンプレート",
             )
