@@ -46,7 +46,7 @@ class PipelineCoreTests(unittest.TestCase):
 
             edl_data = json.loads(edl.read_text(encoding="utf-8"))
             self.assertEqual(edl_data, [{"start": 0.6, "end": 1.6}])
-            self.assertIn("今日は晴れです。", srt.read_text(encoding="utf-8"))
+            self.assertIn("今日は晴れです", srt.read_text(encoding="utf-8"))
 
     def test_highlight_validation(self):
         valid = _validate_highlight(

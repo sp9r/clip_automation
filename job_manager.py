@@ -320,10 +320,19 @@ class JobManager:
                 baseline = float(manifest.get("attempt_started_progress", 0.0))
                 gained = max(0.0, overall - baseline)
                 if elapsed >= 1.0 and gained >= 0.05:
-                    rate = gained / elapsed
-                    manifest["progress_rate_per_second"] = round(rate, 6)
+                    current_rate = gained / elapsed
+                    previous_rate = manifest.get("progress_rate_per_second")
+
+                    if previous_rate is None or elapsed < 5.0:
+                        smoothed_rate = current_rate
+                    else:
+                        # 過去の傾向を重視しつつ、直近の変動をなだらかに取り入れる（alpha=0.2）
+                        alpha = 0.2
+                        smoothed_rate = alpha * current_rate + (1.0 - alpha) * float(previous_rate)
+
+                    manifest["progress_rate_per_second"] = round(smoothed_rate, 6)
                     manifest["eta_seconds"] = round(
-                        max(0.0, 100.0 - overall) / rate,
+                        max(0.0, 100.0 - overall) / smoothed_rate,
                         1,
                     )
                 else:
@@ -476,6 +485,56 @@ class JobManager:
             self._active[job_id] = {"thread": thread, "cancel_event": cancel_event}
             thread.start()
             return self._load(job_id)
+
+    def rewind_and_start(self, job_id: str, stage_id: str) -> dict:
+        with self._lock:
+            manifest = self._load(job_id)
+            active = self._active.get(job_id)
+            if active and active["thread"].is_alive():
+                raise RuntimeError("実行中のジョブはやり直せません。先に停止してください。")
+            
+            stage_ids = [item[0] for item in STAGE_DEFINITIONS]
+            if stage_id not in stage_ids:
+                raise ValueError(f"無効な段階IDです: {stage_id}")
+            if stage_id == "acquire":
+                raise ValueError("動画取得(acquire)からのやり直しはサポートしていません。新しいジョブを作成してください。")
+            
+            target_index = stage_ids.index(stage_id)
+            
+            files_to_delete = {
+                "transcribe": ["transcript.json"],
+                "jumpcut": ["edl.json", "clean_transcript.json"],
+                "captions": ["captions.srt", "captions.ass", "caption_project.json"],
+                "render": ["final_jumpcut_video.mp4"],
+                "highlight": ["highlight.json"],
+            }
+            
+            run_dir = Path(manifest["run_dir"])
+            
+            for i, s_id in enumerate(stage_ids):
+                if i >= target_index:
+                    for filename in files_to_delete.get(s_id, []):
+                        path = run_dir / filename
+                        path.unlink(missing_ok=True)
+                    
+                    manifest["stages"][s_id].update({
+                        "status": "pending",
+                        "progress": 0.0,
+                        "message": "待機中",
+                        "started_at": None,
+                        "finished_at": None,
+                    })
+            
+            manifest["status"] = "canceled"
+            manifest["current_stage"] = stage_id
+            manifest["stage_number"] = target_index + 1
+            manifest["stage_progress"] = 0.0
+            manifest["message"] = f"{manifest['stages'][stage_id]['label']}以降をリセットしました。再開します。"
+            manifest["eta_seconds"] = None
+            manifest["force_render_pending"] = False
+            self._save(manifest)
+            
+        return self.start(job_id, resume=True)
 
     def cancel(self, job_id: str) -> dict:
         with self._lock:

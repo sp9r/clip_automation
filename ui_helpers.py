@@ -32,6 +32,11 @@ COMMON_FONT_NAMES = [
     "Noto Serif JP",
     "BIZ UDPGothic",
     "BIZ UDPMincho",
+    "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN",
+    "LINE Seed JP",
+    "Gen Jyuu Gothic",
+    "M PLUS Rounded 1c",
     "Arial",
     "Arial Black",
     "Segoe UI",
@@ -85,7 +90,7 @@ def installed_font_names() -> list[str]:
                                 break
                             index += 1
                             cleaned = re.sub(
-                                r"\s+\((?:TrueType|OpenType|All Res)\)$",
+                                r"\s*(?:\(TrueType(?:;)?\)|\(OpenType(?:;)?\)|\(All Res(?:;)?\)|&|;\s*).*$",
                                 "",
                                 value_name,
                                 flags=re.IGNORECASE,
@@ -131,6 +136,50 @@ def _safe_color(value, fallback):
 def _safe_font(value):
     cleaned = re.sub(r"[;'\"\\<>]", "", str(value or "Meiryo")).strip()
     return cleaned or "Meiryo"
+
+
+def parse_font_weight(font_name: str, bold_flag: bool = False) -> tuple[str, int]:
+    weight_map = {
+        "thin": 100, "hairline": 100,
+        "extralight": 200, "ultralight": 200,
+        "light": 300,
+        "regular": 400, "normal": 400, "w3": 400,
+        "medium": 500, "w4": 500,
+        "semibold": 600, "demibold": 600, "w5": 600,
+        "extrabold": 800, "ultrabold": 800, "w7": 800,
+        "black": 900, "heavy": 900, "w8": 900,
+        "extrablack": 900, "ultrablack": 900, "w9": 900,
+        "bold": 700, "w6": 700,
+    }
+    
+    cleaned_name = str(font_name or "").strip()
+    lower_name = cleaned_name.casefold()
+    
+    matched_weight = None
+    matched_keyword = None
+    
+    for keyword in sorted(weight_map.keys(), key=len, reverse=True):
+        if keyword in lower_name:
+            pattern = re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
+            if pattern.search(lower_name) or lower_name.endswith(keyword):
+                matched_weight = weight_map[keyword]
+                matched_keyword = keyword
+                break
+                
+    if matched_weight is not None:
+        pattern = re.compile(r'\s*' + re.escape(matched_keyword) + r'\b', re.IGNORECASE)
+        base_family = pattern.sub('', cleaned_name).strip()
+        if base_family == cleaned_name:
+             pattern2 = re.compile(re.escape(matched_keyword) + r'$', re.IGNORECASE)
+             base_family = pattern2.sub('', cleaned_name).strip()
+    else:
+        base_family = cleaned_name
+        matched_weight = 400
+
+    if bold_flag and matched_weight < 700:
+        matched_weight = 700
+        
+    return base_family or "Meiryo", matched_weight
 
 
 def build_template_preview(
@@ -211,10 +260,26 @@ def build_template_preview(
     primary = _safe_color(primary_color, "#FFFFFF")
     outline_color_value = _safe_color(outline_color, "#000000")
     font = _safe_font(font_name)
+    base_family, parsed_weight = parse_font_weight(font, bool(bold))
     text = html.escape(str(sample_text or "字幕プレビューを入力してください。"))
-    font_css = html.escape(font, quote=True)
-    weight = 700 if bool(bold) else 400
+    font_css = html.escape(base_family, quote=True)
+    weight = parsed_weight
     style = "italic" if bool(italic) else "normal"
+
+    is_portrait = height > width
+    shorts_safe_area = ""
+    if is_portrait:
+        # YouTube ShortsのUI被りを想定した半透明ガイド
+        shorts_safe_area = """
+        <div style="position:absolute; inset:0; pointer-events:none; z-index:2;">
+            <!-- 右側アイコンエリア -->
+            <div style="position:absolute; right:0; bottom:15%; width:15%; height:45%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-left:1px dashed rgba(255,0,0,0.3);"></div>
+            <!-- 下部シークバー・タイトルエリア -->
+            <div style="position:absolute; left:0; bottom:0; width:100%; height:15%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-top:1px dashed rgba(255,0,0,0.3);"></div>
+            <!-- 上部ツールバーエリア -->
+            <div style="position:absolute; left:0; top:0; width:100%; height:10%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-bottom:1px dashed rgba(255,0,0,0.3);"></div>
+        </div>
+        """
 
     return f"""
     <div class="template-preview-shell">
@@ -225,6 +290,7 @@ def build_template_preview(
           <div class="template-preview-subject"></div>
         </div>
         <div class="template-preview-safe"></div>
+        {shorts_safe_area}
         <div class="template-preview-text" style="
           left:{left_percent:.4f}%;top:{top_percent:.4f}%;
           transform:translate({translate_x}%,-0%) translateY({translate_y}%);

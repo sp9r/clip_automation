@@ -19,6 +19,11 @@ from preview import (
     get_preview_payload,
     save_preview_caption,
 )
+from project_settings import (
+    delete_project_settings_preset,
+    load_project_settings_presets,
+    save_project_settings_preset,
+)
 from subtitle_project import (
     delete_user_template,
     load_caption_project,
@@ -66,6 +71,13 @@ def _template_choices(include_default=False):
     choices = [("デフォルトを使用", "")] if include_default else []
     for template_id, template in load_templates().items():
         choices.append((f"{template['name']} [{template_id}]", template_id))
+    return choices
+
+
+def _project_settings_choices():
+    choices = []
+    for preset_id, preset in load_project_settings_presets().items():
+        choices.append((f"{preset['name']} [{preset_id}]", preset_id))
     return choices
 
 
@@ -153,6 +165,7 @@ def _settings(width, height, fps, max_chars, segmentation_mode, caption_model, d
 
 def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
     if not source:
+        gr.Warning("動画またはURLを指定してください。")
         payload = get_preview_payload("")
         return None, gr.update(), _progress_card(None), "動画またはURLを指定してください。", payload, payload
     try:
@@ -171,11 +184,14 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
             ),
         )
         payload = get_preview_payload(manifest["job_id"])
-        start_message = (
-            "同じ入力・設定のジョブがすでに処理中のため、新しいrunを増やさず既存ジョブを表示しました。"
-            if manifest.get("request_reused")
-            else "バックグラウンド処理を開始しました。画面を閉じてもrun状態は保存されます。"
-        )
+        
+        if manifest.get("request_reused"):
+            gr.Info("同じ入力・設定のジョブが処理中のため、既存ジョブへ統合しました。")
+            start_message = "同じ入力・設定のジョブがすでに処理中のため、新しいrunを増やさず既存ジョブを表示しました。"
+        else:
+            gr.Info("バックグラウンド処理を開始しました。")
+            start_message = "バックグラウンド処理を開始しました。画面を閉じてもrun状態は保存されます。"
+            
         return (
             manifest["job_id"],
             gr.update(choices=_job_choices(), value=manifest["job_id"]),
@@ -237,6 +253,22 @@ def resume_job(job_id):
         return _progress_card(None), f"再開失敗: {exc}"
 
 
+def rewind_and_start_job(job_id, stage_id, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+    if not job_id:
+        return _progress_card(None), "runを選択してください。"
+    if not stage_id:
+        return _progress_card(None), "やり直す段階を選択してください。"
+    try:
+        JOB_MANAGER.update_settings(
+            job_id,
+            _settings(width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder)
+        )
+        manifest = JOB_MANAGER.rewind_and_start(job_id, stage_id)
+        return _progress_card(manifest), manifest["message"]
+    except Exception as exc:
+        return _progress_card(None), f"やり直し失敗: {exc}"
+
+
 def _manifest_results(manifest):
     run_dir = Path(manifest["run_dir"])
     project_path = run_dir / "caption_project.json"
@@ -277,6 +309,7 @@ def poll_job(job_id, previous_preview_payload):
             "runを選択してください。",
             gr.update(interactive=False),
             gr.update(interactive=False),
+            gr.update(interactive=False),
             None,
             None,
             "ハイライト情報はまだありません。",
@@ -303,6 +336,7 @@ def poll_job(job_id, previous_preview_payload):
             manifest["message"],
             gr.update(interactive=manifest.get("can_stop", False)),
             gr.update(interactive=manifest.get("can_resume", False)),
+            gr.update(interactive=not manifest.get("can_stop", False)),
             video_path,
             srt_path,
             highlight,
@@ -316,6 +350,7 @@ def poll_job(job_id, previous_preview_payload):
             _progress_card(None),
             [],
             f"状態取得失敗: {exc}",
+            gr.update(interactive=False),
             gr.update(interactive=False),
             gr.update(interactive=False),
             None,
@@ -486,22 +521,74 @@ def delete_template_from_ui(template_id):
         return gr.update(), gr.update(), gr.update(), f"削除失敗: {exc}"
 
 
+def load_project_settings(preset_id):
+    preset = load_project_settings_presets().get(preset_id)
+    if not preset:
+        return [gr.update()] * 8 + ["プリセットが見つかりません。"]
+    return (
+        preset["output_width"],
+        preset["output_height"],
+        preset["output_fps"],
+        preset["max_chars"],
+        preset["segmentation_mode"],
+        preset["caption_model"],
+        preset["default_template_id"],
+        preset["video_encoder"],
+        f"「{preset['name']}」を読み込みました。",
+    )
+
+
+def save_project_settings_from_ui(preset_id, name, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+    try:
+        saved = save_project_settings_preset({
+            "id": preset_id,
+            "name": name,
+            "output_width": width,
+            "output_height": height,
+            "output_fps": fps,
+            "max_chars": max_chars,
+            "segmentation_mode": segmentation_mode,
+            "caption_model": caption_model,
+            "default_template_id": default_template_id,
+            "video_encoder": encoder,
+        })
+        choices = _project_settings_choices()
+        return (
+            gr.update(choices=choices, value=saved["id"]),
+            saved["id"],
+            f"プリセット「{saved['name']}」を保存しました。"
+        )
+    except Exception as exc:
+        return gr.update(), preset_id, f"保存失敗: {exc}"
+
+
+def delete_project_settings_from_ui(preset_id):
+    try:
+        deleted = delete_project_settings_preset(preset_id)
+        if not deleted:
+            return gr.update(), "対象が見つかりません。"
+        return gr.update(choices=_project_settings_choices(), value="fhd_landscape"), "削除しました。"
+    except Exception as exc:
+        return gr.update(), f"削除失敗: {exc}"
+
+
 def toggle_custom_position(enabled):
     return gr.update(interactive=bool(enabled)), gr.update(interactive=bool(enabled))
 
 
 initial_template_choices = _template_choices()
+initial_project_settings_choices = _project_settings_choices()
 initial_job_choices = _job_choices()
 initial_font_choices = installed_font_names()
 
 CSS = """
 .gradio-container { max-width: 1500px !important; }
-.job-card { border: 1px solid #444; border-radius: 14px; padding: 16px; background: #171717; }
-.job-card-head { display:flex; justify-content:space-between; gap:12px; }
-.job-stage,.job-overall,.job-times { margin-top:8px; }
+.job-card { border: 1px solid #444; border-radius: 14px; padding: 16px; background: #171717; margin-bottom: 12px; }
+.job-card-head { display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.job-stage,.job-overall,.job-times { margin-top:8px; font-size: 0.95em; color: #ddd; }
 .job-progress { height:14px; background:#333; border-radius:8px; overflow:hidden; margin-top:10px; }
 .job-progress > div { height:100%; background:linear-gradient(90deg,#f05a24,#ff9b4a); transition:width .3s; }
-.section-note { color:#aaa; margin-top:-4px; }
+.section-note { color:#aaa; margin-top:-4px; margin-bottom:12px; font-size:0.9em; }
 .template-preview-shell { width:100%; padding:4px 0 10px; }
 .template-preview-stage {
   position:relative; width:100%; margin:0 auto; overflow:hidden; container-type:size;
@@ -518,7 +605,7 @@ CSS = """
 .template-preview-meta { position:absolute; z-index:4; top:8px; left:10px; padding:4px 7px; border-radius:6px; color:#eee; background:rgba(0,0,0,.58); font:11px/1.2 Segoe UI,sans-serif; }
 .template-preview-note { margin:8px 0 0; color:#aaa; text-align:center; font-size:.86rem; }
 @media (max-width: 760px) {
-  .job-card-head { flex-direction:column; }
+  .job-card-head { flex-direction:column; align-items:flex-start; }
   .template-preview-meta { font-size:9px; }
 }
 """
@@ -534,6 +621,20 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     gr.Markdown("処理はrun単位で保存されます。新規処理 → 進捗確認 → 字幕編集 → 最終書き出しの順で操作します。")
 
     with gr.Accordion("① 出力・自動字幕設定", open=True):
+        with gr.Row():
+            project_settings_selector = gr.Dropdown(
+                choices=initial_project_settings_choices,
+                value="fhd_landscape",
+                label="プロジェクト設定テンプレート",
+                scale=3,
+            )
+            load_project_settings_btn = gr.Button("設定を読み込む", scale=1)
+        with gr.Row():
+            project_settings_name = gr.Textbox(label="設定テンプレート名", value="新規設定")
+            save_project_settings_btn = gr.Button("現在の設定を保存", variant="primary")
+            delete_project_settings_btn = gr.Button("ユーザー設定を削除")
+        project_settings_status = gr.Textbox(label="設定保存状態", interactive=False)
+        gr.Markdown("---")
         gr.Markdown("解像度プリセットを選んだ後も、横・縦の数値は自由に上書きできます。", elem_classes="section-note")
         with gr.Row():
             resolution_preset = gr.Dropdown(
@@ -577,6 +678,17 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     with gr.Row():
         stop_btn = gr.Button("安全に停止", variant="stop", interactive=False)
         resume_btn = gr.Button("未完了段階から再開", variant="primary", interactive=False)
+        rewind_stage_selector = gr.Dropdown(
+            choices=[
+                ("文字起こし(Whisper)から", "transcribe"),
+                ("無音・フィラー解析から", "jumpcut"),
+                ("字幕生成(Ollama)から", "captions"),
+                ("動画レンダリングから", "render"),
+            ],
+            value="captions",
+            label="やり直す段階",
+        )
+        rewind_btn = gr.Button("設定を適用してやり直す", variant="primary", interactive=False)
     stage_table = gr.Dataframe(
         headers=STAGE_HEADERS, datatype=["str"] * 4, type="array", interactive=False, value=[]
     )
@@ -760,12 +872,33 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     )
     stop_btn.click(stop_job, inputs=active_job_id, outputs=[progress_card, out_log])
     resume_btn.click(resume_job, inputs=active_job_id, outputs=[progress_card, out_log])
+    rewind_btn.click(
+        rewind_and_start_job,
+        inputs=[active_job_id, rewind_stage_selector] + common_settings,
+        outputs=[progress_card, out_log]
+    )
+
+    load_project_settings_btn.click(
+        load_project_settings,
+        inputs=project_settings_selector,
+        outputs=common_settings + [project_settings_status]
+    )
+    save_project_settings_btn.click(
+        save_project_settings_from_ui,
+        inputs=[project_settings_selector, project_settings_name] + common_settings,
+        outputs=[project_settings_selector, project_settings_selector, project_settings_status]
+    )
+    delete_project_settings_btn.click(
+        delete_project_settings_from_ui,
+        inputs=project_settings_selector,
+        outputs=[project_settings_selector, project_settings_status]
+    )
 
     poll_timer.tick(
         poll_job,
         inputs=[active_job_id, preview_payload_state],
         outputs=[
-            progress_card, stage_table, out_log, stop_btn, resume_btn, out_video,
+            progress_card, stage_table, out_log, stop_btn, resume_btn, rewind_btn, out_video,
             out_srt_file, out_highlight, run_state, preview_payload_state, realtime_preview,
         ],
         show_progress="hidden",

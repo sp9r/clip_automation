@@ -3,6 +3,7 @@ import os
 import uuid
 from copy import deepcopy
 from pathlib import Path
+from ui_helpers import parse_font_weight
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -340,12 +341,14 @@ def write_ass_subtitles(
 
     for template_id, raw_template in templates.items():
         template = validate_template(raw_template)
+        base_family, parsed_weight = parse_font_weight(template["font_name"], template["bold"])
+        template["_parsed_weight"] = parsed_weight
         lines.append(
             "Style: "
             + ",".join(
                 [
                     template_id,
-                    template["font_name"],
+                    base_family,
                     str(template["font_size"]),
                     _ass_color(template["primary_color"]),
                     _ass_color(template["primary_color"]),
@@ -386,9 +389,10 @@ def write_ass_subtitles(
         override = ""
         if template.get("position_x") is not None and template.get("position_y") is not None:
             override = f"{{\\pos({template['position_x']},{template['position_y']})}}"
+        weight_tag = f"{{\\b{template.get('_parsed_weight', 700 if template.get('bold') else 400)}}}"
         lines.append(
             f"Dialogue: 0,{_ass_time(caption['start'])},{_ass_time(caption['end'])},"
-            f"{template_id},,0,0,0,,{override}{_ass_text(caption['text'])}"
+            f"{template_id},,0,0,0,,{weight_tag}{override}{_ass_text(caption['text'])}"
         )
 
     output_path = Path(output_ass)

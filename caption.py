@@ -6,11 +6,12 @@ import urllib.error
 import urllib.request
 
 
-TARGET_MIN_CHARS = 8
-TARGET_MAX_CHARS = 24
-HARD_MAX_CHARS = 32
-HARD_MAX_DURATION_SECONDS = 7.0
-MAX_WORDS_PER_LLM_BATCH = 600
+TARGET_MIN_CHARS = 2
+TARGET_MAX_CHARS = 20
+HARD_MAX_CHARS = 28
+HARD_MAX_DURATION_SECONDS = 5.0
+PAUSE_THRESHOLD_SECONDS = 0.35
+
 BREAK_CHARS = ("。", "！", "？", "!", "?")
 SOFT_BREAK_SUFFIXES = (
     "、",
@@ -26,7 +27,28 @@ SOFT_BREAK_SUFFIXES = (
     "とか",
     "たり",
 )
+TOPIC_SHIFT_PREFIXES = (
+    "さて",
+    "ところで",
+    "そして",
+    "しかし",
+    "だが",
+    "つまり",
+    "では",
+    "それでは",
+    "はい",
+    "えー",
+    "あの",
+    "まず",
+    "次に",
+    "最後に",
+    "要するに",
+    "ちなみに",
+    "一方",
+    "結果として",
+)
 ALIGNMENT_IGNORED_CHARACTERS = set("、。！？!? \t\r\n")
+
 UNNATURAL_START_PREFIXES = (
     "と思",
     "っていう",
@@ -119,7 +141,7 @@ def _heuristic_break_indices(
     *,
     max_chars: int = HARD_MAX_CHARS,
 ) -> list[int]:
-    """LLMが使えない場合も助詞直前などで切れにくい分割を行う。"""
+    """ポーズ間隔や文節・話題転換を最優先した字幕分割。"""
     breaks = []
     start_index = 0
 
@@ -130,8 +152,23 @@ def _heuristic_break_indices(
 
         while end_index < len(words):
             word = words[end_index]
-            next_chars = current_chars + len(word["word"])
+            word_text = word["word"]
+            next_chars = current_chars + len(word_text)
             duration = word["end"] - words[start_index]["start"]
+
+            # ポーズ（無音間隔）による話題・発話の切れ目検知
+            has_pause_after = False
+            if end_index < len(words) - 1:
+                gap = words[end_index + 1]["start"] - word["end"]
+                if gap >= PAUSE_THRESHOLD_SECONDS:
+                    has_pause_after = True
+
+            # 話題転換接続詞が次の単語に来る場合
+            next_is_topic_shift = False
+            if end_index < len(words) - 1:
+                next_word_text = words[end_index + 1]["word"]
+                if any(next_word_text.startswith(prefix) for prefix in TOPIC_SHIFT_PREFIXES):
+                    next_is_topic_shift = True
 
             if end_index > start_index and (
                 next_chars > min(TARGET_MAX_CHARS, max_chars)
@@ -140,28 +177,42 @@ def _heuristic_break_indices(
                 break
 
             current_chars = next_chars
-            if _is_soft_boundary(word["word"]):
+            if _is_soft_boundary(word_text):
                 soft_candidate = end_index
-            if _is_sentence_boundary(word["word"]) and current_chars >= TARGET_MIN_CHARS:
+
+            # 強い区切り（文末句読点、ポーズ間隔、次が話題転換）
+            if (
+                _is_sentence_boundary(word_text)
+                or has_pause_after
+                or next_is_topic_shift
+            ):
                 end_index += 1
                 break
+
             end_index += 1
 
         proposed_end = end_index - 1
         if proposed_end < start_index:
             proposed_end = start_index
-        if soft_candidate is not None and soft_candidate >= start_index:
+
+        # 助詞直後で切れるのを防ぎ、Soft Boundary を優先
+        if (
+            soft_candidate is not None
+            and soft_candidate >= start_index
+            and proposed_end > soft_candidate
+        ):
             remaining_chars = sum(
-                len(word["word"])
-                for word in words[soft_candidate + 1 : proposed_end + 1]
+                len(w["word"])
+                for w in words[soft_candidate + 1 : proposed_end + 1]
             )
-            if remaining_chars >= 3 or end_index < len(words):
+            if remaining_chars >= 2:
                 proposed_end = soft_candidate
 
         breaks.append(proposed_end)
         start_index = proposed_end + 1
 
     return _validate_break_indices(breaks, words, max_chars=max_chars)
+
 
 
 def _make_llm_batches(words: list[dict]):
@@ -185,33 +236,32 @@ def _build_llm_prompt(
     max_chars: int = HARD_MAX_CHARS,
 ) -> str:
     source_text = "".join(word["word"] for word in words)
-    target_length = max(TARGET_MIN_CHARS, min(20, max_chars - 2))
+    target_length = max(TARGET_MIN_CHARS, min(16, max_chars - 4))
     target_blocks = max(1, math.ceil(len(source_text) / target_length))
     minimum_blocks = max(1, target_blocks - 2)
-    maximum_blocks = target_blocks + 2
+    maximum_blocks = target_blocks + 4
     retry_note = ""
     if previous_error:
         retry_note = f"\n前回の出力エラー: {previous_error}\nこの問題を修正してください。\n"
 
     return f"""
-あなたは日本語YouTube動画の字幕編集者です。
-以下の原文を、自然な意味のまとまりごとの字幕へ分割してください。
+あなたは日本語YouTube動画の字幕プロ編集者です。
+以下の原文を、視聴者が圧倒的に読みやすい「自然な文節・意味のまとまり」で字幕分割してください。
 
-ルール:
-- 出力は {{"captions":["字幕1","字幕2",...]}} だけにする。
-- captionsを順番に連結した文字列は、原文と1文字単位で完全一致させる。
-- 原文の文字・句読点・英字を、追加、削除、修正、言い換えしない。
-- 1字幕は{min(TARGET_MIN_CHARS, max_chars)}〜{min(TARGET_MAX_CHARS, max_chars)}文字程度、1〜5秒程度を目安にし、最大{max_chars}文字・7秒を超えない。
-- 重要: 1〜2語ごとに細かく切らない。8文字未満の区切りは、明確な文末でない限り作らない。
-- 文末、読点、意味のまとまり、息継ぎを優先する。
-- 「。」「！」「？」の後ろに次の文を同じ字幕へ入れず、必ずそこで区切る。
-- 「の・は・が・を・に・で・と」などの助詞直後や、単語・固有名詞の途中では極力切らない。
-- 次の字幕を「と思って」「っていう」「というの」「なんで」「ので」から始めない。
-- この原文では{minimum_blocks}〜{maximum_blocks}個（中心は{target_blocks}個）にまとめる。
+最重要ルール:
+- 出力は {{"captions":["字幕1","字幕2",...]}} のJSON形式のみ。
+- captionsを順番に連結した文字列は、原文と1文字単位で完全一致させる（文字の変更・追加・削除は厳禁）。
+- 話題が変わるときや、接続詞（「さて」「ところで」「そして」「しかし」「つまり」など）で新しい文が始まる時は、文字数の上限に達していなくても必ずそこで新しい字幕に分割すること。
+- 文字数を埋めるために無理に次の文や別の話題を同じ字幕に詰め込まないこと。
+- 1字幕は{TARGET_MIN_CHARS}〜{TARGET_MAX_CHARS}文字程度を基本とし、最大でも{max_chars}文字・5秒を超えないこと。
+- 「。」「！」「？」の後ろでは100%確実に分割する。
+- 単語の途中や助詞（「の」「は」「が」「を」「に」「で」）の直後で切ることは絶対に禁止。
+- 「〜ですが」「〜なので」などの自然な文節の切れ目で区切ること。
 {retry_note}
 原文(JSON文字列):
 {json.dumps(source_text, ensure_ascii=False)}
 """.strip()
+
 
 
 def _ollama_generate(prompt: str, model: str, timeout: int) -> str:
@@ -365,13 +415,14 @@ def _consolidate_caption_candidates(
             target_length = max(TARGET_MIN_CHARS, min(20, max_chars - 2))
             length_cost = abs(len(text) - target_length)
             if len(text) < TARGET_MIN_CHARS:
-                length_cost += (TARGET_MIN_CHARS - len(text)) * 3
+                # 短い字幕へのペナルティを弱め、意味の区切りで切りやすくする
+                length_cost += (TARGET_MIN_CHARS - len(text)) * 1.2
             duration_cost = abs(duration - 3.0) * 0.5
             boundary_bonus = 0.0
             if _is_sentence_boundary(stripped_text):
-                boundary_bonus = -4.0
+                boundary_bonus = -6.0
             elif _is_soft_boundary(stripped_text):
-                boundary_bonus = -1.5
+                boundary_bonus = -3.0
             cost = costs[start] + length_cost + duration_cost + boundary_bonus
             if cost < costs[end]:
                 costs[end] = cost
@@ -566,6 +617,10 @@ def generate_subtitles(
         breaks = _heuristic_break_indices(words, max_chars=int(max_chars))
         subtitles = _build_subtitles(words, breaks)
         method = "heuristic"
+
+    # 字幕から無駄な記号（句読点、感嘆符、疑問符、中黒、三点リーダー、波ダッシュなど）を取り除く
+    for subtitle in subtitles:
+        subtitle["text"] = re.sub(r"[、。！？!?…・〜～]+", "", subtitle["text"])
 
     os.makedirs(os.path.dirname(output_srt) or ".", exist_ok=True)
     with open(output_srt, "w", encoding="utf-8") as file:

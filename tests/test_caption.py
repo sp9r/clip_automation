@@ -57,7 +57,7 @@ class CaptionTests(unittest.TestCase):
         self.assertEqual(result["method"], "llm")
         self.assertEqual(len(result["captions"]), 2)
         self.assertIn("ちょっと今日は新聞のニュースネタでも", output)
-        self.assertIn("拾ってみようと思いました。", output)
+        self.assertIn("拾ってみようと思いました", output)
         ollama_generate.assert_called_once()
 
     @patch("caption._ollama_generate")
