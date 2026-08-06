@@ -84,8 +84,20 @@ def record_feedback(
     with temp_path.open("w", encoding="utf-8") as file:
         json.dump(database, file, ensure_ascii=False, indent=2)
         file.write("\n")
-    os.replace(temp_path, feedback_path)
+
+    try:
+        os.replace(temp_path, feedback_path)
+    except PermissionError:
+        if feedback_path.exists():
+            try:
+                os.remove(feedback_path)
+            except OSError:
+                pass
+        import shutil
+        shutil.move(str(temp_path), str(feedback_path))
     return entry
+
+
 
 
 def build_feedback_prompt(
