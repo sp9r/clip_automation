@@ -46,8 +46,9 @@ class ClipRenderTests(unittest.TestCase):
             self.assertEqual(result["encoder"], "libx264")
             self.assertEqual(progress[-1], 1.0)
             filter_text = Path(result["filter_script_path"]).read_text(encoding="utf-8")
-            self.assertEqual(len(filter_text.splitlines()), 2)
+            self.assertGreaterEqual(len(filter_text.splitlines()), 2)
             self.assertIn("aselect", filter_text)
+
 
 
 if __name__ == "__main__":

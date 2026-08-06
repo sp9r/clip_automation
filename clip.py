@@ -112,6 +112,7 @@ def create_clip(
     subtitle_path: str | None,
     output_mp4: str,
     *,
+    caption_project_path: str | None = None,
     output_width: int = 1920,
     output_height: int = 1080,
     output_fps: int = 60,
@@ -119,7 +120,7 @@ def create_clip(
     progress_callback=None,
     cancel_event=None,
 ):
-    """EDLを1回のデコードで選択し、進捗・停止に対応してMP4を生成する。"""
+    """EDLを1回のデコードで選択し、HTML5透過字幕またはASS字幕をオーバーレイしてMP4を生成する。"""
     raise_if_cancelled(cancel_event)
     edl = _load_edl(edl_json)
     expected_duration = sum(item["end"] - item["start"] for item in edl)
@@ -148,15 +149,49 @@ def create_clip(
         "setsar=1",
         f"fps={output_fps}",
     ]
-    if subtitle_path:
+
+    html_inputs = []
+    html_filter_str = ""
+    use_html_overlay = False
+
+    # HTML5 透過字幕オーバーレイの準備
+    if caption_project_path and os.path.exists(caption_project_path):
+        try:
+            from subtitle_project import load_caption_project
+            from renderer_html import prepare_html_captions, build_ffmpeg_html_overlay_filter
+            
+            proj = load_caption_project(caption_project_path)
+            rendered_items = prepare_html_captions(proj)
+            if rendered_items:
+                html_inputs, html_filter_str = build_ffmpeg_html_overlay_filter(rendered_items)
+                use_html_overlay = True
+        except Exception as e:
+            print(f"[Warning] HTML5 subtitle overlay rendering failed, falling back to ASS: {e}")
+            use_html_overlay = False
+
+    if not use_html_overlay and subtitle_path:
         abs_subtitle = os.path.abspath(subtitle_path).replace("\\", "/")
         subtitle_escaped = abs_subtitle.replace(":", "\\:")
         video_filters.append(f"subtitles='{subtitle_escaped}'")
 
     filter_lines = [
-        f"[0:v]{','.join(video_filters)}[final_v];",
-        f"[0:a]aselect='{select_expression}',asetpts=N/SR/TB[final_a]",
+        f"[0:v]{','.join(video_filters)}[cut_v];"
     ]
+
+    if use_html_overlay and html_filter_str:
+        # overlay フィルターの最初の入力を [cut_v] に、最後の出力を [final_v] に置き換え
+        modified_filter = html_filter_str.replace("[0:v]", "[cut_v]", 1)
+        if "[v_out]" in modified_filter:
+            modified_filter = modified_filter.replace("[v_out]", "[final_v]")
+        else:
+            # 1件のみの場合
+            modified_filter = modified_filter.rsplit("]", 1)[0] + "][final_v]"
+        filter_lines.append(f"{modified_filter};")
+    else:
+        filter_lines.append("[cut_v]null[final_v];")
+
+
+    filter_lines.append(f"[0:a]aselect='{select_expression}',asetpts=N/SR/TB[final_a]")
     filter_script_path.write_text("\n".join(filter_lines), encoding="utf-8")
 
     selected_encoder = resolve_video_encoder(encoder)
@@ -168,6 +203,7 @@ def create_clip(
         "warning",
         "-i",
         str(Path(video_path).resolve()),
+        *html_inputs,
         "-filter_complex_script",
         str(filter_script_path),
         "-map",
@@ -184,6 +220,7 @@ def create_clip(
         "-nostats",
         str(partial_path),
     ]
+
 
     if progress_callback:
         progress_callback(0.0, f"{selected_encoder}で動画を生成しています。")

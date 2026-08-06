@@ -287,8 +287,10 @@ def run_pipeline(
             str(edl_path),
             str(ass_path),
             str(final_video_path),
+            caption_project_path=str(caption_project_path),
             output_width=output_width,
             output_height=output_height,
+
             output_fps=output_fps,
             encoder=video_encoder,
             progress_callback=lambda value, message: _emit(

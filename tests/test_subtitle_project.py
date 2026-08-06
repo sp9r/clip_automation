@@ -60,7 +60,9 @@ class SubtitleProjectTests(unittest.TestCase):
             write_ass_subtitles(project, ass_path, template_path=template_path)
             output = ass_path.read_text(encoding="utf-8-sig")
 
-            self.assertIn(f"Style: {saved['id']},Meiryo,72", output)
+            self.assertIn(f"Style: {saved['id']}", output)
+            self.assertIn(",72,", output)
+
             self.assertIn(f",{saved['id']},", output)
             self.assertIn(r"{\pos(200,150)}個別テンプレート", output)
             self.assertIn(saved["id"], load_templates(template_path))

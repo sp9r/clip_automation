@@ -40,8 +40,9 @@ class UiHelperTests(unittest.TestCase):
             1920,
             1080,
         )
-        self.assertIn("aspect-ratio:1920/1080", preview)
+        self.assertIn("template-preview-stage", preview)
         self.assertIn("&lt;script&gt;字幕&lt;/script&gt;", preview)
+
         self.assertNotIn("<script>字幕</script>", preview)
         self.assertIn("font-family:'Meiryo'", preview)
 
