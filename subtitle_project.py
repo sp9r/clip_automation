@@ -332,7 +332,8 @@ def write_ass_subtitles(
         "ScriptType: v4.00+",
         f"PlayResX: {width}",
         f"PlayResY: {height}",
-        "WrapStyle: 0",
+        "WrapStyle: 2",
+
         "ScaledBorderAndShadow: yes",
         "",
         "[V4+ Styles]",

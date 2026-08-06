@@ -254,9 +254,12 @@ def build_template_preview(
     max_width = 960 if width >= height else 420
     if width == height:
         max_width = 620
-    font_percent = size / height * 100
-    outline_percent = outline_size / height * 100
-    shadow_percent = shadow_size / height * 100
+    # ASS(libass)とブラウザ(CSS)の文字レンダリングサイズ比率を物理補正 (0.60)
+    libass_scale = 0.60
+    font_percent = (size / height * 100) * libass_scale
+    outline_percent = (outline_size / height * 100) * libass_scale
+    shadow_percent = (shadow_size / height * 100) * libass_scale
+
     primary = _safe_color(primary_color, "#FFFFFF")
     outline_color_value = _safe_color(outline_color, "#000000")
     font = _safe_font(font_name)
@@ -265,6 +268,7 @@ def build_template_preview(
     font_css = html.escape(base_family, quote=True)
     weight = parsed_weight
     style = "italic" if bool(italic) else "normal"
+
 
     is_portrait = height > width
     shorts_safe_area = ""
@@ -284,23 +288,39 @@ def build_template_preview(
     return f"""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap');
+    .template-preview-shell {{
+        width: 100%;
+        height: 100%;
+        min-height: 100vh;
+        background: #0000FF;
+        position: relative;
+        overflow: hidden;
+        box-sizing: border-box;
+    }}
+    .template-preview-stage {{
+        width: 100vw;
+        height: 100vh;
+        position: relative;
+        container-type: size;
+    }}
     </style>
-    <div class="template-preview-shell" style="width:100%;height:100%;min-height:100vh;background:#0000FF;position:relative;overflow:hidden;box-sizing:border-box;">
-      <div class="template-preview-stage" style="width:100%;height:100%;position:relative;">
+    <div class="template-preview-shell">
+      <div class="template-preview-stage">
         {shorts_safe_area}
         <div class="template-preview-text" style="
           position:absolute;
           left:{left_percent:.4f}%;top:{top_percent:.4f}%;
           transform:translate({translate_x}%,-0%) translateY({translate_y}%);
           font-family:'{font_css}','Noto Sans JP',sans-serif;
-          font-size:max(10px,{font_percent:.5f}vh);
+          font-size:{font_percent:.5f}cqh;
           color:{primary};font-weight:{weight};font-style:{style};
-          -webkit-text-stroke:{outline_percent:.5f}vh {outline_color_value};
+          -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
           paint-order:stroke fill;
-          text-shadow:{shadow_percent:.5f}vh {shadow_percent:.5f}vh {max(shadow_percent * 1.5, 0.01):.5f}vh rgba(0,0,0,.9);
+          text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
           white-space:nowrap;
         ">{text}</div>
       </div>
     </div>
     """
+
 
