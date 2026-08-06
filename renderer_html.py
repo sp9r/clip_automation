@@ -75,13 +75,15 @@ html, body {{
 
     chrome_cmd = [
         _get_chrome_path(),
-        "--headless",
+        "--headless=old",
         "--disable-gpu",
         "--default-background-color=00000000",
+        "--hide-scrollbars",
         f"--window-size={output_width},{output_height}",
         f"--screenshot={output_png_path.resolve()}",
         f"file:///{temp_html.resolve()}"
     ]
+
     
     try:
         subprocess.run(chrome_cmd, check=True, capture_output=True)
