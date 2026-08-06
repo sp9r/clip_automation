@@ -42,7 +42,7 @@ class PipelineCoreTests(unittest.TestCase):
             clean = temp / "clean.json"
             srt = temp / "captions.srt"
             generate_jumpcut_data(str(transcript), str(edl), str(clean))
-            generate_subtitles(str(clean), str(srt))
+            generate_subtitles(str(clean), str(srt), use_llm=False)
 
             edl_data = json.loads(edl.read_text(encoding="utf-8"))
             self.assertEqual(edl_data, [{"start": 0.6, "end": 1.6}])

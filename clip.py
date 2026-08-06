@@ -2,9 +2,18 @@ import os
 import json
 import subprocess
 
-def create_clip(video_path: str, edl_json: str, srt_path: str, output_mp4: str):
+def create_clip(
+    video_path: str,
+    edl_json: str,
+    subtitle_path: str,
+    output_mp4: str,
+    *,
+    output_width: int = 1920,
+    output_height: int = 1080,
+    output_fps: int = 60,
+):
     """
-    EDLに基づいて元動画をジャンプカットし、SRT字幕を焼き込んで出力する。
+    EDLに基づいて元動画をジャンプカットし、ASS/SRT字幕を焼き込んで出力する。
     """
     with open(edl_json, 'r', encoding='utf-8') as f:
         edl = json.load(f)
@@ -32,14 +41,25 @@ def create_clip(video_path: str, edl_json: str, srt_path: str, output_mp4: str):
         
     lines.append(f"{concat_inputs}concat=n={len(edl)}:v=1:a=1[vout][aout];")
     
+    output_width = int(output_width)
+    output_height = int(output_height)
+    output_fps = int(output_fps)
+    if output_width < 320 or output_height < 240:
+        raise ValueError("出力解像度が小さすぎます。")
+    if not 1 <= output_fps <= 240:
+        raise ValueError("FPSは1〜240で指定してください。")
+
     # 字幕パスのエスケープ処理
     # Windows絶対パス (C:\...) を C\:/... に変換
-    abs_srt = os.path.abspath(srt_path).replace('\\', '/')
-    srt_escaped = abs_srt.replace(':', '\\:')
-    
-    # 字幕のスタイル (ゴシック体、太字、縁取り付きを想定)
-    style = 'FontName=Meiryo,FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1'
-    lines.append(f"[vout]subtitles='{srt_escaped}':force_style='{style}'[final_v]")
+    abs_subtitle = os.path.abspath(subtitle_path).replace('\\', '/')
+    subtitle_escaped = abs_subtitle.replace(':', '\\:')
+
+    video_filters = (
+        f"scale=w={output_width}:h={output_height}:force_original_aspect_ratio=decrease,"
+        f"pad={output_width}:{output_height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+        f"setsar=1,fps={output_fps},subtitles='{subtitle_escaped}'"
+    )
+    lines.append(f"[vout]{video_filters}[final_v]")
     
     with open(filter_script_path, 'w', encoding='utf-8') as f:
         f.write("\n".join(lines))
@@ -58,7 +78,10 @@ def create_clip(video_path: str, edl_json: str, srt_path: str, output_mp4: str):
         output_mp4
     ]
     
-    print(f"動画を生成中... (カット数: {len(edl)}, 字幕: {srt_path})")
+    print(
+        f"動画を生成中... (カット数: {len(edl)}, 字幕: {subtitle_path}, "
+        f"出力: {output_width}x{output_height} {output_fps}fps)"
+    )
     subprocess.run(command, check=True)
     print(f"動画生成完了: {output_mp4}")
 
@@ -67,4 +90,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 4:
         create_clip(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])
     else:
-        print("Usage: python clip.py <input_video.mp4> <edl.json> <captions.srt> <output_video.mp4>")
+        print("Usage: python clip.py <input_video.mp4> <edl.json> <captions.ass> <output_video.mp4>")

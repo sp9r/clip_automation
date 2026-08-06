@@ -1,0 +1,77 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from caption import generate_subtitles
+
+
+def _sample_segments():
+    texts = [
+        "ちょっと",
+        "今日は",
+        "新聞",
+        "の",
+        "ニュース",
+        "ネタ",
+        "でも",
+        "拾",
+        "って",
+        "みよう",
+        "と思いました。",
+    ]
+    words = []
+    for index, text in enumerate(texts):
+        words.append(
+            {
+                "word": text,
+                "start": index * 0.4,
+                "end": (index + 1) * 0.4,
+            }
+        )
+    return [{"start": 0.0, "end": 4.4, "text": "".join(texts), "words": words}]
+
+
+class CaptionTests(unittest.TestCase):
+    def _paths(self, temp_dir):
+        transcript = Path(temp_dir) / "clean.json"
+        srt = Path(temp_dir) / "captions.srt"
+        transcript.write_text(
+            json.dumps(_sample_segments(), ensure_ascii=False), encoding="utf-8"
+        )
+        return transcript, srt
+
+    @patch("caption._ollama_generate")
+    def test_llm_selects_boundaries_without_rewriting_text(self, ollama_generate):
+        ollama_generate.return_value = (
+            '{"captions":["ちょっと今日は新聞のニュースネタでも",'
+            '"拾ってみようと思いました。"]}'
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+            output = srt.read_text(encoding="utf-8")
+
+        self.assertEqual(result["blocks"], 2)
+        self.assertEqual(result["method"], "llm")
+        self.assertEqual(len(result["captions"]), 2)
+        self.assertIn("ちょっと今日は新聞のニュースネタでも", output)
+        self.assertIn("拾ってみようと思いました。", output)
+        ollama_generate.assert_called_once()
+
+    @patch("caption._ollama_generate")
+    def test_invalid_llm_boundaries_use_heuristic_fallback(self, ollama_generate):
+        ollama_generate.return_value = '{"captions":["原文を書き換えた字幕"]}'
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+            output_exists = srt.exists()
+
+        self.assertEqual(result["method"], "llm+fallback")
+        self.assertTrue(output_exists)
+        self.assertEqual(ollama_generate.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

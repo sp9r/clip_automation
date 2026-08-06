@@ -1,0 +1,397 @@
+import json
+import os
+import uuid
+from copy import deepcopy
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_USER_TEMPLATE_PATH = PROJECT_ROOT / "data" / "user_caption_templates.json"
+PROJECT_SCHEMA_VERSION = 1
+
+BUILTIN_TEMPLATES = {
+    "standard": {
+        "id": "standard",
+        "name": "標準（下中央）",
+        "font_name": "Meiryo",
+        "font_size": 54,
+        "primary_color": "#FFFFFF",
+        "outline_color": "#000000",
+        "bold": True,
+        "italic": False,
+        "outline": 3.0,
+        "shadow": 1.0,
+        "alignment": 2,
+        "margin_v": 80,
+        "position_x": None,
+        "position_y": None,
+    },
+    "emphasis": {
+        "id": "emphasis",
+        "name": "強調（黄・太字）",
+        "font_name": "Meiryo",
+        "font_size": 64,
+        "primary_color": "#FFF200",
+        "outline_color": "#C00000",
+        "bold": True,
+        "italic": False,
+        "outline": 4.0,
+        "shadow": 2.0,
+        "alignment": 2,
+        "margin_v": 90,
+        "position_x": None,
+        "position_y": None,
+    },
+    "top": {
+        "id": "top",
+        "name": "上中央",
+        "font_name": "Meiryo",
+        "font_size": 50,
+        "primary_color": "#FFFFFF",
+        "outline_color": "#000000",
+        "bold": True,
+        "italic": False,
+        "outline": 3.0,
+        "shadow": 1.0,
+        "alignment": 8,
+        "margin_v": 70,
+        "position_x": None,
+        "position_y": None,
+    },
+}
+
+
+def _atomic_json_write(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_suffix(path.suffix + ".tmp")
+    with temp_path.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+        file.write("\n")
+    os.replace(temp_path, path)
+
+
+def _validate_color(value: str) -> str:
+    value = str(value or "").upper()
+    if len(value) != 7 or not value.startswith("#"):
+        raise ValueError("色は #RRGGBB 形式で指定してください。")
+    int(value[1:], 16)
+    return value
+
+
+def validate_template(template: dict) -> dict:
+    normalized = {
+        "id": str(template.get("id") or f"user_{uuid.uuid4().hex[:8]}"),
+        "name": str(template.get("name") or "名称未設定").strip(),
+        "font_name": str(template.get("font_name") or "Meiryo").strip(),
+        "font_size": int(template.get("font_size", 54)),
+        "primary_color": _validate_color(template.get("primary_color", "#FFFFFF")),
+        "outline_color": _validate_color(template.get("outline_color", "#000000")),
+        "bold": bool(template.get("bold", True)),
+        "italic": bool(template.get("italic", False)),
+        "outline": float(template.get("outline", 3.0)),
+        "shadow": float(template.get("shadow", 1.0)),
+        "alignment": int(template.get("alignment", 2)),
+        "margin_v": int(template.get("margin_v", 80)),
+        "position_x": template.get("position_x"),
+        "position_y": template.get("position_y"),
+    }
+    if not normalized["name"]:
+        raise ValueError("テンプレート名を入力してください。")
+    if not 8 <= normalized["font_size"] <= 300:
+        raise ValueError("文字サイズは8〜300で指定してください。")
+    if normalized["alignment"] not in range(1, 10):
+        raise ValueError("配置はASSの1〜9で指定してください。")
+    if normalized["margin_v"] < 0:
+        raise ValueError("上下余白は0以上で指定してください。")
+    for key in ("position_x", "position_y"):
+        if normalized[key] in ("", None):
+            normalized[key] = None
+        else:
+            normalized[key] = int(normalized[key])
+    return normalized
+
+
+def _load_user_template_data(path: str | os.PathLike | None = None) -> dict:
+    template_path = Path(path) if path else DEFAULT_USER_TEMPLATE_PATH
+    if not template_path.exists() or template_path.stat().st_size == 0:
+        return {"schema_version": 1, "templates": []}
+    with template_path.open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    if not isinstance(data, dict) or not isinstance(data.get("templates"), list):
+        raise ValueError("ユーザーテンプレートJSONの形式が不正です。")
+    return data
+
+
+def load_templates(path: str | os.PathLike | None = None) -> dict[str, dict]:
+    templates = deepcopy(BUILTIN_TEMPLATES)
+    for template in _load_user_template_data(path)["templates"]:
+        validated = validate_template(template)
+        templates[validated["id"]] = validated
+    return templates
+
+
+def save_user_template(
+    template: dict,
+    path: str | os.PathLike | None = None,
+) -> dict:
+    template_path = Path(path) if path else DEFAULT_USER_TEMPLATE_PATH
+    data = _load_user_template_data(template_path)
+    existing = None
+    requested_id = template.get("id")
+    for index, item in enumerate(data["templates"]):
+        if requested_id and item.get("id") == requested_id:
+            existing = index
+            break
+        if item.get("name") == template.get("name"):
+            existing = index
+            template["id"] = item.get("id")
+            break
+    validated = validate_template(template)
+    if validated["id"] in BUILTIN_TEMPLATES:
+        validated["id"] = f"user_{uuid.uuid4().hex[:8]}"
+    if existing is None:
+        data["templates"].append(validated)
+    else:
+        data["templates"][existing] = validated
+    _atomic_json_write(template_path, data)
+    return validated
+
+
+def delete_user_template(
+    template_id: str,
+    path: str | os.PathLike | None = None,
+) -> bool:
+    if template_id in BUILTIN_TEMPLATES:
+        raise ValueError("組み込みテンプレートは削除できません。")
+    template_path = Path(path) if path else DEFAULT_USER_TEMPLATE_PATH
+    data = _load_user_template_data(template_path)
+    remaining = [item for item in data["templates"] if item.get("id") != template_id]
+    if len(remaining) == len(data["templates"]):
+        return False
+    data["templates"] = remaining
+    _atomic_json_write(template_path, data)
+    return True
+
+
+def create_caption_project(
+    *,
+    captions: list[dict],
+    source_path: str,
+    edl_path: str,
+    run_dir: str,
+    default_template_id: str = "standard",
+    width: int = 1920,
+    height: int = 1080,
+    fps: int = 60,
+    max_chars: int = 24,
+) -> dict:
+    project = {
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "run_dir": str(run_dir),
+        "source_path": str(source_path),
+        "edl_path": str(edl_path),
+        "output": {"width": int(width), "height": int(height), "fps": int(fps)},
+        "caption_settings": {"max_chars": int(max_chars)},
+        "default_template_id": default_template_id,
+        "captions": [],
+    }
+    for index, caption in enumerate(captions, 1):
+        project["captions"].append(
+            {
+                "id": index,
+                "start": round(float(caption["start"]), 3),
+                "end": round(float(caption["end"]), 3),
+                "text": str(caption["text"]),
+                "template_id": caption.get("template_id") or "",
+            }
+        )
+    return project
+
+
+def save_caption_project(project: dict, path: str | os.PathLike):
+    project_path = Path(path)
+    _atomic_json_write(project_path, project)
+    return str(project_path)
+
+
+def load_caption_project(path: str | os.PathLike) -> dict:
+    with Path(path).open("r", encoding="utf-8") as file:
+        project = json.load(file)
+    if project.get("schema_version") != PROJECT_SCHEMA_VERSION:
+        raise ValueError("未対応の字幕プロジェクト形式です。")
+    return project
+
+
+def project_to_rows(project: dict) -> list[list]:
+    return [
+        [
+            caption["id"],
+            caption["start"],
+            caption["end"],
+            caption["text"],
+            caption.get("template_id", ""),
+        ]
+        for caption in project["captions"]
+    ]
+
+
+def update_project_from_rows(
+    project: dict,
+    rows,
+    *,
+    default_template_id: str,
+    width: int,
+    height: int,
+    fps: int,
+    max_chars: int,
+) -> dict:
+    templates = load_templates()
+    if default_template_id not in templates:
+        raise ValueError("デフォルトテンプレートが見つかりません。")
+    width, height, fps, max_chars = int(width), int(height), int(fps), int(max_chars)
+    if width < 320 or height < 240:
+        raise ValueError("解像度は320×240以上にしてください。")
+    if not 1 <= fps <= 240:
+        raise ValueError("FPSは1〜240で指定してください。")
+    if not 8 <= max_chars <= 80:
+        raise ValueError("字幕の文字数上限は8〜80で指定してください。")
+
+    updated_captions = []
+    for row_index, row in enumerate(rows or [], 1):
+        if len(row) < 5:
+            raise ValueError(f"字幕表の{row_index}行目に必要な列がありません。")
+        caption_id, start, end, text, template_id = row[:5]
+        start, end = float(start), float(end)
+        if start < 0 or end <= start:
+            raise ValueError(f"字幕{caption_id}の開始・終了時刻が不正です。")
+        text = str(text or "").strip()
+        if not text:
+            raise ValueError(f"字幕{caption_id}の本文が空です。")
+        template_id = str(template_id or "").strip()
+        if template_id and template_id not in templates:
+            raise ValueError(f"字幕{caption_id}のテンプレートが見つかりません: {template_id}")
+        updated_captions.append(
+            {
+                "id": int(caption_id),
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "text": text,
+                "template_id": template_id,
+            }
+        )
+    if not updated_captions:
+        raise ValueError("字幕が1件もありません。")
+
+    project["captions"] = updated_captions
+    project["default_template_id"] = default_template_id
+    project["output"] = {"width": width, "height": height, "fps": fps}
+    project["caption_settings"] = {"max_chars": max_chars}
+    return project
+
+
+def _ass_color(hex_color: str, alpha: str = "00") -> str:
+    color = _validate_color(hex_color)[1:]
+    red, green, blue = color[0:2], color[2:4], color[4:6]
+    return f"&H{alpha}{blue}{green}{red}"
+
+
+def _ass_time(seconds: float) -> str:
+    centiseconds = max(0, round(float(seconds) * 100))
+    hours, remainder = divmod(centiseconds, 360_000)
+    minutes, remainder = divmod(remainder, 6_000)
+    seconds_int, centiseconds = divmod(remainder, 100)
+    return f"{hours}:{minutes:02d}:{seconds_int:02d}.{centiseconds:02d}"
+
+
+def _ass_text(text: str) -> str:
+    return (
+        str(text)
+        .replace("\\", r"\\")
+        .replace("{", r"\{")
+        .replace("}", r"\}")
+        .replace("\n", r"\N")
+    )
+
+
+def write_ass_subtitles(
+    project: dict,
+    output_ass: str | os.PathLike,
+    *,
+    template_path: str | os.PathLike | None = None,
+) -> str:
+    templates = load_templates(template_path)
+    default_id = project.get("default_template_id", "standard")
+    if default_id not in templates:
+        raise ValueError(f"デフォルトテンプレートが見つかりません: {default_id}")
+
+    width = int(project["output"]["width"])
+    height = int(project["output"]["height"])
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {width}",
+        f"PlayResY: {height}",
+        "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    ]
+
+    for template_id, raw_template in templates.items():
+        template = validate_template(raw_template)
+        lines.append(
+            "Style: "
+            + ",".join(
+                [
+                    template_id,
+                    template["font_name"],
+                    str(template["font_size"]),
+                    _ass_color(template["primary_color"]),
+                    _ass_color(template["primary_color"]),
+                    _ass_color(template["outline_color"]),
+                    "&H80000000",
+                    "-1" if template["bold"] else "0",
+                    "-1" if template["italic"] else "0",
+                    "0",
+                    "0",
+                    "100",
+                    "100",
+                    "0",
+                    "0",
+                    "1",
+                    str(template["outline"]),
+                    str(template["shadow"]),
+                    str(template["alignment"]),
+                    "40",
+                    "40",
+                    str(template["margin_v"]),
+                    "1",
+                ]
+            )
+        )
+
+    lines.extend(
+        [
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ]
+    )
+    for caption in project["captions"]:
+        template_id = caption.get("template_id") or default_id
+        if template_id not in templates:
+            template_id = default_id
+        template = templates[template_id]
+        override = ""
+        if template.get("position_x") is not None and template.get("position_y") is not None:
+            override = f"{{\\pos({template['position_x']},{template['position_y']})}}"
+        lines.append(
+            f"Dialogue: 0,{_ass_time(caption['start'])},{_ass_time(caption['end'])},"
+            f"{template_id},,0,0,0,,{override}{_ass_text(caption['text'])}"
+        )
+
+    output_path = Path(output_ass)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+    return str(output_path)
