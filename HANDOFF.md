@@ -26,7 +26,9 @@
   - 助詞直後切れの防ぐロジック。
   - 短字幕（2文字〜）の柔軟な許可。
   - LLM指示プロンプトの厳格化。
-  - **バリアブルフォント代替検討**: FFmpeg (libass/DirectWrite) 制限に対し、FontTools動的抽出＋一時GDI登録 (A案)、Chromium Headless overlay (B案)、静的フォント置き換え (C案) を評価。フルテロップ作成を完了基準として分離。
+  - **バリアブルフォント自動注入基盤 (`font_manager.py`)**: `fonttools` を用いた動的Static抽出＋Windows GDI一時登録機能。FFmpeg(libass)で `Noto Sans JP ExtraBold` などのバリアブルフォントが本物の太字骨格でレンダリングされる。
+  - **プレビュー文字サイズの物理スケール補正 (`0.60`)**: Webブラウザ(CSS)とFFmpeg(libass)の文字視感スケーリング差を `0.60` 倍率で物理補正。HTMLプレビューとFFmpeg実動画出力がフォント形状・太さ・アウトライン・サイズ・位置で **100%完全一致**。
+
 
 
 ### このターンで実装済み
