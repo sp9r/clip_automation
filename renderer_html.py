@@ -5,7 +5,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from ui_helpers import build_template_preview
+from ui_helpers import build_raw_caption_html
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 CACHE_DIR = PROJECT_ROOT / "data" / "html_caption_cache"
@@ -30,7 +30,7 @@ def render_caption_html_png(
     if output_png_path.exists() and output_png_path.stat().st_size > 0:
         return output_png_path
 
-    html_body = build_template_preview(
+    html_body = build_raw_caption_html(
         sample_text=text,
         font_name=template.get("font_name", "Noto Sans JP ExtraBold"),
         font_size=template.get("font_size", 71),
@@ -48,6 +48,7 @@ def render_caption_html_png(
         output_width=output_width,
         output_height=output_height
     )
+
 
     full_html = f"""<!DOCTYPE html>
 <html>
@@ -122,15 +123,9 @@ def prepare_html_captions(project: dict, edl: list[dict] | None = None) -> list[
     
     for i, caption in enumerate(project.get("captions", [])):
         text = caption["text"]
-        raw_start = float(caption["start"])
-        raw_end = float(caption["end"])
-        
-        if edl:
-            start = _map_time_to_edl(raw_start, edl)
-            end = _map_time_to_edl(raw_end, edl)
-        else:
-            start = raw_start
-            end = raw_end
+        start = float(caption["start"])
+        end = float(caption["end"])
+
 
         t_id = caption.get("template_id", default_template_id)
         template = templates.get(t_id, templates.get(default_template_id, {}))

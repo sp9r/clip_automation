@@ -182,7 +182,7 @@ def parse_font_weight(font_name: str, bold_flag: bool = False) -> tuple[str, int
     return base_family or "Meiryo", matched_weight
 
 
-def build_template_preview(
+def build_raw_caption_html(
     sample_text,
     font_name,
     font_size,
@@ -218,7 +218,6 @@ def build_template_preview(
         top_percent = _number(position_y, height / 2, 0, height) / height * 100
         translate_x = -50
         translate_y = -50
-        alignment_label = "座標指定"
     else:
         column = (alignment_id - 1) % 3
         row = (alignment_id - 1) // 3
@@ -234,27 +233,7 @@ def build_template_preview(
         else:
             top_percent = margin_percent
             translate_y = 0
-        alignment_label = dict(
-            enumerate(
-                [
-                    "左下",
-                    "中央下",
-                    "右下",
-                    "左中央",
-                    "中央",
-                    "右中央",
-                    "左上",
-                    "中央上",
-                    "右上",
-                ],
-                start=1,
-            )
-        )[alignment_id]
 
-    max_width = 960 if width >= height else 420
-    if width == height:
-        max_width = 620
-    # ASS(libass)とブラウザ(CSS)の文字レンダリングサイズ比率を物理補正 (0.60)
     libass_scale = 0.60
     font_percent = (size / height * 100) * libass_scale
     outline_percent = (outline_size / height * 100) * libass_scale
@@ -269,10 +248,63 @@ def build_template_preview(
     weight = parsed_weight
     style = "italic" if bool(italic) else "normal"
 
+    return f"""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap');
+    .template-preview-stage {{
+        width: 100%;
+        height: 100%;
+        position: relative;
+        container-type: size;
+        background: transparent;
+    }}
+    </style>
+    <div class="template-preview-stage">
+      <div class="template-preview-text" style="
+        position:absolute;
+        left:{left_percent:.4f}%;top:{top_percent:.4f}%;
+        transform:translate({translate_x}%,-0%) translateY({translate_y}%);
+        font-family:'{font_css}','Noto Sans JP',sans-serif;
+        font-size:{font_percent:.5f}cqh;
+        color:{primary};font-weight:{weight};font-style:{style};
+        -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
+        paint-order:stroke fill;
+        text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
+        white-space:nowrap;
+      ">{text}</div>
+    </div>
+    """
 
+
+def build_template_preview(
+    sample_text,
+    font_name,
+    font_size,
+    primary_color,
+    outline_color,
+    bold,
+    italic,
+    outline,
+    shadow,
+    alignment,
+    margin_v,
+    use_custom_position,
+    position_x,
+    position_y,
+    output_width,
+    output_height,
+) -> str:
+    width = int(_number(output_width, 1920, 320, 7680))
+    height = int(_number(output_height, 1080, 240, 7680))
     is_portrait = height > width
     aspect_ratio = width / height
     orientation_label = "縦動画 (Shorts 9:16)" if is_portrait else ("正方形 (1:1)" if width == height else "横動画 (16:9)")
+
+    raw_caption_html = build_raw_caption_html(
+        sample_text, font_name, font_size, primary_color, outline_color,
+        bold, italic, outline, shadow, alignment, margin_v,
+        use_custom_position, position_x, position_y, width, height
+    )
 
     shorts_safe_area = ""
     if is_portrait:
@@ -289,7 +321,6 @@ def build_template_preview(
 
     return f"""
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap');
     .template-preview-shell {{
         width: 100%;
         min-height: 480px;
@@ -352,48 +383,18 @@ def build_template_preview(
         background: #000000;
         margin: auto;
     }}
-
-
-    .template-preview-stage {{
-        width: 100%;
-        height: 100%;
-        position: relative;
-        container-type: size;
-        background: #000000;
-    }}
-
-    /* ガイド十字線 */
-    .template-preview-stage::before {{
-        content: "";
-        position: absolute;
-        inset: 0;
-        border: 1px solid rgba(255,255,255,0.06);
-        pointer-events: none;
-    }}
     </style>
     <div class="template-preview-shell">
       <div class="template-preview-badge">
         画面解像度: {width} × {height} ({orientation_label})
       </div>
       <div class="video-monitor-wrapper">
-        <div class="template-preview-stage">
-          {shorts_safe_area}
-          <div class="template-preview-text" style="
-            position:absolute;
-            left:{left_percent:.4f}%;top:{top_percent:.4f}%;
-            transform:translate({translate_x}%,-0%) translateY({translate_y}%);
-            font-family:'{font_css}','Noto Sans JP',sans-serif;
-            font-size:{font_percent:.5f}cqh;
-            color:{primary};font-weight:{weight};font-style:{style};
-            -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
-            paint-order:stroke fill;
-            text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
-            white-space:nowrap;
-          ">{text}</div>
-        </div>
+        {shorts_safe_area}
+        {raw_caption_html}
       </div>
     </div>
     """
+
 
 
 
