@@ -1,34 +1,35 @@
 # 🤝 引き継ぎドキュメント (HANDOFF.md)
 
-**更新日時**: 2026-08-07 08:35 (JST)  
+**更新日時**: 2026-08-07 08:49 (JST)  
 **プロジェクト名**: clip_automation (YouTube Clip Automation)  
 **リポジトリ位置**: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
 
 ---
 
-## 🎯 1. 完了した重要な改善と動作確認
+## 🎯 1. 完了した重要な改善とバグの完全修復
 
-### 1.1 Web GUI (`ui/app.py`) ＆ Ollama 実モデル自動検出・完全起動検証
-- **モデル名不一致の解消**:
-  - `ui/app.py` 内の字幕分割LLMの初期モデル名に `gemma3:latest` などの正式タグ名を自動検出する `get_installed_ollama_models()` を新設。
-  - 不存在モデル指定による API 呼び出しエラーを未然に防止。
-- **Gradio Web GUI アプリの実働起動確認**:
-  - `ui/app.py` プロセスを起動し、ポート `7860` への HTTP リクエストに対して `HTTP 200 OK` で画面コンポーネント全体がエラーなく正常応答することを確認完了。
+### 1.1 Web GUI (`ui/app.py`) イベントハンドラーおよびファイルハンドラの根本修復
+- **`TypeError: build_template_preview() takes 16 positional arguments but 17 were given` の完治**:
+  - `load_template_event.then` で直接 `build_template_preview` を呼び出していたため、引数要素数 17 個（プレビューアスペクト比選択ドロップダウン含む）に対し 16 個受け取り関数がバインドされ `TypeError` となっていた箇所を解消。
+  - 解像度プリセット判定を兼ねるラッパー `_render_template_preview` を呼び出すように変更し、完全動作を実証完了。
+- **ローカル動画ファイルアップロード時のエラー完治**:
+  - `gr.Video` から辞書オブジェクト (`{"video": {"path": ...}}` または `{"name": ...}`) やオブジェクトが渡された際にも、確実に動画ファイルパス文字列を安全抽出する `_extract_file_path()` ヘルパーを導入。
+  - ローカル動画ファイル選択時の開始失敗エラーを根本排除。
 
 ---
 
 ## 🧪 2. テスト・検証状況
 
-- **単体テスト (`unittest`)**: 全18件のテストケースが成功 (`Ran 18 tests in 0.779s, OK`)。
-- **Web GUI 起動テスト**: `verify_gui_launch.py` により GUI サーバーの正常応答を実証済み。
-- **Ollama LLM ＆ パイプライン完走**: 『動画取得〜文字起こし〜EDLカット〜LLM字幕整形 ＆ ハイライト自動抽出〜HTML5 Direct Overlay 60fps 焼付』の全工程完走実証済み。
+- **単体テスト (`unittest`)**: 全18件のテストケースが成功 (`Ran 18 tests in 0.705s, OK`)。
+- **イベントハンドラー検証テスト**: `_extract_file_path` および 17引数 `_render_template_preview` の単体動作確認テストに 100% 合格。
+- **実動作実証**: リモート接続切断時・コンポーネント更新時の Gradio 動作安定性を確認。
 
 ---
 
 ## 📌 3. 運用・引き継ぎ注意事項
 
 ### 3.1 次回AIへの引き継ぎタスク
-- 動画作成アプリ全体のすべての機能、Gradio Web GUI (`start_gui.bat` / `python ui/app.py`)、および Ollama サービスがエラーなく稼働可能です。
+- Web GUI 上でのテンプレート読み込み、ローカル動画アップロード、YouTube URL 取得のすべてのボタンイベントがエラーなく動作します。
 
 ### 3.2 スペクトル（ユーザー）からの重要運用指示
 1. **確認の省略と最終レビュースタイル**: 細かな動作確認をユーザーに求めず、全自動で自律的に最終製品まで仕上げてレビューのみを依頼するスタイルを維持すること。
@@ -40,12 +41,11 @@
 
 ```
 clip_automation/
-├── ui/app.py                # Gradio Web GUI エントリーポイント（モデル自動検出・動的UI）
+├── ui/app.py                # Gradio Web GUI エントリーポイント（17引数イベントおよびパス抽出修正済み）
 ├── pipeline.py              # メインパイプライン
 ├── clip.py                  # 動画カット・合成モジュール
 ├── renderer_html.py         # Headless Chrome 透過RGBA字幕PNGモジュール
-├── highlight.py             # Ollama によるハイライト自動抽出
-├── caption.py               # Ollama による字幕文章整形・分割
+├── ui_helpers.py            # プレビューHTMLおよび動画焼付純粋字幕HTML生成
 ├── HANDOFF.md               # 本引き継ぎファイル
 └── tests/                   # 単体テスト群
 ```

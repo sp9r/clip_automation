@@ -163,14 +163,31 @@ def _settings(width, height, fps, max_chars, segmentation_mode, caption_model, d
     }
 
 
-def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+def _extract_file_path(source):
     if not source:
+        return ""
+    if isinstance(source, str):
+        return source
+    if isinstance(source, dict):
+        if "video" in source and isinstance(source["video"], dict):
+            return source["video"].get("path") or source["video"].get("name") or ""
+        return source.get("path") or source.get("name") or ""
+    if hasattr(source, "name"):
+        return getattr(source, "name")
+    if hasattr(source, "path"):
+        return getattr(source, "path")
+    return str(source)
+
+
+def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+    clean_source = _extract_file_path(source)
+    if not clean_source:
         gr.Warning("動画またはURLを指定してください。")
         payload = get_preview_payload("")
         return None, gr.update(), _progress_card(None), "動画またはURLを指定してください。", payload, payload
     try:
         manifest = JOB_MANAGER.create_job(
-            str(source),
+            clean_source,
             is_local=is_local,
             settings=_settings(
                 width,
@@ -183,6 +200,7 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
                 encoder,
             ),
         )
+
         payload = get_preview_payload(manifest["job_id"])
         
         if manifest.get("request_reused"):
@@ -1059,11 +1077,12 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         show_progress="hidden",
     )
     load_template_event.then(
-        build_template_preview,
+        _render_template_preview,
         inputs=template_preview_inputs,
         outputs=template_preview,
         show_progress="hidden",
     )
+
 
 
 if __name__ == "__main__":
