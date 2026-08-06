@@ -219,3 +219,20 @@ Ollamaを起動し、`ollama list`で`qwen2.5:14b`と`gemma3`を確認します�
 - `tests\`: 自動テスト
 - Obsidian `30_Projects_and_Ideas\youtube_clip_automation.md`: プロジェクト正本
 - Obsidian `30_Projects_and_Ideas\youtube_clip_automation_architecture.md`: 詳細設計
+
+## 13. プロジェクト全体で見る場所
+
+| 知りたいこと・管理対象 | 正本 |
+|---|---|
+| アプリの起動・操作・トラブル対応 | この`README.md` |
+| 現在の実装、検証証拠、次の開発作業 | アプリ直下`HANDOFF.md` |
+| プロジェクト目的とロードマップ | Obsidian `youtube_clip_automation.md` |
+| UI最適化の要件・受入条件 | Obsidian `youtube_clip_automation_ui_optimization_spec.md` |
+| アーキテクチャ | Obsidian `youtube_clip_automation_architecture.md` |
+| 全体TODO | Obsidian `todo_list.md` |
+| 開発・テスト・不具合の履歴 | Obsidian `development_log.md` |
+| 各runの現在状態・進捗・設定 | `data\runs\<run ID>\job_manifest.json` |
+| 字幕プロジェクト | 各runの`caption_project.json` |
+| ユーザー字幕テンプレート | `data\user_caption_templates.json` |
+
+日常操作はREADME、開発を始める時は`HANDOFF.md`、計画変更はObsidian正本、実行中の状態はrunごとの`job_manifest.json`を見ます。

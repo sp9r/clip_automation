@@ -29,6 +29,13 @@ from subtitle_project import (
     update_project_from_rows,
     write_ass_subtitles,
 )
+from ui_helpers import (
+    RESOLUTION_CHOICES,
+    apply_resolution_preset,
+    build_template_preview,
+    detect_resolution_preset,
+    installed_font_names,
+)
 
 
 RUNS_DIR = (PROJECT_ROOT / "data" / "runs").resolve()
@@ -71,6 +78,15 @@ def _format_seconds(value):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
+def _format_eta(manifest):
+    value = manifest.get("eta_seconds")
+    if value is not None:
+        return _format_seconds(value)
+    if manifest.get("status") in {"running", "cancel_requested"}:
+        return "計測中"
+    return "--"
+
+
 def _progress_card(manifest: dict | None) -> str:
     if not manifest:
         return "<div class='job-card'><b>ジョブ未選択</b><p>新規処理または既存runを選択してください。</p></div>"
@@ -85,7 +101,7 @@ def _progress_card(manifest: dict | None) -> str:
       <div class="job-stage">{manifest.get('stage_number', 0)}/{manifest.get('stage_count', 6)} {html.escape(stage_label)} — 段階内 {float(manifest.get('stage_progress', 0)):.1f}%</div>
       <div class="job-progress"><div style="width:{overall:.2f}%"></div></div>
       <div class="job-overall">全体 {overall:.1f}%</div>
-      <div class="job-times">経過 {_format_seconds(manifest.get('elapsed_seconds'))} ／ 残り目安 {_format_seconds(manifest.get('eta_seconds'))}</div>
+      <div class="job-times">経過 {_format_seconds(manifest.get('elapsed_seconds'))} ／ 残り目安 {_format_eta(manifest)}</div>
       <p>{message}</p>
     </div>
     """
@@ -155,11 +171,16 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
             ),
         )
         payload = get_preview_payload(manifest["job_id"])
+        start_message = (
+            "同じ入力・設定のジョブがすでに処理中のため、新しいrunを増やさず既存ジョブを表示しました。"
+            if manifest.get("request_reused")
+            else "バックグラウンド処理を開始しました。画面を閉じてもrun状態は保存されます。"
+        )
         return (
             manifest["job_id"],
             gr.update(choices=_job_choices(), value=manifest["job_id"]),
             _progress_card(manifest),
-            "バックグラウンド処理を開始しました。画面を閉じてもrun状態は保存されます。",
+            start_message,
             payload,
             payload,
         )
@@ -421,7 +442,7 @@ def load_template_for_edit(template_id):
         template["primary_color"], template["outline_color"], template["bold"],
         template["italic"], template["outline"], template["shadow"], template["alignment"],
         template["margin_v"], use_custom_position, template["position_x"], template["position_y"],
-        "読み込みました。組み込みテンプレートを保存すると複製されます。",
+        "読み込みました。変更内容は上のプレビューへ即時反映されます。組み込みテンプレートを保存すると複製されます。",
     )
 
 
@@ -444,7 +465,7 @@ def save_template_from_ui(template_id, name, font_name, font_size, primary_color
             gr.update(choices=standard_choices, value=saved["id"]),
             gr.update(choices=individual_choices, value=saved["id"]),
             saved["id"],
-            f"テンプレート「{saved['name']}」を保存しました。プレビューで再読込してください。",
+            f"テンプレート「{saved['name']}」を保存しました。",
         )
     except Exception as exc:
         return gr.update(), gr.update(), gr.update(), template_id, f"保存失敗: {exc}"
@@ -465,15 +486,41 @@ def delete_template_from_ui(template_id):
         return gr.update(), gr.update(), gr.update(), f"削除失敗: {exc}"
 
 
+def toggle_custom_position(enabled):
+    return gr.update(interactive=bool(enabled)), gr.update(interactive=bool(enabled))
+
+
 initial_template_choices = _template_choices()
 initial_job_choices = _job_choices()
+initial_font_choices = installed_font_names()
 
 CSS = """
-.job-card { border: 1px solid #444; border-radius: 10px; padding: 14px; background: #171717; }
+.gradio-container { max-width: 1500px !important; }
+.job-card { border: 1px solid #444; border-radius: 14px; padding: 16px; background: #171717; }
 .job-card-head { display:flex; justify-content:space-between; gap:12px; }
 .job-stage,.job-overall,.job-times { margin-top:8px; }
 .job-progress { height:14px; background:#333; border-radius:8px; overflow:hidden; margin-top:10px; }
 .job-progress > div { height:100%; background:linear-gradient(90deg,#f05a24,#ff9b4a); transition:width .3s; }
+.section-note { color:#aaa; margin-top:-4px; }
+.template-preview-shell { width:100%; padding:4px 0 10px; }
+.template-preview-stage {
+  position:relative; width:100%; margin:0 auto; overflow:hidden; container-type:size;
+  border:1px solid #555; border-radius:14px; background:#111; box-shadow:0 12px 34px rgba(0,0,0,.35);
+}
+.template-preview-scene { position:absolute; inset:0; background:linear-gradient(135deg,#1c3150 0%,#845163 46%,#d19b72 100%); }
+.template-preview-scene::before { content:""; position:absolute; inset:0; background:linear-gradient(180deg,transparent 50%,rgba(0,0,0,.5)); }
+.template-preview-light { position:absolute; border-radius:50%; filter:blur(2cqh); opacity:.52; }
+.template-preview-light.light-one { width:42%; height:65%; left:-8%; top:-15%; background:#66c7ff; }
+.template-preview-light.light-two { width:38%; height:55%; right:-5%; top:2%; background:#ffb066; }
+.template-preview-subject { position:absolute; width:24%; height:72%; left:38%; bottom:-10%; border-radius:48% 48% 20% 20%; background:linear-gradient(160deg,#222,#090909); box-shadow:0 0 4cqh rgba(255,255,255,.18); }
+.template-preview-safe { position:absolute; inset:5%; border:1px dashed rgba(255,255,255,.28); pointer-events:none; }
+.template-preview-text { position:absolute; z-index:3; width:max-content; max-width:90%; line-height:1.28; text-align:center; white-space:pre-wrap; overflow-wrap:anywhere; letter-spacing:.02em; }
+.template-preview-meta { position:absolute; z-index:4; top:8px; left:10px; padding:4px 7px; border-radius:6px; color:#eee; background:rgba(0,0,0,.58); font:11px/1.2 Segoe UI,sans-serif; }
+.template-preview-note { margin:8px 0 0; color:#aaa; text-align:center; font-size:.86rem; }
+@media (max-width: 760px) {
+  .job-card-head { flex-direction:column; }
+  .template-preview-meta { font-size:9px; }
+}
 """
 
 with gr.Blocks(title="YouTube Clip Automation") as app:
@@ -484,12 +531,23 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     poll_timer = gr.Timer(1.0, active=True)
 
     gr.Markdown("# 🎬 YouTube 切り抜き自動化・字幕エディタ")
-    gr.Markdown("処理はバックグラウンドジョブとして保存され、停止・再開・段階別進捗に対応します。")
+    gr.Markdown("処理はrun単位で保存されます。新規処理 → 進捗確認 → 字幕編集 → 最終書き出しの順で操作します。")
 
-    with gr.Accordion("出力・自動字幕設定", open=True):
+    with gr.Accordion("① 出力・自動字幕設定", open=True):
+        gr.Markdown("解像度プリセットを選んだ後も、横・縦の数値は自由に上書きできます。", elem_classes="section-note")
         with gr.Row():
-            output_width = gr.Number(value=1920, label="横解像度", minimum=320, maximum=7680)
-            output_height = gr.Number(value=1080, label="縦解像度", minimum=240, maximum=4320)
+            resolution_preset = gr.Dropdown(
+                choices=RESOLUTION_CHOICES,
+                value="fhd_landscape",
+                label="解像度プリセット",
+                info="720p / FHD / 4K、横・縦・正方形",
+            )
+            output_width = gr.Number(
+                value=1920, label="横解像度（px）", minimum=320, maximum=7680
+            )
+            output_height = gr.Number(
+                value=1080, label="縦解像度（px）", minimum=240, maximum=7680
+            )
             output_fps = gr.Number(value=60, label="FPS", minimum=1, maximum=240)
             max_chars = gr.Number(value=32, label="字幕の文字数上限", minimum=8, maximum=80)
         with gr.Row():
@@ -509,6 +567,8 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 value="auto", label="動画エンコーダー",
             )
 
+    gr.Markdown("## ② runの実行・再開")
+    gr.Markdown("同じ入力・同じ設定で開始ボタンを連打しても、処理中の1ジョブへ統合します。", elem_classes="section-note")
     with gr.Row():
         job_selector = gr.Dropdown(choices=initial_job_choices, label="既存run")
         load_job_btn = gr.Button("runを読み込む")
@@ -527,10 +587,10 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             with gr.Tabs():
                 with gr.Tab("YouTubeから取得"):
                     yt_url = gr.Textbox(label="YouTube URL")
-                    yt_btn = gr.Button("バックグラウンド処理を開始", variant="primary")
+                    yt_btn = gr.Button("YouTube処理を開始", variant="primary")
                 with gr.Tab("ローカル動画"):
                     local_file = gr.Video(label="動画ファイル", sources=["upload"])
-                    local_btn = gr.Button("バックグラウンド処理を開始", variant="primary")
+                    local_btn = gr.Button("ローカル動画処理を開始", variant="primary")
             with gr.Row():
                 out_video = gr.Video(label="完成動画", interactive=False)
                 with gr.Column():
@@ -573,28 +633,88 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             render_btn = gr.Button("表の編集を保存して最終書き出し", variant="primary")
 
         with gr.Tab("テンプレート管理"):
-            template_selector = gr.Dropdown(
-                choices=initial_template_choices, value="standard", label="読み込むテンプレート"
+            with gr.Row():
+                template_selector = gr.Dropdown(
+                    choices=initial_template_choices,
+                    value="standard",
+                    label="読み込むテンプレート",
+                    scale=3,
+                )
+                load_template_btn = gr.Button("読み込む", scale=1)
+
+            gr.Markdown("### 作成中のライブプレビュー")
+            template_sample_text = gr.Textbox(
+                label="プレビュー文字",
+                value="字幕の見た目をここで確認できます。",
+                lines=2,
+                info="文字を入力すると、下の画面へ即時反映されます。",
             )
-            load_template_btn = gr.Button("テンプレートを読み込む")
-            with gr.Row():
-                template_name = gr.Textbox(label="テンプレート名", value="新規テンプレート")
-                font_name = gr.Textbox(label="フォント", value="Meiryo")
-                font_size = gr.Number(label="文字サイズ", value=54, minimum=8, maximum=300)
-            with gr.Row():
-                primary_color = gr.ColorPicker(label="文字色", value="#FFFFFF")
-                outline_color = gr.ColorPicker(label="縁取り色", value="#000000")
-                bold = gr.Checkbox(label="太字", value=True)
-                italic = gr.Checkbox(label="斜体", value=False)
-            with gr.Row():
-                outline_width = gr.Number(label="縁取り幅", value=3, minimum=0, maximum=20)
-                shadow = gr.Number(label="影", value=1, minimum=0, maximum=20)
-                alignment = gr.Dropdown(choices=ALIGNMENT_CHOICES, value=2, label="基準位置")
-                margin_v = gr.Number(label="上下余白", value=80, minimum=0)
-            use_custom_position = gr.Checkbox(label="座標指定を使う", value=False)
-            with gr.Row():
-                position_x = gr.Number(label="X座標（任意）", value=None)
-                position_y = gr.Number(label="Y座標（任意）", value=None)
+            template_preview = gr.HTML(
+                value=build_template_preview(
+                    "字幕の見た目をここで確認できます。",
+                    "Meiryo",
+                    54,
+                    "#FFFFFF",
+                    "#000000",
+                    True,
+                    False,
+                    3,
+                    1,
+                    2,
+                    80,
+                    False,
+                    None,
+                    None,
+                    1920,
+                    1080,
+                )
+            )
+
+            with gr.Accordion("文字・フォント", open=True):
+                with gr.Row():
+                    template_name = gr.Textbox(
+                        label="テンプレート名", value="新規テンプレート"
+                    )
+                    font_name = gr.Dropdown(
+                        choices=initial_font_choices,
+                        value="Meiryo",
+                        allow_custom_value=True,
+                        filterable=True,
+                        label="フォント",
+                        info="インストール済み一覧から選択。名前の直接入力も可能",
+                    )
+                    font_size = gr.Number(
+                        label="文字サイズ", value=54, minimum=8, maximum=300
+                    )
+                with gr.Row():
+                    bold = gr.Checkbox(label="太字", value=True)
+                    italic = gr.Checkbox(label="斜体", value=False)
+
+            with gr.Accordion("色・縁取り・影", open=True):
+                with gr.Row():
+                    primary_color = gr.ColorPicker(label="文字色", value="#FFFFFF")
+                    outline_color = gr.ColorPicker(label="縁取り色", value="#000000")
+                    outline_width = gr.Number(
+                        label="縁取り幅", value=3, minimum=0, maximum=20
+                    )
+                    shadow = gr.Number(label="影", value=1, minimum=0, maximum=20)
+
+            with gr.Accordion("位置", open=True):
+                with gr.Row():
+                    alignment = gr.Dropdown(
+                        choices=ALIGNMENT_CHOICES, value=2, label="基準位置"
+                    )
+                    margin_v = gr.Number(label="上下余白", value=80, minimum=0)
+                    use_custom_position = gr.Checkbox(
+                        label="X/Y座標を直接指定", value=False
+                    )
+                with gr.Row():
+                    position_x = gr.Number(
+                        label="X座標", value=None, interactive=False
+                    )
+                    position_y = gr.Number(
+                        label="Y座標", value=None, interactive=False
+                    )
             with gr.Row():
                 save_template_btn = gr.Button("新規保存／更新", variant="primary")
                 delete_template_btn = gr.Button("ユーザーテンプレートを削除")
@@ -604,6 +724,24 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         output_width, output_height, output_fps, max_chars, segmentation_mode,
         caption_model, default_template, video_encoder,
     ]
+    resolution_preset.change(
+        apply_resolution_preset,
+        inputs=[resolution_preset, output_width, output_height],
+        outputs=[output_width, output_height],
+        show_progress="hidden",
+    )
+    output_width.input(
+        detect_resolution_preset,
+        inputs=[output_width, output_height],
+        outputs=resolution_preset,
+        show_progress="hidden",
+    )
+    output_height.input(
+        detect_resolution_preset,
+        inputs=[output_width, output_height],
+        outputs=resolution_preset,
+        show_progress="hidden",
+    )
     start_outputs = [
         active_job_id,
         job_selector,
@@ -667,7 +805,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         outline_color, bold, italic, outline_width, shadow, alignment, margin_v,
         use_custom_position, position_x, position_y, template_status,
     ]
-    load_template_btn.click(
+    load_template_event = load_template_btn.click(
         load_template_for_edit, inputs=template_selector, outputs=template_field_outputs
     )
     save_template_btn.click(
@@ -683,6 +821,71 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         delete_template_from_ui,
         inputs=template_edit_id,
         outputs=[template_selector, default_template, individual_template, template_status],
+    )
+
+    template_preview_inputs = [
+        template_sample_text,
+        font_name,
+        font_size,
+        primary_color,
+        outline_color,
+        bold,
+        italic,
+        outline_width,
+        shadow,
+        alignment,
+        margin_v,
+        use_custom_position,
+        position_x,
+        position_y,
+        output_width,
+        output_height,
+    ]
+    for preview_input in [
+        template_sample_text,
+        font_name,
+        font_size,
+        primary_color,
+        outline_color,
+        bold,
+        italic,
+        outline_width,
+        shadow,
+        alignment,
+        margin_v,
+        use_custom_position,
+        position_x,
+        position_y,
+    ]:
+        preview_input.input(
+            build_template_preview,
+            inputs=template_preview_inputs,
+            outputs=template_preview,
+            show_progress="hidden",
+        )
+    output_width.change(
+        build_template_preview,
+        inputs=template_preview_inputs,
+        outputs=template_preview,
+        show_progress="hidden",
+    )
+    output_height.change(
+        build_template_preview,
+        inputs=template_preview_inputs,
+        outputs=template_preview,
+        show_progress="hidden",
+    )
+    use_custom_position.change(
+        toggle_custom_position,
+        inputs=use_custom_position,
+        outputs=[position_x, position_y],
+        show_progress="hidden",
+    )
+    load_template_event.then(
+        build_template_preview,
+        inputs=template_preview_inputs,
+        outputs=template_preview,
+        show_progress="hidden",
     )
 
 

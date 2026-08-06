@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import threading
@@ -76,6 +77,24 @@ def _stage_number(stage_id: str | None) -> int:
     return ids.index(stage_id) + 1 if stage_id in ids else 0
 
 
+def _request_key(source: str, is_local: bool, settings: dict) -> str:
+    source_text = str(source or "").strip()
+    if is_local and source_text:
+        source_text = os.path.normcase(os.path.abspath(source_text))
+    payload = {
+        "source": source_text,
+        "is_local": bool(is_local),
+        "settings": settings,
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 class JobManager:
     def __init__(self, runs_dir: str | os.PathLike | None = None):
         self.runs_dir = (
@@ -101,6 +120,19 @@ class JobManager:
             manifest = json.load(file)
         if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
             raise ValueError("未対応のジョブマニフェストです。")
+        manifest.setdefault(
+            "request_key",
+            _request_key(
+                manifest.get("source", ""),
+                bool(manifest.get("is_local")),
+                manifest.get("settings", {}),
+            ),
+        )
+        manifest.setdefault(
+            "attempt_started_progress",
+            float(manifest.get("overall_progress", 0.0)),
+        )
+        manifest.setdefault("progress_rate_per_second", None)
         return manifest
 
     def _save(self, manifest: dict):
@@ -124,6 +156,7 @@ class JobManager:
             "source": source,
             "is_local": bool(is_local),
             "settings": settings,
+            "request_key": _request_key(source, is_local, settings),
             "current_stage": None,
             "stage_number": 0,
             "stage_count": len(STAGE_DEFINITIONS),
@@ -136,6 +169,8 @@ class JobManager:
             "finished_at": None,
             "elapsed_seconds": 0.0,
             "eta_seconds": None,
+            "attempt_started_progress": 0.0,
+            "progress_rate_per_second": None,
             "stages": _new_stages(),
             "artifacts": {},
             "results": None,
@@ -151,18 +186,37 @@ class JobManager:
         settings: dict,
         auto_start: bool = True,
     ) -> dict:
-        run_dir = _create_run_dir(self.runs_dir.parent)
-        job_id = run_dir.name
-        manifest = self._base_manifest(
-            job_id=job_id,
-            source=str(source),
-            is_local=is_local,
-            settings=settings,
-        )
-        self._save(manifest)
-        if auto_start:
-            self.start(job_id, resume=False)
-        return self.get(job_id)
+        with self._lock:
+            request_key = _request_key(str(source), is_local, settings)
+            for manifest_path in sorted(
+                self.runs_dir.glob(f"*/{MANIFEST_NAME}"), reverse=True
+            ):
+                try:
+                    candidate = self.get(manifest_path.parent.name)
+                except (OSError, ValueError, json.JSONDecodeError):
+                    continue
+                if (
+                    candidate.get("request_key") == request_key
+                    and candidate.get("status")
+                    in {"pending", "running", "cancel_requested"}
+                ):
+                    candidate["request_reused"] = True
+                    return candidate
+
+            run_dir = _create_run_dir(self.runs_dir.parent)
+            job_id = run_dir.name
+            manifest = self._base_manifest(
+                job_id=job_id,
+                source=str(source),
+                is_local=is_local,
+                settings=settings,
+            )
+            self._save(manifest)
+            if auto_start:
+                self.start(job_id, resume=False)
+            result = self.get(job_id)
+            result["request_reused"] = False
+            return result
 
     def adopt_run(self, job_id_or_path: str | os.PathLike) -> dict:
         candidate = Path(job_id_or_path)
@@ -263,9 +317,18 @@ class JobManager:
                 elapsed = (datetime.now(timezone.utc) - started).total_seconds()
                 manifest["elapsed_seconds"] = round(max(0.0, elapsed), 1)
                 overall = _calculate_overall(manifest["stages"])
-                manifest["eta_seconds"] = (
-                    round(elapsed * (100 - overall) / overall, 1) if overall > 0 else None
-                )
+                baseline = float(manifest.get("attempt_started_progress", 0.0))
+                gained = max(0.0, overall - baseline)
+                if elapsed >= 1.0 and gained >= 0.05:
+                    rate = gained / elapsed
+                    manifest["progress_rate_per_second"] = round(rate, 6)
+                    manifest["eta_seconds"] = round(
+                        max(0.0, 100.0 - overall) / rate,
+                        1,
+                    )
+                else:
+                    manifest["progress_rate_per_second"] = None
+                    manifest["eta_seconds"] = None
             self._save(manifest)
 
     def _worker(
@@ -277,6 +340,7 @@ class JobManager:
     ):
         with self._lock:
             manifest = self._load(job_id)
+            baseline_progress = _calculate_overall(manifest["stages"])
             manifest.update(
                 {
                     "status": "running",
@@ -285,6 +349,8 @@ class JobManager:
                     "finished_at": None,
                     "elapsed_seconds": 0.0,
                     "eta_seconds": None,
+                    "attempt_started_progress": baseline_progress,
+                    "progress_rate_per_second": None,
                     "error": None,
                     "message": "処理を開始しました。",
                 }
@@ -434,6 +500,11 @@ class JobManager:
             if active and active["thread"].is_alive():
                 raise RuntimeError("実行中の設定は変更できません。先に停止してください。")
             manifest["settings"].update(updates)
+            manifest["request_key"] = _request_key(
+                manifest.get("source", ""),
+                bool(manifest.get("is_local")),
+                manifest["settings"],
+            )
             self._save(manifest)
             return manifest
 

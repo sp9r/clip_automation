@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from job_control import PipelineCancelled
@@ -10,6 +11,19 @@ from subtitle_project import create_caption_project, save_caption_project
 
 
 class JobManagerTests(unittest.TestCase):
+    @staticmethod
+    def _settings():
+        return {
+            "output_width": 1920,
+            "output_height": 1080,
+            "output_fps": 60,
+            "max_chars": 32,
+            "use_llm_captions": True,
+            "caption_model": "qwen2.5:14b",
+            "default_template_id": "standard",
+            "video_encoder": "auto",
+        }
+
     def test_adopt_run_resumes_from_render(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             runs_dir = Path(temp_dir) / "runs"
@@ -53,6 +67,54 @@ class JobManagerTests(unittest.TestCase):
 
         with self.assertRaises(PipelineCancelled):
             raise_if_cancelled(event)
+
+    def test_repeated_start_request_reuses_pending_job(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = JobManager(Path(temp_dir) / "runs")
+            first = manager.create_job(
+                "https://example.com/video",
+                is_local=False,
+                settings=self._settings(),
+                auto_start=False,
+            )
+            second = manager.create_job(
+                "https://example.com/video",
+                is_local=False,
+                settings=self._settings(),
+                auto_start=False,
+            )
+
+            self.assertEqual(first["job_id"], second["job_id"])
+            self.assertFalse(first["request_reused"])
+            self.assertTrue(second["request_reused"])
+            self.assertEqual(len(list(manager.runs_dir.iterdir())), 1)
+
+    def test_eta_uses_progress_gained_in_current_attempt(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = JobManager(Path(temp_dir) / "runs")
+            manifest = manager.create_job(
+                "https://example.com/video",
+                is_local=False,
+                settings=self._settings(),
+                auto_start=False,
+            )
+            job_id = manifest["job_id"]
+            stored = manager._load(job_id)
+            for stage_id in ("acquire", "transcribe", "jumpcut", "captions"):
+                stored["stages"][stage_id]["progress"] = 1.0
+                stored["stages"][stage_id]["status"] = "completed"
+            stored["started_at"] = (
+                datetime.now(timezone.utc) - timedelta(seconds=10)
+            ).isoformat()
+            stored["attempt_started_progress"] = 50.0
+            manager._save(stored)
+
+            manager._update_progress(job_id, "render", 0.5, "ETAテスト")
+            updated = manager._load(job_id)
+
+            self.assertEqual(updated["overall_progress"], 72.5)
+            self.assertGreater(updated["eta_seconds"], 10)
+            self.assertLess(updated["eta_seconds"], 15)
 
 
 if __name__ == "__main__":
