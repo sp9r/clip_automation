@@ -271,17 +271,19 @@ def build_template_preview(
 
 
     is_portrait = height > width
+    aspect_ratio = width / height
+    orientation_label = "縦動画 (Shorts 9:16)" if is_portrait else ("正方形 (1:1)" if width == height else "横動画 (16:9)")
+
     shorts_safe_area = ""
     if is_portrait:
-        # YouTube ShortsのUI被りを想定した半透明ガイド
         shorts_safe_area = """
-        <div style="position:absolute; inset:0; pointer-events:none; z-index:2;">
+        <div style="position:absolute; inset:0; pointer-events:none; z-index:5;">
             <!-- 右側アイコンエリア -->
-            <div style="position:absolute; right:0; bottom:15%; width:15%; height:45%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-left:1px dashed rgba(255,0,0,0.3);"></div>
-            <!-- 下部シークバー・タイトルエリア -->
-            <div style="position:absolute; left:0; bottom:0; width:100%; height:15%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-top:1px dashed rgba(255,0,0,0.3);"></div>
-            <!-- 上部ツールバーエリア -->
-            <div style="position:absolute; left:0; top:0; width:100%; height:10%; background:repeating-linear-gradient(45deg, rgba(255,0,0,0.1), rgba(255,0,0,0.1) 10px, transparent 10px, transparent 20px); border-bottom:1px dashed rgba(255,0,0,0.3);"></div>
+            <div style="position:absolute; right:0; bottom:15%; width:18%; height:45%; background:repeating-linear-gradient(45deg, rgba(255,50,50,0.15), rgba(255,50,50,0.15) 8px, transparent 8px, transparent 16px); border-left:1.5px dashed rgba(255,100,100,0.5); display:flex; align-items:center; justify-content:center; color:rgba(255,150,150,0.8); font-size:12px; font-weight:bold;">Shorts UI</div>
+            <!-- 下部タイトル・音声エリア -->
+            <div style="position:absolute; left:0; bottom:0; width:100%; height:16%; background:repeating-linear-gradient(45deg, rgba(255,50,50,0.15), rgba(255,50,50,0.15) 8px, transparent 8px, transparent 16px); border-top:1.5px dashed rgba(255,100,100,0.5); display:flex; align-items:center; padding-left:12px; color:rgba(255,150,150,0.8); font-size:12px; font-weight:bold;">タイトル・字幕UI被り注意</div>
+            <!-- 上部ヘッダーエリア -->
+            <div style="position:absolute; left:0; top:0; width:100%; height:10%; background:repeating-linear-gradient(45deg, rgba(255,50,50,0.15), rgba(255,50,50,0.15) 8px, transparent 8px, transparent 16px); border-bottom:1.5px dashed rgba(255,100,100,0.5);"></div>
         </div>
         """
 
@@ -290,38 +292,108 @@ def build_template_preview(
     @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap');
     .template-preview-shell {{
         width: 100%;
-        height: 100%;
-        min-height: 100vh;
-        background: transparent;
+        min-height: 480px;
+        max-height: 640px;
+        height: 55vh;
+        background: #0d1117;
+        background-image: 
+            radial-gradient(rgba(255,255,255,0.05) 1px, transparent 0);
+        background-size: 20px 20px;
         position: relative;
         overflow: hidden;
         box-sizing: border-box;
+        border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.1);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
     }}
 
+    .template-preview-badge {{
+        position: absolute;
+        top: 12px;
+        left: 14px;
+        z-index: 10;
+        background: rgba(22, 27, 34, 0.85);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        color: #e6edf3;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 4px 12px;
+        border-radius: 20px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }}
+
+    .template-preview-badge::before {{
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #3fb950;
+        box-shadow: 0 0 8px #3fb950;
+    }}
+
+    .video-monitor-wrapper {{
+        position: relative;
+        width: calc(min(100%, (50vh - 40px) * {aspect_ratio:.6f}));
+        height: auto;
+        aspect-ratio: {aspect_ratio:.6f};
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8), 0 0 0 1.5px rgba(255, 255, 255, 0.2);
+        border-radius: 8px;
+        overflow: hidden;
+        background: #000000;
+        margin: auto;
+    }}
+
+
     .template-preview-stage {{
-        width: 100vw;
-        height: 100vh;
+        width: 100%;
+        height: 100%;
         position: relative;
         container-type: size;
+        background: #000000;
+    }}
+
+    /* ガイド十字線 */
+    .template-preview-stage::before {{
+        content: "";
+        position: absolute;
+        inset: 0;
+        border: 1px solid rgba(255,255,255,0.06);
+        pointer-events: none;
     }}
     </style>
     <div class="template-preview-shell">
-      <div class="template-preview-stage">
-        {shorts_safe_area}
-        <div class="template-preview-text" style="
-          position:absolute;
-          left:{left_percent:.4f}%;top:{top_percent:.4f}%;
-          transform:translate({translate_x}%,-0%) translateY({translate_y}%);
-          font-family:'{font_css}','Noto Sans JP',sans-serif;
-          font-size:{font_percent:.5f}cqh;
-          color:{primary};font-weight:{weight};font-style:{style};
-          -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
-          paint-order:stroke fill;
-          text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
-          white-space:nowrap;
-        ">{text}</div>
+      <div class="template-preview-badge">
+        画面解像度: {width} × {height} ({orientation_label})
+      </div>
+      <div class="video-monitor-wrapper">
+        <div class="template-preview-stage">
+          {shorts_safe_area}
+          <div class="template-preview-text" style="
+            position:absolute;
+            left:{left_percent:.4f}%;top:{top_percent:.4f}%;
+            transform:translate({translate_x}%,-0%) translateY({translate_y}%);
+            font-family:'{font_css}','Noto Sans JP',sans-serif;
+            font-size:{font_percent:.5f}cqh;
+            color:{primary};font-weight:{weight};font-style:{style};
+            -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
+            paint-order:stroke fill;
+            text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
+            white-space:nowrap;
+          ">{text}</div>
+        </div>
       </div>
     </div>
     """
+
 
 

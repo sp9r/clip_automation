@@ -755,12 +755,22 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 load_template_btn = gr.Button("読み込む", scale=1)
 
             gr.Markdown("### 作成中のライブプレビュー")
-            template_sample_text = gr.Textbox(
-                label="プレビュー文字",
-                value="字幕の見た目をここで確認できます。",
-                lines=2,
-                info="文字を入力すると、下の画面へ即時反映されます。",
-            )
+            with gr.Row():
+                template_preview_res = gr.Dropdown(
+                    choices=RESOLUTION_CHOICES,
+                    value="fhd_landscape",
+                    label="プレビュー画面サイズ / アスペクト比",
+                    scale=2,
+                    info="選択した画面サイズ・向き（横16:9 / 縦Shorts 9:16 / 1:1等）で字幕の配置と見え方をリアルタイム確認できます。",
+                )
+                template_sample_text = gr.Textbox(
+                    label="プレビュー文字",
+                    value="字幕の見た目をここで確認できます。",
+                    lines=1,
+                    scale=3,
+                    info="文字を入力すると、下の画面へ即時反映されます。",
+                )
+
             template_preview = gr.HTML(
                 value=build_template_preview(
                     "字幕の見た目をここで確認できます。",
@@ -956,6 +966,18 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         outputs=[template_selector, default_template, individual_template, template_status],
     )
 
+    def _render_template_preview(
+        sample_text, font_name, font_size, primary_color, outline_color,
+        bold, italic, outline_width, shadow, alignment, margin_v,
+        use_custom_position, position_x, position_y, preset_id, w, h
+    ):
+        width, height = apply_resolution_preset(preset_id, w, h)
+        return build_template_preview(
+            sample_text, font_name, font_size, primary_color, outline_color,
+            bold, italic, outline_width, shadow, alignment, margin_v,
+            use_custom_position, position_x, position_y, width, height
+        )
+
     template_preview_inputs = [
         template_sample_text,
         font_name,
@@ -971,6 +993,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         use_custom_position,
         position_x,
         position_y,
+        template_preview_res,
         output_width,
         output_height,
     ]
@@ -989,25 +1012,27 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         use_custom_position,
         position_x,
         position_y,
+        template_preview_res,
     ]:
-        preview_input.input(
-            build_template_preview,
+        preview_input.change(
+            _render_template_preview,
             inputs=template_preview_inputs,
             outputs=template_preview,
             show_progress="hidden",
         )
     output_width.change(
-        build_template_preview,
+        _render_template_preview,
         inputs=template_preview_inputs,
         outputs=template_preview,
         show_progress="hidden",
     )
     output_height.change(
-        build_template_preview,
+        _render_template_preview,
         inputs=template_preview_inputs,
         outputs=template_preview,
         show_progress="hidden",
     )
+
     use_custom_position.change(
         toggle_custom_position,
         inputs=use_custom_position,
