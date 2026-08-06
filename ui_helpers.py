@@ -282,27 +282,25 @@ def build_template_preview(
         """
 
     return f"""
-    <div class="template-preview-shell">
-      <div class="template-preview-stage" style="aspect-ratio:{width}/{height};max-width:{max_width}px;">
-        <div class="template-preview-scene">
-          <div class="template-preview-light light-one"></div>
-          <div class="template-preview-light light-two"></div>
-          <div class="template-preview-subject"></div>
-        </div>
-        <div class="template-preview-safe"></div>
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@100..900&display=swap');
+    </style>
+    <div class="template-preview-shell" style="width:100%;height:100%;min-height:100vh;background:#0000FF;position:relative;overflow:hidden;box-sizing:border-box;">
+      <div class="template-preview-stage" style="width:100%;height:100%;position:relative;">
         {shorts_safe_area}
         <div class="template-preview-text" style="
+          position:absolute;
           left:{left_percent:.4f}%;top:{top_percent:.4f}%;
           transform:translate({translate_x}%,-0%) translateY({translate_y}%);
-          font-family:'{font_css}',sans-serif;
-          font-size:max(10px,{font_percent:.5f}cqh);
+          font-family:'{font_css}','Noto Sans JP',sans-serif;
+          font-size:max(10px,{font_percent:.5f}vh);
           color:{primary};font-weight:{weight};font-style:{style};
-          -webkit-text-stroke:{outline_percent:.5f}cqh {outline_color_value};
+          -webkit-text-stroke:{outline_percent:.5f}vh {outline_color_value};
           paint-order:stroke fill;
-          text-shadow:{shadow_percent:.5f}cqh {shadow_percent:.5f}cqh {max(shadow_percent * 1.5, 0.01):.5f}cqh rgba(0,0,0,.9);
+          text-shadow:{shadow_percent:.5f}vh {shadow_percent:.5f}vh {max(shadow_percent * 1.5, 0.01):.5f}vh rgba(0,0,0,.9);
+          white-space:nowrap;
         ">{text}</div>
-        <div class="template-preview-meta">{width}×{height} / {alignment_label} / {html.escape(font)}</div>
       </div>
-      <p class="template-preview-note">出力解像度に対する文字サイズ・位置・縁取りの比率で表示しています。</p>
     </div>
     """
+

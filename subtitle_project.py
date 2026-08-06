@@ -343,13 +343,19 @@ def write_ass_subtitles(
         template = validate_template(raw_template)
         base_family, parsed_weight = parse_font_weight(template["font_name"], template["bold"])
         template["_parsed_weight"] = parsed_weight
+        try:
+            from font_manager import ensure_static_font_registered
+            font_family = ensure_static_font_registered(base_family, parsed_weight)
+        except Exception:
+            font_family = base_family
         lines.append(
             "Style: "
             + ",".join(
                 [
                     template_id,
-                    base_family,
+                    font_family,
                     str(template["font_size"]),
+
                     _ass_color(template["primary_color"]),
                     _ass_color(template["primary_color"]),
                     _ass_color(template["outline_color"]),
