@@ -30,8 +30,9 @@ def generate_jumpcut_data(transcript_json: str, output_edl: str, output_clean_tr
                 keep_words.append(word_info)
     
     if not keep_words:
-        print("有効な単語が見つかりませんでした。")
-        return
+        raise ValueError(
+            "有効な発話語が見つかりませんでした。発話のある区間を選んでください。"
+        )
         
     # 2. 近接する単語を一つのインターバル（残す区間）にまとめる
     intervals = []

@@ -1,5 +1,7 @@
 yt-dlp
 faster-whisper
+nvidia-cublas-cu12; platform_system == "Windows"
+nvidia-cudnn-cu12; platform_system == "Windows"
 gradio
 pillow
 opencv-python

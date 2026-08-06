@@ -1,5 +1,10 @@
 import os
 import json
+
+from runtime import configure_cuda_dll_paths
+
+configure_cuda_dll_paths()
+
 from faster_whisper import WhisperModel
 
 def transcribe_video(video_path: str, model_size: str = "large-v3", output_json: str = None) -> list:
@@ -43,6 +48,11 @@ def transcribe_video(video_path: str, model_size: str = "large-v3", output_json:
             "text": segment.text,
             "words": words
         })
+
+    if not any(segment["words"] for segment in result_segments):
+        raise ValueError(
+            "発話を検出できませんでした。発話のある区間を選ぶか、入力動画を確認してください。"
+        )
         
     if output_json:
         os.makedirs(os.path.dirname(output_json) or '.', exist_ok=True)

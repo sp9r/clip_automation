@@ -21,6 +21,7 @@ token.json
 data/clips/
 data/raw/
 data/transcripts/
+data/runs/
 *.mp4
 *.mp3
 *.wav
