@@ -7,7 +7,17 @@ configure_cuda_dll_paths()
 
 from faster_whisper import WhisperModel
 
-def transcribe_video(video_path: str, model_size: str = "large-v3", output_json: str = None) -> list:
+from job_control import raise_if_cancelled
+
+
+def transcribe_video(
+    video_path: str,
+    model_size: str = "large-v3",
+    output_json: str = None,
+    *,
+    progress_callback=None,
+    cancel_event=None,
+) -> list:
     """
     Transcribes the video using faster-whisper.
     Returns a list of segment data with word-level timestamps and saves to JSON if path provided.
@@ -32,6 +42,7 @@ def transcribe_video(video_path: str, model_size: str = "large-v3", output_json:
     
     result_segments = []
     for segment in segments:
+        raise_if_cancelled(cancel_event)
         words = []
         if segment.words:
             for word in segment.words:
@@ -48,6 +59,10 @@ def transcribe_video(video_path: str, model_size: str = "large-v3", output_json:
             "text": segment.text,
             "words": words
         })
+        if progress_callback:
+            duration = max(float(getattr(info, "duration", 0) or 0), 0.001)
+            fraction = min(1.0, float(segment.end) / duration)
+            progress_callback(fraction, f"文字起こし {fraction * 100:.1f}%")
 
     if not any(segment["words"] for segment in result_segments):
         raise ValueError(
@@ -59,6 +74,8 @@ def transcribe_video(video_path: str, model_size: str = "large-v3", output_json:
         with open(output_json, 'w', encoding='utf-8') as f:
             json.dump(result_segments, f, ensure_ascii=False, indent=2)
         print(f"Saved transcription to {output_json}")
+    if progress_callback:
+        progress_callback(1.0, "文字起こし完了")
         
     return result_segments
 

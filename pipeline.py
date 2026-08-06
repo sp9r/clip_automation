@@ -1,22 +1,35 @@
-import sys
-import os
 import argparse
 import datetime
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-from download import download_video
-from transcribe import transcribe_video
-from jumpcut import generate_jumpcut_data
 from caption import generate_subtitles
 from clip import create_clip
+from download import download_video
 from highlight import analyze_highlights
+from job_control import raise_if_cancelled
+from jumpcut import generate_jumpcut_data
 from subtitle_project import (
     create_caption_project,
+    load_caption_project,
     save_caption_project,
     write_ass_subtitles,
 )
+from transcribe import transcribe_video
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+STAGE_DEFINITIONS = [
+    ("acquire", "動画取得", 0.10),
+    ("transcribe", "文字起こし", 0.25),
+    ("jumpcut", "無音・フィラー解析", 0.05),
+    ("captions", "字幕生成", 0.10),
+    ("render", "動画レンダリング", 0.45),
+    ("highlight", "ハイライト抽出", 0.05),
+]
 
 
 def _create_run_dir(base_dir: str | os.PathLike | None = None) -> Path:
@@ -32,11 +45,101 @@ def _create_run_dir(base_dir: str | os.PathLike | None = None) -> Path:
     return run_dir
 
 
+def _json_is_valid(path: Path, *, nonempty_list=False) -> bool:
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    try:
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+    except (OSError, json.JSONDecodeError):
+        return False
+    return bool(data) if nonempty_list else isinstance(data, (dict, list))
+
+
+def video_is_valid(path: str | os.PathLike) -> bool:
+    video_path = Path(path)
+    if not video_path.is_file() or video_path.stat().st_size == 0:
+        return False
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(video_path),
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+        return result.returncode == 0 and float(result.stdout.strip() or 0) > 0
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def _discover_source(run_dir: Path) -> Path | None:
+    project_path = run_dir / "caption_project.json"
+    if _json_is_valid(project_path):
+        try:
+            source = Path(load_caption_project(project_path)["source_path"])
+            if source.is_file():
+                return source
+        except (KeyError, OSError, ValueError):
+            pass
+    candidates = [
+        path
+        for path in run_dir.glob("*.mp4")
+        if not path.name.startswith(("final_", "preview_"))
+        and ".partial" not in path.name
+    ]
+    return max(candidates, key=lambda path: path.stat().st_size) if candidates else None
+
+
+def inspect_run(run_dir: str | os.PathLike) -> dict:
+    run_path = Path(run_dir).resolve()
+    source = _discover_source(run_path)
+    paths = {
+        "transcript": run_path / "transcript.json",
+        "edl": run_path / "edl.json",
+        "clean_transcript": run_path / "clean_transcript.json",
+        "srt": run_path / "captions.srt",
+        "ass": run_path / "captions.ass",
+        "caption_project": run_path / "caption_project.json",
+        "preview_proxy": run_path / "preview_proxy.mp4",
+        "final_video": run_path / "final_jumpcut_video.mp4",
+        "highlight": run_path / "highlight.json",
+    }
+    completed = {
+        "acquire": source is not None,
+        "transcribe": _json_is_valid(paths["transcript"], nonempty_list=True),
+        "jumpcut": _json_is_valid(paths["edl"], nonempty_list=True)
+        and _json_is_valid(paths["clean_transcript"], nonempty_list=True),
+        "captions": _json_is_valid(paths["caption_project"])
+        and paths["srt"].is_file()
+        and paths["ass"].is_file(),
+        "render": video_is_valid(paths["final_video"]),
+        "highlight": _json_is_valid(paths["highlight"]),
+    }
+    return {
+        "run_dir": str(run_path),
+        "source_path": str(source) if source else None,
+        "paths": {key: str(value) for key, value in paths.items()},
+        "completed": completed,
+    }
+
+
+def _emit(callback, stage_id: str, progress: float, message: str):
+    if callback:
+        callback(stage_id, max(0.0, min(1.0, float(progress))), message)
+
+
 def run_pipeline(
     video_source: str,
     is_local_file: bool = False,
     base_dir: str | os.PathLike | None = None,
     *,
+    existing_run_dir: str | os.PathLike | None = None,
+    resume: bool = False,
     output_width: int = 1920,
     output_height: int = 1080,
     output_fps: int = 60,
@@ -44,85 +147,175 @@ def run_pipeline(
     use_llm_captions: bool = True,
     caption_model: str = "qwen2.5:14b",
     default_template_id: str = "standard",
+    video_encoder: str = "auto",
+    force_render: bool = False,
+    progress_callback=None,
+    cancel_event=None,
 ):
-    # 同じ秒に複数実行されても衝突しないディレクトリを作成
-    run_dir = _create_run_dir(base_dir)
-    
+    run_dir = (
+        Path(existing_run_dir).resolve()
+        if existing_run_dir
+        else _create_run_dir(base_dir)
+    )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    snapshot = inspect_run(run_dir) if resume else None
+
     transcript_path = run_dir / "transcript.json"
     edl_path = run_dir / "edl.json"
     clean_transcript_path = run_dir / "clean_transcript.json"
     srt_path = run_dir / "captions.srt"
     ass_path = run_dir / "captions.ass"
     caption_project_path = run_dir / "caption_project.json"
+    preview_proxy_path = run_dir / "preview_proxy.mp4"
     final_video_path = run_dir / "final_jumpcut_video.mp4"
     highlight_json_path = run_dir / "highlight.json"
-    
-    # 1. Acquire Video
-    if is_local_file:
-        print("\n--- [1/6] Using Local Video File ---")
+
+    raise_if_cancelled(cancel_event)
+    if resume and snapshot and snapshot["completed"]["acquire"]:
+        video_path = Path(snapshot["source_path"])
+        _emit(progress_callback, "acquire", 1.0, "既存の取得済み動画を使用")
+    elif is_local_file:
         video_path = Path(video_source).expanduser().resolve()
         if not video_path.is_file():
             raise FileNotFoundError(f"ローカルファイルが見つかりません: {video_path}")
-        print(f"Local file path: {video_path}")
+        _emit(progress_callback, "acquire", 1.0, "ローカル動画を確認")
     else:
-        print("\n--- [1/6] Downloading Video ---")
-        video_path = Path(download_video(video_source, str(run_dir)))
-        
-    # 2. Transcribe
-    print("\n--- [2/6] Transcribing Video ---")
-    transcribe_video(str(video_path), output_json=str(transcript_path))
-    
-    # 3. Jumpcut Analysis
-    print("\n--- [3/6] Analyzing Jumpcuts ---")
-    generate_jumpcut_data(str(transcript_path), str(edl_path), str(clean_transcript_path))
-    
-    # 4. Caption Generation
-    print("\n--- [4/6] Generating Subtitles ---")
-    caption_result = generate_subtitles(
-        str(clean_transcript_path),
-        str(srt_path),
-        use_llm=use_llm_captions,
-        model=caption_model,
-        max_chars=max_chars,
-    )
+        _emit(progress_callback, "acquire", 0.0, "YouTube動画を取得中")
+        video_path = Path(
+            download_video(
+                video_source,
+                str(run_dir),
+                progress_callback=lambda value, message: _emit(
+                    progress_callback, "acquire", value, message
+                ),
+                cancel_event=cancel_event,
+            )
+        )
+        _emit(progress_callback, "acquire", 1.0, "動画取得完了")
 
-    caption_project = create_caption_project(
-        captions=caption_result["captions"],
-        source_path=str(video_path),
-        edl_path=str(edl_path),
-        run_dir=str(run_dir),
-        default_template_id=default_template_id,
-        width=output_width,
-        height=output_height,
-        fps=output_fps,
-        max_chars=max_chars,
-    )
-    save_caption_project(caption_project, caption_project_path)
-    write_ass_subtitles(caption_project, ass_path)
-    
-    # 5. Render Video
-    print("\n--- [5/6] Rendering Video ---")
-    create_clip(
-        str(video_path),
-        str(edl_path),
-        str(ass_path),
-        str(final_video_path),
-        output_width=output_width,
-        output_height=output_height,
-        output_fps=output_fps,
-    )
-    
-    # 6. Highlight Extraction (Ollama)
-    print("\n--- [6/6] Extracting Highlights (Ollama) ---")
-    highlight_data = analyze_highlights(str(clean_transcript_path), str(highlight_json_path))
-    
-    print("\n=== Pipeline Completed Successfully ===")
-    print(f"Run Directory: {run_dir}")
-    print(f"Final Video: {final_video_path}")
-    
+    raise_if_cancelled(cancel_event)
+    if resume and snapshot and snapshot["completed"]["transcribe"]:
+        _emit(progress_callback, "transcribe", 1.0, "既存の文字起こしを使用")
+    else:
+        _emit(progress_callback, "transcribe", 0.0, "Whisper文字起こしを開始")
+        transcribe_video(
+            str(video_path),
+            output_json=str(transcript_path),
+            progress_callback=lambda value, message: _emit(
+                progress_callback, "transcribe", value, message
+            ),
+            cancel_event=cancel_event,
+        )
+
+    raise_if_cancelled(cancel_event)
+    if resume and snapshot and snapshot["completed"]["jumpcut"]:
+        _emit(progress_callback, "jumpcut", 1.0, "既存のEDLを使用")
+    else:
+        _emit(progress_callback, "jumpcut", 0.0, "無音・フィラー解析中")
+        generate_jumpcut_data(
+            str(transcript_path), str(edl_path), str(clean_transcript_path)
+        )
+        _emit(progress_callback, "jumpcut", 1.0, "EDL生成完了")
+
+    raise_if_cancelled(cancel_event)
+    caption_result = None
+    if resume and snapshot and snapshot["completed"]["captions"]:
+        caption_project = load_caption_project(caption_project_path)
+        caption_result = {
+            "method": "checkpoint",
+            "captions": caption_project["captions"],
+            "blocks": len(caption_project["captions"]),
+        }
+        _emit(progress_callback, "captions", 1.0, "既存の字幕プロジェクトを使用")
+    else:
+        _emit(progress_callback, "captions", 0.0, "字幕を生成中")
+        caption_result = generate_subtitles(
+            str(clean_transcript_path),
+            str(srt_path),
+            use_llm=use_llm_captions,
+            model=caption_model,
+            max_chars=max_chars,
+        )
+        caption_project = create_caption_project(
+            captions=caption_result["captions"],
+            source_path=str(video_path),
+            edl_path=str(edl_path),
+            run_dir=str(run_dir),
+            default_template_id=default_template_id,
+            width=output_width,
+            height=output_height,
+            fps=output_fps,
+            max_chars=max_chars,
+        )
+        save_caption_project(caption_project, caption_project_path)
+        write_ass_subtitles(caption_project, ass_path)
+        _emit(progress_callback, "captions", 1.0, "字幕生成完了")
+
+    # 再開時は字幕プロジェクトに保存済みの出力設定を優先する。
+    caption_project = load_caption_project(caption_project_path)
+    output_width = int(caption_project["output"]["width"])
+    output_height = int(caption_project["output"]["height"])
+    output_fps = int(caption_project["output"]["fps"])
+
+    raise_if_cancelled(cancel_event)
+    if not video_is_valid(preview_proxy_path):
+        _emit(progress_callback, "render", 0.0, "編集用プロキシを生成中")
+        create_clip(
+            str(video_path),
+            str(edl_path),
+            None,
+            str(preview_proxy_path),
+            output_width=854,
+            output_height=480,
+            output_fps=30,
+            encoder=video_encoder,
+            progress_callback=lambda value, message: _emit(
+                progress_callback, "render", value * 0.15, f"プロキシ: {message}"
+            ),
+            cancel_event=cancel_event,
+        )
+    else:
+        _emit(progress_callback, "render", 0.15, "既存の編集用プロキシを使用")
+
+    raise_if_cancelled(cancel_event)
+    if resume and video_is_valid(final_video_path) and not force_render:
+        render_info = {"encoder": "checkpoint"}
+        _emit(progress_callback, "render", 1.0, "既存の完成動画を使用")
+    else:
+        render_info = create_clip(
+            str(video_path),
+            str(edl_path),
+            str(ass_path),
+            str(final_video_path),
+            output_width=output_width,
+            output_height=output_height,
+            output_fps=output_fps,
+            encoder=video_encoder,
+            progress_callback=lambda value, message: _emit(
+                progress_callback,
+                "render",
+                0.15 + value * 0.85,
+                f"最終出力: {message}",
+            ),
+            cancel_event=cancel_event,
+        )
+
+    raise_if_cancelled(cancel_event)
+    if resume and _json_is_valid(highlight_json_path):
+        with highlight_json_path.open("r", encoding="utf-8") as file:
+            highlight_data = json.load(file)
+        _emit(progress_callback, "highlight", 1.0, "既存のハイライト結果を使用")
+    else:
+        _emit(progress_callback, "highlight", 0.0, "ハイライトを抽出中")
+        highlight_data = analyze_highlights(
+            str(clean_transcript_path), str(highlight_json_path)
+        )
+        _emit(progress_callback, "highlight", 1.0, "ハイライト抽出完了")
+
     return {
         "run_dir": str(run_dir),
         "final_video_path": str(final_video_path),
+        "preview_proxy_path": str(preview_proxy_path),
         "srt_path": str(srt_path),
         "ass_path": str(ass_path),
         "caption_project_path": str(caption_project_path),
@@ -130,36 +323,44 @@ def run_pipeline(
         "highlight_data": highlight_data,
         "caption_result": caption_result,
         "source_path": str(video_path),
+        "render_info": render_info,
     }
 
+
 def main():
-    parser = argparse.ArgumentParser(description="YouTube Clip Automation Pipeline (Phase 1.5)")
+    parser = argparse.ArgumentParser(description="YouTube Clip Automation Pipeline")
     parser.add_argument("source", help="YouTube video URL or Local file path")
-    parser.add_argument("--local", action="store_true", help="Set this flag if the source is a local file")
+    parser.add_argument("--local", action="store_true")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--max-chars", type=int, default=32)
     parser.add_argument("--no-llm-captions", action="store_true")
     parser.add_argument("--caption-model", default="qwen2.5:14b")
+    parser.add_argument(
+        "--encoder", choices=["auto", "h264_nvenc", "libx264"], default="auto"
+    )
+    parser.add_argument("--resume-run")
     args = parser.parse_args()
-    
-    print("=== YouTube Clip Automation Pipeline Started ===")
     try:
         run_pipeline(
             args.source,
             is_local_file=args.local,
+            existing_run_dir=args.resume_run,
+            resume=bool(args.resume_run),
             output_width=args.width,
             output_height=args.height,
             output_fps=args.fps,
             max_chars=args.max_chars,
             use_llm_captions=not args.no_llm_captions,
             caption_model=args.caption_model,
+            video_encoder=args.encoder,
         )
         print("処理が完了しました。")
-    except Exception as e:
-        print(f"\n[Error] パイプライン実行中にエラーが発生しました: {e}")
+    except Exception as exc:
+        print(f"\n[Error] パイプライン実行中にエラーが発生しました: {exc}")
         sys.exit(1)
-    
+
+
 if __name__ == "__main__":
     main()

@@ -1,0 +1,479 @@
+import json
+import os
+import threading
+import time
+import traceback
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from job_control import PipelineCancelled
+from pipeline import (
+    PROJECT_ROOT,
+    STAGE_DEFINITIONS,
+    _create_run_dir,
+    inspect_run,
+    run_pipeline,
+)
+from subtitle_project import load_caption_project
+
+
+MANIFEST_NAME = "job_manifest.json"
+MANIFEST_SCHEMA_VERSION = 1
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _atomic_write(path: Path, data: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    with temp_path.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+    last_error = None
+    for attempt in range(10):
+        try:
+            os.replace(temp_path, path)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.03 * (attempt + 1))
+    try:
+        temp_path.unlink(missing_ok=True)
+    finally:
+        raise last_error
+
+
+def _new_stages() -> dict:
+    return {
+        stage_id: {
+            "label": label,
+            "weight": weight,
+            "status": "pending",
+            "progress": 0.0,
+            "message": "待機中",
+            "started_at": None,
+            "finished_at": None,
+        }
+        for stage_id, label, weight in STAGE_DEFINITIONS
+    }
+
+
+def _calculate_overall(stages: dict) -> float:
+    return round(
+        sum(float(item["weight"]) * float(item["progress"]) for item in stages.values())
+        * 100,
+        2,
+    )
+
+
+def _stage_number(stage_id: str | None) -> int:
+    ids = [item[0] for item in STAGE_DEFINITIONS]
+    return ids.index(stage_id) + 1 if stage_id in ids else 0
+
+
+class JobManager:
+    def __init__(self, runs_dir: str | os.PathLike | None = None):
+        self.runs_dir = (
+            Path(runs_dir).resolve()
+            if runs_dir
+            else (PROJECT_ROOT / "data" / "runs").resolve()
+        )
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._active: dict[str, dict] = {}
+
+    def _manifest_path(self, job_id: str) -> Path:
+        run_dir = (self.runs_dir / job_id).resolve()
+        if run_dir.parent != self.runs_dir:
+            raise ValueError("run IDが不正です。")
+        return run_dir / MANIFEST_NAME
+
+    def _load(self, job_id: str) -> dict:
+        manifest_path = self._manifest_path(job_id)
+        if not manifest_path.is_file():
+            return self.adopt_run(job_id)
+        with manifest_path.open("r", encoding="utf-8") as file:
+            manifest = json.load(file)
+        if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+            raise ValueError("未対応のジョブマニフェストです。")
+        return manifest
+
+    def _save(self, manifest: dict):
+        manifest["updated_at"] = _now_iso()
+        manifest["overall_progress"] = _calculate_overall(manifest["stages"])
+        _atomic_write(self._manifest_path(manifest["job_id"]), manifest)
+
+    def _base_manifest(
+        self,
+        *,
+        job_id: str,
+        source: str,
+        is_local: bool,
+        settings: dict,
+    ) -> dict:
+        return {
+            "schema_version": MANIFEST_SCHEMA_VERSION,
+            "job_id": job_id,
+            "run_dir": str((self.runs_dir / job_id).resolve()),
+            "status": "pending",
+            "source": source,
+            "is_local": bool(is_local),
+            "settings": settings,
+            "current_stage": None,
+            "stage_number": 0,
+            "stage_count": len(STAGE_DEFINITIONS),
+            "stage_progress": 0.0,
+            "overall_progress": 0.0,
+            "message": "開始待ち",
+            "created_at": _now_iso(),
+            "updated_at": _now_iso(),
+            "started_at": None,
+            "finished_at": None,
+            "elapsed_seconds": 0.0,
+            "eta_seconds": None,
+            "stages": _new_stages(),
+            "artifacts": {},
+            "results": None,
+            "error": None,
+            "force_render_pending": False,
+        }
+
+    def create_job(
+        self,
+        source: str,
+        *,
+        is_local: bool,
+        settings: dict,
+        auto_start: bool = True,
+    ) -> dict:
+        run_dir = _create_run_dir(self.runs_dir.parent)
+        job_id = run_dir.name
+        manifest = self._base_manifest(
+            job_id=job_id,
+            source=str(source),
+            is_local=is_local,
+            settings=settings,
+        )
+        self._save(manifest)
+        if auto_start:
+            self.start(job_id, resume=False)
+        return self.get(job_id)
+
+    def adopt_run(self, job_id_or_path: str | os.PathLike) -> dict:
+        candidate = Path(job_id_or_path)
+        run_dir = candidate.resolve() if candidate.is_dir() else (self.runs_dir / str(candidate)).resolve()
+        if run_dir.parent != self.runs_dir or not run_dir.is_dir():
+            raise ValueError("既存runが見つかりません。")
+        job_id = run_dir.name
+        manifest_path = run_dir / MANIFEST_NAME
+        if manifest_path.is_file():
+            with manifest_path.open("r", encoding="utf-8") as file:
+                return json.load(file)
+
+        snapshot = inspect_run(run_dir)
+        source = snapshot.get("source_path") or ""
+        settings = {
+            "output_width": 1920,
+            "output_height": 1080,
+            "output_fps": 60,
+            "max_chars": 32,
+            "use_llm_captions": True,
+            "caption_model": "qwen2.5:14b",
+            "default_template_id": "standard",
+            "video_encoder": "auto",
+        }
+        project_path = Path(snapshot["paths"]["caption_project"])
+        if project_path.is_file():
+            try:
+                project = load_caption_project(project_path)
+                settings.update(
+                    {
+                        "output_width": int(project["output"]["width"]),
+                        "output_height": int(project["output"]["height"]),
+                        "output_fps": int(project["output"]["fps"]),
+                        "max_chars": int(project["caption_settings"]["max_chars"]),
+                        "default_template_id": project["default_template_id"],
+                    }
+                )
+            except (KeyError, OSError, ValueError):
+                pass
+
+        manifest = self._base_manifest(
+            job_id=job_id,
+            source=source,
+            is_local=True,
+            settings=settings,
+        )
+        for stage_id, completed in snapshot["completed"].items():
+            if completed:
+                stage = manifest["stages"][stage_id]
+                stage.update(
+                    {
+                        "status": "completed",
+                        "progress": 1.0,
+                        "message": "既存成果物を確認",
+                        "finished_at": _now_iso(),
+                    }
+                )
+        first_incomplete = next(
+            (
+                stage_id
+                for stage_id, _, _ in STAGE_DEFINITIONS
+                if not snapshot["completed"][stage_id]
+            ),
+            None,
+        )
+        manifest["status"] = "completed" if first_incomplete is None else "canceled"
+        manifest["current_stage"] = first_incomplete
+        manifest["stage_number"] = _stage_number(first_incomplete)
+        manifest["stage_progress"] = 0.0
+        manifest["message"] = (
+            "既存runは完了済みです。"
+            if first_incomplete is None
+            else f"{manifest['stages'][first_incomplete]['label']}から再開できます。"
+        )
+        manifest["artifacts"] = snapshot["paths"]
+        self._save(manifest)
+        return manifest
+
+    def _update_progress(self, job_id: str, stage_id: str, progress: float, message: str):
+        with self._lock:
+            manifest = self._load(job_id)
+            stage = manifest["stages"][stage_id]
+            now = _now_iso()
+            if stage["started_at"] is None:
+                stage["started_at"] = now
+            stage["status"] = "completed" if progress >= 1 else "running"
+            stage["progress"] = round(max(0.0, min(1.0, float(progress))), 5)
+            stage["message"] = message
+            if progress >= 1:
+                stage["finished_at"] = now
+            manifest["status"] = "running"
+            manifest["current_stage"] = stage_id
+            manifest["stage_number"] = _stage_number(stage_id)
+            manifest["stage_progress"] = round(stage["progress"] * 100, 2)
+            manifest["message"] = message
+            if manifest["started_at"]:
+                started = datetime.fromisoformat(manifest["started_at"])
+                elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+                manifest["elapsed_seconds"] = round(max(0.0, elapsed), 1)
+                overall = _calculate_overall(manifest["stages"])
+                manifest["eta_seconds"] = (
+                    round(elapsed * (100 - overall) / overall, 1) if overall > 0 else None
+                )
+            self._save(manifest)
+
+    def _worker(
+        self,
+        job_id: str,
+        resume: bool,
+        force_render: bool,
+        cancel_event: threading.Event,
+    ):
+        with self._lock:
+            manifest = self._load(job_id)
+            manifest.update(
+                {
+                    "status": "running",
+                    # ETAは過去の中断時間を含めず、今回の実行速度から計算する。
+                    "started_at": _now_iso(),
+                    "finished_at": None,
+                    "elapsed_seconds": 0.0,
+                    "eta_seconds": None,
+                    "error": None,
+                    "message": "処理を開始しました。",
+                }
+            )
+            self._save(manifest)
+        try:
+            settings = manifest["settings"]
+            results = run_pipeline(
+                manifest["source"],
+                is_local_file=manifest["is_local"],
+                existing_run_dir=manifest["run_dir"],
+                resume=resume,
+                output_width=settings["output_width"],
+                output_height=settings["output_height"],
+                output_fps=settings["output_fps"],
+                max_chars=settings["max_chars"],
+                use_llm_captions=settings["use_llm_captions"],
+                caption_model=settings["caption_model"],
+                default_template_id=settings["default_template_id"],
+                video_encoder=settings.get("video_encoder", "auto"),
+                force_render=force_render,
+                progress_callback=lambda stage, value, message: self._update_progress(
+                    job_id, stage, value, message
+                ),
+                cancel_event=cancel_event,
+            )
+        except PipelineCancelled as exc:
+            with self._lock:
+                manifest = self._load(job_id)
+                stage_id = manifest.get("current_stage")
+                if stage_id:
+                    manifest["stages"][stage_id]["status"] = "canceled"
+                manifest.update(
+                    {
+                        "status": "canceled",
+                        "message": str(exc),
+                        "finished_at": _now_iso(),
+                        "eta_seconds": None,
+                    }
+                )
+                self._save(manifest)
+        except Exception as exc:
+            with self._lock:
+                manifest = self._load(job_id)
+                stage_id = manifest.get("current_stage")
+                if stage_id:
+                    manifest["stages"][stage_id]["status"] = "failed"
+                manifest.update(
+                    {
+                        "status": "failed",
+                        "message": f"処理失敗: {exc}",
+                        "error": {
+                            "type": type(exc).__name__,
+                            "message": str(exc),
+                            "traceback": traceback.format_exc(),
+                        },
+                        "finished_at": _now_iso(),
+                        "eta_seconds": None,
+                    }
+                )
+                self._save(manifest)
+        else:
+            with self._lock:
+                manifest = self._load(job_id)
+                manifest.update(
+                    {
+                        "status": "completed",
+                        "current_stage": "highlight",
+                        "stage_number": len(STAGE_DEFINITIONS),
+                        "stage_progress": 100.0,
+                        "overall_progress": 100.0,
+                        "message": "全処理が完了しました。",
+                        "results": results,
+                        "finished_at": _now_iso(),
+                        "eta_seconds": 0.0,
+                        "force_render_pending": False,
+                    }
+                )
+                manifest["artifacts"] = inspect_run(manifest["run_dir"])["paths"]
+                self._save(manifest)
+        finally:
+            with self._lock:
+                self._active.pop(job_id, None)
+
+    def start(
+        self,
+        job_id: str,
+        *,
+        resume: bool = True,
+        force_render: bool | None = None,
+    ) -> dict:
+        with self._lock:
+            active = self._active.get(job_id)
+            if active and active["thread"].is_alive():
+                return self._load(job_id)
+            manifest = self._load(job_id)
+            if force_render is None:
+                force_render = bool(manifest.get("force_render_pending"))
+            if manifest["status"] == "completed" and not force_render:
+                return manifest
+            if force_render:
+                manifest["force_render_pending"] = True
+                render_stage = manifest["stages"]["render"]
+                render_stage.update(
+                    {
+                        "status": "pending",
+                        "progress": 0.0,
+                        "message": "再レンダリング待ち",
+                        "started_at": None,
+                        "finished_at": None,
+                    }
+                )
+                manifest["status"] = "pending"
+                manifest["message"] = "字幕編集を反映する再レンダリング待ち"
+                self._save(manifest)
+            cancel_event = threading.Event()
+            thread = threading.Thread(
+                target=self._worker,
+                args=(job_id, resume, bool(force_render), cancel_event),
+                daemon=True,
+                name=f"clip-job-{job_id}",
+            )
+            self._active[job_id] = {"thread": thread, "cancel_event": cancel_event}
+            thread.start()
+            return self._load(job_id)
+
+    def cancel(self, job_id: str) -> dict:
+        with self._lock:
+            manifest = self._load(job_id)
+            active = self._active.get(job_id)
+            if not active or not active["thread"].is_alive():
+                if manifest["status"] not in {"completed", "failed", "canceled"}:
+                    manifest["status"] = "canceled"
+                    manifest["message"] = "停止済みです。再開できます。"
+                    self._save(manifest)
+                return manifest
+            active["cancel_event"].set()
+            manifest["status"] = "cancel_requested"
+            manifest["message"] = "安全な停止を要求しました。"
+            self._save(manifest)
+            return manifest
+
+    def update_settings(self, job_id: str, updates: dict) -> dict:
+        with self._lock:
+            manifest = self._load(job_id)
+            active = self._active.get(job_id)
+            if active and active["thread"].is_alive():
+                raise RuntimeError("実行中の設定は変更できません。先に停止してください。")
+            manifest["settings"].update(updates)
+            self._save(manifest)
+            return manifest
+
+    def get(self, job_id: str) -> dict:
+        with self._lock:
+            manifest = self._load(job_id)
+            active = self._active.get(job_id)
+            if manifest["status"] in {"running", "cancel_requested"} and not (
+                active and active["thread"].is_alive()
+            ):
+                stage_id = manifest.get("current_stage")
+                if stage_id:
+                    manifest["stages"][stage_id]["status"] = "canceled"
+                manifest["status"] = "canceled"
+                manifest["message"] = "前回のアプリ終了で中断されました。未完了段階から再開できます。"
+                manifest["eta_seconds"] = None
+                self._save(manifest)
+            manifest["can_stop"] = bool(active and active["thread"].is_alive())
+            manifest["can_resume"] = manifest["status"] in {"canceled", "failed"}
+            return manifest
+
+    def list_jobs(self) -> list[dict]:
+        jobs = []
+        for run_dir in sorted(self.runs_dir.glob("*"), reverse=True):
+            if not run_dir.is_dir():
+                continue
+            try:
+                manifest = self.get(run_dir.name)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+            jobs.append(manifest)
+        return jobs
+
+    def wait(self, job_id: str, timeout: float | None = None) -> dict:
+        with self._lock:
+            active = self._active.get(job_id)
+            thread = active["thread"] if active else None
+        if thread:
+            thread.join(timeout=timeout)
+        return self.get(job_id)
+
+
+JOB_MANAGER = JobManager()
