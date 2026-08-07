@@ -21,7 +21,7 @@ def test_rebuild_and_render():
         str(srt_path),
         use_llm=True,
         model="gemma3:latest",
-        max_chars=34
+        max_chars=22
     )
 
     with open(clean_path, "r", encoding="utf-8") as f:
@@ -29,7 +29,8 @@ def test_rebuild_and_render():
 
     # _llm_subtitles の実行結果を得る
     from caption import _llm_subtitles
-    subtitles, method = _llm_subtitles(words, model="gemma3:latest", timeout=120, max_chars=34)
+    subtitles, method = _llm_subtitles(words, model="gemma3:latest", timeout=120, max_chars=22)
+
 
 
 

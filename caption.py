@@ -7,8 +7,9 @@ import urllib.request
 
 
 TARGET_MIN_CHARS = 4
-TARGET_MAX_CHARS = 24
-HARD_MAX_CHARS = 36
+TARGET_MAX_CHARS = 16
+HARD_MAX_CHARS = 22
+
 
 HARD_MAX_DURATION_SECONDS = 5.0
 PAUSE_THRESHOLD_SECONDS = 0.35
@@ -260,7 +261,8 @@ def _build_llm_prompt(
    - 述語・補助動詞（「〜と思っている」「〜してねえんだよ」「〜やってくださいよ」）の途中で切らない（✕「〜いけ」「ねえんだよ」 → ○「〜いけねえんだよ」）。
 4. 「あでも」「行って」など、2〜3文字だけの極めて短い無意味な字幕単体を作らないこと。前後の自然な文節へまとめてください。
 5. 「。」「！」「？」の後や、接続詞（「さて」「ところで」「そして」「しかし」「だが」）の直前で優先的に分割すること。
-6. 1字幕は 12〜24 文字程度を理想とし、文節が自然であれば最大 32 文字まで許容します。
+6. 文字数上限ギリギリを攻めず、10〜16文字程度のゆとりある短めの文節でテンポよく切ること。1画面にダラダラ文字を詰め込まないでください（最大でも22文字以内）。
+
 {retry_note}
 原文(JSON文字列):
 {json.dumps(source_text, ensure_ascii=False)}
@@ -341,7 +343,7 @@ FORBIDDEN_SPLIT_PAIRS = [
 
 
 
-def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 38) -> list[dict]:
+def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 24) -> list[dict]:
     """絶対に切ってはいけない単語・述語ペアが不自然に分断されていた場合、強制結合する。"""
     if not subtitles or len(subtitles) <= 1:
         return subtitles
@@ -375,7 +377,8 @@ def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 38) -> l
     return merged
 
 
-def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 38) -> list[dict]:
+def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24) -> list[dict]:
+
     """不自然な単語分断や超短時間字幕を前後の文節へ自動結合するプロ仕様後処理。"""
     if not subtitles or len(subtitles) <= 1:
         return subtitles
