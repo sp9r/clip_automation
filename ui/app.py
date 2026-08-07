@@ -227,8 +227,10 @@ def process_youtube(url, *settings):
     return _start_job(url, False, *settings)
 
 
-def process_local_file(file_path, *settings):
-    return _start_job(file_path, True, *settings)
+def process_local_file(path_input, file_upload, *settings):
+    source = path_input or file_upload
+    return _start_job(source, True, *settings)
+
 
 
 def refresh_job_list(current_job):
@@ -738,8 +740,21 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                     yt_url = gr.Textbox(label="YouTube URL")
                     yt_btn = gr.Button("YouTube処理を開始", variant="primary")
                 with gr.Tab("ローカル動画"):
-                    local_file = gr.Video(label="動画ファイル", sources=["upload"])
+                    gr.Markdown("ファイルの選択・ドロップ、またはファイルパスの直接コピー＆ペーストが可能です。巨大動画はパス指定が最も高速です。", elem_classes="section-note")
+                    with gr.Row():
+                        local_path_input = gr.Textbox(
+                            label="動画ファイルパス（直接入力 / コピペ）",
+                            placeholder=r"C:\Users\masak\Videos\sample.mp4",
+                            scale=3,
+                        )
+                        local_file_upload = gr.File(
+                            label="ファイルを選択 / ドロップ",
+                            file_types=["video"],
+                            type="filepath",
+                            scale=2,
+                        )
                     local_btn = gr.Button("ローカル動画処理を開始", variant="primary")
+
             with gr.Row():
                 out_video = gr.Video(label="完成動画", interactive=False)
                 with gr.Column():
@@ -910,7 +925,8 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         realtime_preview,
     ]
     yt_btn.click(process_youtube, inputs=[yt_url] + common_settings, outputs=start_outputs)
-    local_btn.click(process_local_file, inputs=[local_file] + common_settings, outputs=start_outputs)
+    local_btn.click(process_local_file, inputs=[local_path_input, local_file_upload] + common_settings, outputs=start_outputs)
+
     refresh_jobs_btn.click(refresh_job_list, inputs=active_job_id, outputs=job_selector)
     load_job_btn.click(
         select_existing_job,
