@@ -385,18 +385,20 @@ def poll_job(job_id, previous_preview_payload):
 def load_caption_editor(job_id):
     if not job_id:
         payload = get_preview_payload("")
-        return [], "", gr.update(choices=[], value=None), payload, payload, "先にrunを選択してください。"
+        preview_html = build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+        return [], "", gr.update(choices=[], value=None), payload, preview_html, "先にrunを選択してください。"
     try:
         manifest = JOB_MANAGER.get(job_id)
         results = _manifest_results(manifest)
         if not results:
             payload = get_preview_payload(job_id)
+            preview_html = build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
             return (
                 [],
                 "",
                 gr.update(choices=[], value=None),
                 payload,
-                payload,
+                preview_html,
                 "字幕プロジェクトの生成を待っています。",
             )
         project = load_caption_project(results["caption_project_path"])
@@ -404,23 +406,79 @@ def load_caption_editor(job_id):
         bulk_text = "\n".join(caption["text"] for caption in project["captions"])
         caption_ids = [row[0] for row in rows]
         payload = get_preview_payload(job_id)
+        first_id = caption_ids[0] if caption_ids else None
+        preview_html = render_caption_editor_preview(job_id, first_id)
         return (
             rows,
             bulk_text,
-            gr.update(choices=caption_ids, value=caption_ids[0] if caption_ids else None),
+            gr.update(choices=caption_ids, value=first_id),
             payload,
-            payload,
-            f"字幕{len(rows)}件を読み込みました。",
+            preview_html,
+            f"字幕{len(rows)}件を読み込み、プレビュー画面へ反映しました。",
         )
     except Exception as exc:
         payload = get_preview_payload("")
-        return [], "", gr.update(choices=[], value=None), payload, payload, f"字幕読込失敗: {exc}"
+        preview_html = build_template_preview("字幕読込失敗", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+        return [], "", gr.update(choices=[], value=None), payload, preview_html, f"字幕読込失敗: {exc}"
+
+
+
+def render_caption_editor_preview(job_id, caption_id):
+    """選択された字幕IDのテキスト・装飾・画面解像度に基づいてピクセルパーフェクトなHTMLプレビューを生成する"""
+    if not job_id:
+        return build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+    try:
+        manifest = JOB_MANAGER.get(job_id)
+        results = _manifest_results(manifest)
+        if not results or not os.path.exists(results["caption_project_path"]):
+            return build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+
+        project = load_caption_project(results["caption_project_path"])
+        captions = project.get("captions", [])
+        if not captions:
+            return build_template_preview("字幕なし", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+
+        selected_caption = captions[0]
+        if caption_id is not None:
+            for c in captions:
+                if int(c["id"]) == int(caption_id):
+                    selected_caption = c
+                    break
+
+        default_tmpl = project.get("templates", {}).get(project.get("default_template_id", "standard"), {})
+        tmpl_id = selected_caption.get("template_id") or project.get("default_template_id", "standard")
+        tmpl = project.get("templates", {}).get(tmpl_id, default_tmpl)
+
+        out_w = int(project.get("output", {}).get("width", 1920))
+        out_h = int(project.get("output", {}).get("height", 1080))
+
+        return build_template_preview(
+            text=selected_caption.get("text", ""),
+            font_name=tmpl.get("font_name", "Meiryo"),
+            font_size=tmpl.get("font_size", 54),
+            primary_color=tmpl.get("primary_color", "#FFFFFF"),
+            outline_color=tmpl.get("outline_color", "#000000"),
+            bold=tmpl.get("bold", True),
+            italic=tmpl.get("italic", False),
+            outline=tmpl.get("outline", 3),
+            shadow=tmpl.get("shadow", 1),
+            alignment=tmpl.get("alignment", 2),
+            margin_v=tmpl.get("margin_v", 80),
+            use_custom_position=tmpl.get("position_x") is not None,
+            position_x=tmpl.get("position_x"),
+            position_y=tmpl.get("position_y"),
+            canvas_width=out_w,
+            canvas_height=out_h,
+        )
+    except Exception:
+        return build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
 
 
 def realign_editor_subtitles(job_id, bulk_text):
     if not job_id:
         payload = get_preview_payload("")
-        return [], "", gr.update(choices=[], value=None), payload, payload, "先にrunを選択してください。"
+        preview_html = build_template_preview("字幕プレビュー", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+        return [], "", gr.update(choices=[], value=None), payload, preview_html, "先にrunを選択してください。"
     try:
         manifest = JOB_MANAGER.get(job_id)
         results = _manifest_results(manifest)
@@ -436,21 +494,26 @@ def realign_editor_subtitles(job_id, bulk_text):
         lines = [line.strip() for line in (bulk_text or "").split("\n") if line.strip()]
         realigned_project = realign_caption_project_texts(project, lines, raw_segments)
         save_caption_project(realigned_project, project_path)
+        write_ass_subtitles(realigned_project, run_dir / "captions.ass")
 
         rows = project_to_rows(realigned_project)
         caption_ids = [row[0] for row in rows]
         payload = get_preview_payload(job_id)
+        first_id = caption_ids[0] if caption_ids else None
+        preview_html = render_caption_editor_preview(job_id, first_id)
         return (
             rows,
             "\n".join(lines),
-            gr.update(choices=caption_ids, value=caption_ids[0] if caption_ids else None),
+            gr.update(choices=caption_ids, value=first_id),
             payload,
-            payload,
-            f"全{len(lines)}件の字幕切断とタイムスタンプを全自動で再同期・保存しました！",
+            preview_html,
+            f"全{len(lines)}件の字幕切断とタイムスタンプを全自動で再同期し、プレビューへ即時反映しました！",
         )
     except Exception as exc:
         payload = get_preview_payload(job_id if job_id else "")
-        return [], bulk_text or "", gr.update(choices=[]), payload, payload, f"再同期失敗: {exc}"
+        preview_html = build_template_preview("再同期失敗", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
+        return [], bulk_text or "", gr.update(choices=[]), payload, preview_html, f"再同期失敗: {exc}"
+
 
 
 
@@ -1044,11 +1107,17 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         ],
     )
 
+    caption_selector.change(
+        render_caption_editor_preview,
+        inputs=[active_job_id, caption_selector],
+        outputs=realtime_preview,
+    )
     feedback_btn.click(
         save_highlight_feedback,
         inputs=[run_state, feedback_verdict, corrected_start, corrected_end, feedback_comment],
         outputs=feedback_status,
     )
+
     apply_template_btn.click(
         apply_template_to_caption,
         inputs=[caption_table, caption_selector, individual_template],
