@@ -385,7 +385,7 @@ def poll_job(job_id, previous_preview_payload):
 def load_caption_editor(job_id):
     if not job_id:
         payload = get_preview_payload("")
-        return [], gr.update(choices=[], value=None), payload, payload, "先にrunを選択してください。"
+        return [], "", gr.update(choices=[], value=None), payload, payload, "先にrunを選択してください。"
     try:
         manifest = JOB_MANAGER.get(job_id)
         results = _manifest_results(manifest)
@@ -393,6 +393,7 @@ def load_caption_editor(job_id):
             payload = get_preview_payload(job_id)
             return (
                 [],
+                "",
                 gr.update(choices=[], value=None),
                 payload,
                 payload,
@@ -400,10 +401,12 @@ def load_caption_editor(job_id):
             )
         project = load_caption_project(results["caption_project_path"])
         rows = project_to_rows(project)
+        bulk_text = "\n".join(caption["text"] for caption in project["captions"])
         caption_ids = [row[0] for row in rows]
         payload = get_preview_payload(job_id)
         return (
             rows,
+            bulk_text,
             gr.update(choices=caption_ids, value=caption_ids[0] if caption_ids else None),
             payload,
             payload,
@@ -411,7 +414,44 @@ def load_caption_editor(job_id):
         )
     except Exception as exc:
         payload = get_preview_payload("")
-        return [], gr.update(choices=[], value=None), payload, payload, f"字幕読込失敗: {exc}"
+        return [], "", gr.update(choices=[], value=None), payload, payload, f"字幕読込失敗: {exc}"
+
+
+def realign_editor_subtitles(job_id, bulk_text):
+    if not job_id:
+        payload = get_preview_payload("")
+        return [], "", gr.update(choices=[], value=None), payload, payload, "先にrunを選択してください。"
+    try:
+        manifest = JOB_MANAGER.get(job_id)
+        results = _manifest_results(manifest)
+        run_dir = Path(manifest["run_dir"])
+        clean_path = run_dir / "clean_transcript.json"
+
+        with open(clean_path, "r", encoding="utf-8") as file:
+            raw_segments = json.load(file)
+
+        project_path = results["caption_project_path"]
+        project = load_caption_project(project_path)
+
+        lines = [line.strip() for line in (bulk_text or "").split("\n") if line.strip()]
+        realigned_project = realign_caption_project_texts(project, lines, raw_segments)
+        save_caption_project(realigned_project, project_path)
+
+        rows = project_to_rows(realigned_project)
+        caption_ids = [row[0] for row in rows]
+        payload = get_preview_payload(job_id)
+        return (
+            rows,
+            "\n".join(lines),
+            gr.update(choices=caption_ids, value=caption_ids[0] if caption_ids else None),
+            payload,
+            payload,
+            f"全{len(lines)}件の字幕切断とタイムスタンプを全自動で再同期・保存しました！",
+        )
+    except Exception as exc:
+        payload = get_preview_payload(job_id if job_id else "")
+        return [], bulk_text or "", gr.update(choices=[]), payload, payload, f"再同期失敗: {exc}"
+
 
 
 def save_highlight_feedback(results, verdict, corrected_start, corrected_end, comment):
@@ -773,8 +813,18 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             feedback_status = gr.Textbox(label="保存結果")
 
         with gr.Tab("字幕編集・リアルタイムプレビュー"):
-            gr.Markdown("プロキシ再生中に字幕・時刻・テンプレートを変更すると、再エンコードなしで表示へ反映されます。")
-            load_captions_btn = gr.Button("字幕データとプレビューを読み込む／更新")
+            load_captions_btn = gr.Button("直近の字幕データを読み込む")
+            
+            gr.Markdown("### 1. 文章・区切りの自由直感編集 ＆ タイムスタンプ全自動再同期")
+            gr.Markdown("テキストを自由編集したり、改行(`\\n`)を入れて区切り位置を変更できます。ボタンを押すと秒数が全自動で完璧に再同期計算・保存されます。")
+            bulk_text_editor = gr.TextArea(
+                label="字幕文章 ＆ 区切り編集（1行＝1字幕）",
+                lines=8,
+                placeholder="「直近の字幕データを読み込む」を押すとここにテキストが表示されます。"
+            )
+            realign_btn = gr.Button("⚡ 改行・テキスト編集を適用し、タイミングを全自動再同期・保存", variant="primary")
+            
+            gr.Markdown("### 2. 字幕プレビュー ＆ 詳細タイミング・テンプレート表編集")
             realtime_preview = gr.HTML(
                 value=get_preview_payload(""),
                 html_template=PREVIEW_HTML_TEMPLATE,
@@ -785,7 +835,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             caption_table = gr.Dataframe(
                 headers=CAPTION_HEADERS,
                 datatype=["number", "number", "number", "str", "str"],
-                type="array", interactive=True, wrap=True, max_height=520,
+                type="array", interactive=True, wrap=True, max_height=420,
             )
             with gr.Row():
                 caption_selector = gr.Dropdown(label="字幕ID")
@@ -795,6 +845,8 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 apply_template_btn = gr.Button("選択字幕へ適用")
             editor_status = gr.Textbox(label="編集状態")
             render_btn = gr.Button("表の編集を保存して最終書き出し", variant="primary")
+
+
 
         with gr.Tab("テンプレート管理"):
             with gr.Row():
@@ -971,12 +1023,26 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         inputs=active_job_id,
         outputs=[
             caption_table,
+            bulk_text_editor,
             caption_selector,
             preview_payload_state,
             realtime_preview,
             editor_status,
         ],
     )
+    realign_btn.click(
+        realign_editor_subtitles,
+        inputs=[active_job_id, bulk_text_editor],
+        outputs=[
+            caption_table,
+            bulk_text_editor,
+            caption_selector,
+            preview_payload_state,
+            realtime_preview,
+            editor_status,
+        ],
+    )
+
     feedback_btn.click(
         save_highlight_feedback,
         inputs=[run_state, feedback_verdict, corrected_start, corrected_end, feedback_comment],

@@ -406,3 +406,65 @@ def write_ass_subtitles(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
     return str(output_path)
+
+
+def realign_caption_project_texts(project: dict, new_texts: list[str], raw_segments: list[dict]) -> dict:
+    """ユーザーが自由編集・区切り指定したテキストに対し、元音声の時間軸を照合してタイムスタンプを全自動再同期する。"""
+    words = []
+    for segment in raw_segments:
+        segment_words = segment.get("words")
+        if segment_words:
+            words.extend(segment_words)
+        else:
+            words.append({
+                "word": segment.get("text", ""),
+                "start": segment["start"],
+                "end": segment["end"]
+            })
+
+    timed_characters = []
+    for word in words:
+        w_text = word["word"]
+        duration = word["end"] - word["start"]
+        char_count = max(1, len(w_text))
+        for index, character in enumerate(w_text):
+            timed_characters.append({
+                "character": character,
+                "start": word["start"] + duration * index / char_count,
+                "end": word["start"] + duration * (index + 1) / char_count
+            })
+
+    if not timed_characters:
+        return project
+
+    total_time_end = timed_characters[-1]["end"]
+    total_chars = len(timed_characters)
+
+    cursor = 0
+    updated_captions = []
+    for text_line in new_texts:
+        clean_text = text_line.strip()
+        if not clean_text:
+            continue
+        text_len = len(clean_text)
+        
+        if cursor < total_chars:
+            start_t = timed_characters[cursor]["start"]
+            end_idx = min(total_chars - 1, cursor + text_len - 1)
+            end_t = timed_characters[end_idx]["end"]
+            cursor += text_len
+        else:
+            start_t = total_time_end
+            end_t = total_time_end
+
+        updated_captions.append({
+            "id": len(updated_captions) + 1,
+            "start": round(start_t, 3),
+            "end": round(end_t, 3),
+            "text": clean_text,
+            "template_id": ""
+        })
+
+    project["captions"] = updated_captions
+    return project
+
