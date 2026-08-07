@@ -6,9 +6,10 @@ import urllib.error
 import urllib.request
 
 
-TARGET_MIN_CHARS = 2
-TARGET_MAX_CHARS = 20
-HARD_MAX_CHARS = 28
+TARGET_MIN_CHARS = 4
+TARGET_MAX_CHARS = 24
+HARD_MAX_CHARS = 36
+
 HARD_MAX_DURATION_SECONDS = 5.0
 PAUSE_THRESHOLD_SECONDS = 0.35
 MAX_WORDS_PER_LLM_BATCH = 600
@@ -248,21 +249,23 @@ def _build_llm_prompt(
 
     return f"""
 あなたは日本語YouTube動画の字幕プロ編集者です。
-以下の原文を、視聴者が圧倒的に読みやすい「自然な文節・意味のまとまり」で字幕分割してください。
+以下の原文を、視聴者が一目で意味を理解できる「自然な文節・意味のまとまり」で字幕分割してください。
 
-最重要ルール:
-- 出力は {{"captions":["字幕1","字幕2",...]}} のJSON形式のみ。
-- captionsを順番に連結した文字列は、原文と1文字単位で完全一致させる（文字の変更・追加・削除は厳禁）。
-- 話題が変わるときや、接続詞（「さて」「ところで」「そして」「しかし」「つまり」など）で新しい文が始まる時は、文字数の上限に達していなくても必ずそこで新しい字幕に分割すること。
-- 文字数を埋めるために無理に次の文や別の話題を同じ字幕に詰め込まないこと。
-- 1字幕は{TARGET_MIN_CHARS}〜{TARGET_MAX_CHARS}文字程度を基本とし、最大でも{max_chars}文字・5秒を超えないこと。
-- 「。」「！」「？」の後ろでは100%確実に分割する。
-- 単語の途中や助詞（「の」「は」「が」「を」「に」「で」）の直後で切ることは絶対に禁止。
-- 「〜ですが」「〜なので」などの自然な文節の切れ目で区切ること。
+【最重要・必須ルール】:
+1. 出力は {{"captions":["字幕1","字幕2",...]}} のJSON形式のみ。
+2. captionsを順番に連結した文字列は、原文と1文字単位で完全一致させること（文字の変更・追加・削除は1文字たりとも禁止）。
+3. 意味の固まり・文節を途中で切ることは何があっても厳禁:
+   - 「フォロバ」「フォロー」「モッスー」等の単語やカタカナ語の途中で切らない（✕「フォロ」「バしたって」 → ○「フォロバしたって」）。
+   - 数値＋述語（「100いない」等）を途中で切らない（✕「100い」「ないんだよ」 → ○「100いないんだよ」）。
+   - 述語・補助動詞（「〜と思っている」「〜してねえんだよ」「〜やってくださいよ」）の途中で切らない（✕「〜いけ」「ねえんだよ」 → ○「〜いけねえんだよ」）。
+4. 「あでも」「行って」など、2〜3文字だけの極めて短い無意味な字幕単体を作らないこと。前後の自然な文節へまとめてください。
+5. 「。」「！」「？」の後や、接続詞（「さて」「ところで」「そして」「しかし」「だが」）の直前で優先的に分割すること。
+6. 1字幕は 12〜24 文字程度を理想とし、文節が自然であれば最大 32 文字まで許容します。
 {retry_note}
 原文(JSON文字列):
 {json.dumps(source_text, ensure_ascii=False)}
 """.strip()
+
 
 
 
@@ -317,7 +320,89 @@ def _build_subtitles_from_caption_texts(
         cursor += len(caption)
     if cursor != len(timed_characters):
         raise ValueError("字幕が原文の全文字を消費していません。")
-    return subtitles
+    return _clean_unnatural_subtitles(subtitles)
+
+
+UNNATURAL_SPLIT_PREFIXES = (
+    "と思", "っていう", "というの", "なんで", "ので", "か取り", "バした", "ないんだよ", "ねえんだよ", "行って", "てるか", "バ"
+)
+
+FORBIDDEN_SPLIT_PAIRS = [
+    ("フォロ", "バ"),
+    ("100い", "ない"),
+    ("100", "い"),
+    ("いけ", "ねえ"),
+    ("いけ", "ない"),
+    ("なきゃ", "いけ"),
+    ("したっ", "て"),
+    ("やって", "くだ"),
+    ("スーパー", "チャット"),
+]
+
+
+
+def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 38) -> list[dict]:
+    """絶対に切ってはいけない単語・述語ペアが不自然に分断されていた場合、強制結合する。"""
+    if not subtitles or len(subtitles) <= 1:
+        return subtitles
+
+    merged = []
+    skip_next = False
+    for i in range(len(subtitles)):
+        if skip_next:
+            skip_next = False
+            continue
+
+        curr = dict(subtitles[i])
+        if i < len(subtitles) - 1:
+            nxt = subtitles[i + 1]
+            curr_text = curr["text"].strip()
+            nxt_text = nxt["text"].strip()
+
+            # 不自然切断ペアの判定
+            is_broken = any(
+                curr_text.endswith(p1) and nxt_text.startswith(p2)
+                for p1, p2 in FORBIDDEN_SPLIT_PAIRS
+            )
+
+            if is_broken and (len(curr_text) + len(nxt_text)) <= max_chars:
+                curr["text"] = curr_text + nxt_text
+                curr["end"] = max(curr["end"], nxt["end"])
+                skip_next = True
+
+        merged.append(curr)
+
+    return merged
+
+
+def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 38) -> list[dict]:
+    """不自然な単語分断や超短時間字幕を前後の文節へ自動結合するプロ仕様後処理。"""
+    if not subtitles or len(subtitles) <= 1:
+        return subtitles
+
+    pass1 = _force_merge_broken_phrases(subtitles, max_chars=max_chars)
+    cleaned = [dict(pass1[0])]
+    for current in pass1[1:]:
+        prev = cleaned[-1]
+        duration = current["end"] - current["start"]
+        text = current["text"].strip()
+        combined_text = prev["text"] + text
+        combined_len = len(combined_text)
+
+        is_too_short = duration < 0.55 and len(text) <= 4
+        starts_unnatural = any(text.startswith(prefix) for prefix in UNNATURAL_SPLIT_PREFIXES)
+        ends_unnatural = any(prev["text"].endswith(suffix) for suffix in ("100い", "フォロ", "いけ", "100", "あ", "なきゃ"))
+
+        if (is_too_short or starts_unnatural or ends_unnatural) and combined_len <= max_chars:
+            prev["end"] = max(prev["end"], current["end"])
+            prev["text"] = combined_text
+        else:
+            cleaned.append(dict(current))
+
+    return _force_merge_broken_phrases(cleaned, max_chars=max_chars)
+
+
+
 
 
 def _align_caption_texts(captions: list[str], source_text: str) -> list[str]:

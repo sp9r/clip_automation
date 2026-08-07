@@ -234,10 +234,12 @@ def build_raw_caption_html(
             top_percent = margin_percent
             translate_y = 0
 
-    libass_scale = 0.60
+    # ピクセルパーフェクト（指定解像度の高さを100%基準とした確実なpx/cqh計算）
+    libass_scale = 1.0
     font_percent = (size / height * 100) * libass_scale
     outline_percent = (outline_size / height * 100) * libass_scale
     shadow_percent = (shadow_size / height * 100) * libass_scale
+
 
     primary = _safe_color(primary_color, "#FFFFFF")
     outline_color_value = _safe_color(outline_color, "#000000")
