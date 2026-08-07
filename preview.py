@@ -43,20 +43,29 @@ def get_preview_payload(job_id: str) -> str:
     project = load_caption_project(project_path)
     proxy_path = run_dir / "preview_proxy.mp4"
     final_path = run_dir / "final_jumpcut_video.mp4"
+    source_path_raw = project.get("source_path")
+    source_path = Path(source_path_raw) if source_path_raw else None
+
     if video_is_valid(proxy_path):
         video_path = proxy_path
     elif video_is_valid(final_path):
         video_path = final_path
+    elif source_path and video_is_valid(source_path):
+        video_path = source_path
     else:
+        video_path = None
+
+    if video_path is None:
         return json.dumps(
             {
                 "ready": False,
                 "job_id": job_id,
                 "project_ready": True,
-                "message": "編集用プロキシを生成中です。字幕表は保存済みです。",
+                "message": "編集用動画ファイルを準備中です。そのまま操作を続けてお待ちください。",
             },
             ensure_ascii=False,
         )
+
     return json.dumps(
         {
             "ready": True,

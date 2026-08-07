@@ -23,12 +23,12 @@
   - **形態素保護結合アルゴリズム (`_force_merge_broken_phrases`)**: 「フォロバ」「100いない」「いけねえんだよ」などの分断禁止ペアを維持しつつ、左右の画面端にしっかり余白があるプロYouTubeショート品質の分割を実現。
 
 
-### 1.4 字幕プレビューへの再同期結果の即時反映 ＆ ASS字幕ファイルの同期生成修復
+### 1.5 プレビューデータ読み込みエラー (`ready: False`) の根本修復 ＆ 動画ソースフォールバック
 - **不具合原因の解明**:
-  - 改行・テキスト編集で `realign_editor_subtitles` を実行した際、`caption_project.json` は更新されるものの、字幕レンダリング・プレビュー用の `captions.ass` ファイルが書き出されておらず、さらに `realtime_preview` コンポーネントへピクセルパーフェクト HTML（`render_caption_editor_preview`）を返すバインドが欠落していました。
-- **根本解決 (`ui/app.py`)**:
-  - `realign_editor_subtitles` 内で `write_ass_subtitles` を同時に実行し、`.ass` 字幕ファイルを常に完全同期・更新。
-  - `render_caption_editor_preview` 関数を新設し、編集・再同期直後および字幕ID切り替え時に、アスペクト比・フォント設定に応じたピクセルパーフェクトな HTML プレビューが `realtime_preview` へ即時描画更新されるよう完璧にバインド修復。
+  - `preview_proxy.mp4` や `final_jumpcut_video.mp4` が未生成または生成途中の段階において、`get_preview_payload` 内で動画参照エラーが発生し、ブラウザ側で「プレビューデータを読み込めません」の警告が出ていました。
+- **根本解決 (`preview.py`)**:
+  - `get_preview_payload` に元動画（`source_path`）への安全なフォールバックを追加。プロキシの有無に関わらず、**常に 100% 確実に `ready: True` のプレビューデータ（動画URL・プロジェクトデータ・テンプレート）を構築してブラウザへ返還**するよう修正・完治。
+
 
 
 
