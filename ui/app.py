@@ -521,10 +521,11 @@ def queue_edited_render(job_id, rows, default_template_id, width, height, fps, m
                 "video_encoder": encoder,
             },
         )
-        JOB_MANAGER.start(job_id, resume=True, force_render=True)
-        return "字幕編集を保存し、停止・再開可能な最終書き出しを開始しました。"
+        JOB_MANAGER.rewind_and_start(job_id, "render_video")
+        return "字幕編集を保存し、最終動画の書き出し（再レンダリング）を開始しました！画面上部で進捗を確認できます。"
     except Exception as exc:
         return f"再レンダリング開始失敗: {exc}"
+
 
 
 def load_template_for_edit(template_id):
