@@ -670,3 +670,25 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - `20260806_144133`、`20260806_163921`、既存run・動画・transcript・caption projectをmigration fixtureに使って直接変更しない。
 - v1をv2で置換しない。対応不能な本文を文字数で再配分して移行成功扱いにしない。
 - command適用・revision guard・履歴なしにUIからv2 JSON全体を書き戻さない。
+
+## 12. 2026-08-08 18:13 現状スナップショット・次担当向け引き継ぎ
+
+### 確認済みの現状
+
+- ブランチは`dev`。最新HEADは`fb86fcb`（T0実装は`ff9df4e`）。アプリworktreeはclean。
+- `python -m unittest discover -s tests -v`をアプリrootで再実行し、**40件PASS**（約2.9秒）。テスト出力にあるLLM fallbackはfixtureの期待動作で、失敗ではない。
+- Timeline T0は完了。v2 schema、word正本、非破壊migration、command envelope、専用fixtureまで実装済み。T1のcommand適用・history・Undo/RedoとReact frontendは未着手。
+- 既存run、動画、transcript、`caption_project.json`は一切変更していない。長尺run `20260806_163921`は未操作。
+
+### 次担当が最初に行うこと
+
+1. `git status --short`、本ファイル、`timeline_project.py`、`caption_commands.py`、`tests/test_timeline_project.py`を読む。
+2. T1の失敗先行テストを先に追加する。最低限、`base_revision`不一致拒否、text editがword範囲・source text・時刻を変えないこと、boundary移動の欠落／重複拒否、split→merge復元、atomic save中断時の正常snapshot保持、Undo／Redo再起動復元を含める。
+3. UIや実runへ接続せず、copy／temporary fixtureだけでcommand serviceとhistory JSONLを実装する。T1が通るまでReact、FastAPI、Gradio編集経路は変更しない。
+4. 自動テスト後、README・本HANDOFF・Obsidian正本・TODO・development logを同期し、対象ファイルだけをcommitする。
+
+### 禁止事項
+
+- v1 projectを置換しない。migrationで対応不能な本文を推測補正しない。
+- `20260806_144133`、`20260806_163921`、`data/runs/`、動画、proxy、history、キャッシュ、認証情報、ユーザーテンプレートを編集・Git追加しない。
+- T1のrevision guardとatomic saveを実装する前に、UIからproject全体を保存させない。
