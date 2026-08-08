@@ -238,9 +238,16 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
 
     dist_dir = Path(__file__).parent / "editor_frontend" / "dist"
     if dist_dir.is_dir():
-        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
+        @app.get("/", include_in_schema=False)
+        def read_index():
+            return FileResponse(dist_dir / "index.html")
+
+        if (dist_dir / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
 
     return app
+
+
 
 
 app = create_app()
