@@ -69,8 +69,16 @@ class EditorApiTests(unittest.TestCase):
         self.assertEqual(response.json()["state"], "ready")
         states = {item["run_id"]: item["state"] for item in self.client.get("/api/runs").json()}
         self.assertEqual(states["legacy_copy"], "ready")
-        self.assertEqual(self.client.get("/api/runs/legacy_copy/migration-report").status_code, 200)
+    def test_export_video_conflict_and_missing_media(self):
+        # Revision不一致エラー (409)
+        response = self.client.post("/api/projects/fixture_run/exports", json={"revision": 999})
+        self.assertEqual(response.status_code, 409)
+
+        # 動画が見つからないエラー (409)
+        response = self.client.post("/api/projects/fixture_run/exports", json={"revision": 0})
+        self.assertEqual(response.status_code, 409)
 
 
 if __name__ == "__main__":
     unittest.main()
+

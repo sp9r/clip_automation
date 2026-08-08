@@ -39,12 +39,24 @@ def _json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+from fastapi.staticfiles import StaticFiles
+
+class ExportOutput(BaseModel):
+    width: int = 1920
+    height: int = 1080
+    fps: int = 60
+
+class ExportRequest(BaseModel):
+    revision: int
+    output: ExportOutput = ExportOutput()
+    encoder: str = "auto"
+
 def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     root = Path(runs_dir or Path(__file__).parent / "data" / "runs").resolve()
     app = FastAPI(title="Clip Automation Timeline Editor", version="1.0")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8766", "http://localhost:8766"],
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
@@ -110,7 +122,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/projects/{run_id}")
     def project(run_id: str):
         directory, _, words, data = context(run_id)
-        media = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        media = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_exported.mp4") if (directory / name).is_file()), None)
         return {"project": data, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None}
 
     @app.get("/api/projects/{run_id}/timeline")
@@ -147,6 +159,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
 
+    @app.post("/api/projects/{run_id}/preview-renders")
     @app.post("/api/projects/{run_id}/render-preview")
     def render_preview(run_id: str, request: RenderRequest):
         directory, _, _, data = context(run_id)
@@ -157,7 +170,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(409, "render元のproxyまたは完成動画がありません。")
         export_project = dict(data)
         export_project["captions"] = [
-            {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption["template_id"]}
+            {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption.get("template_id", "")}
             for caption in data["captions"]
         ]
         ass_path = directory / "captions.editor.ass"
@@ -177,14 +190,55 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         os.replace(partial, output)
         return {"revision": data["revision"], "media_url": f"/api/runs/{run_id}/media/editor_preview.mp4"}
 
+    @app.post("/api/projects/{run_id}/exports")
+    def export_video(run_id: str, request: ExportRequest):
+        directory, _, _, data = context(run_id)
+        if request.revision != data["revision"]:
+            raise HTTPException(409, f"書き出し開始revision（{request.revision}）が現在（{data['revision']}）と一致しません。")
+        media_name = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        if not media_name:
+            raise HTTPException(409, "書き出し元の動画が見つかりません。")
+
+        export_project = dict(data)
+        export_project["captions"] = [
+            {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption.get("template_id", "")}
+            for caption in data["captions"]
+        ]
+        ass_path = directory / "captions.export.ass"
+        partial = directory / "editor_exported.partial.mp4"
+        output = directory / "editor_exported.mp4"
+        write_ass_subtitles(export_project, ass_path)
+        escaped = str(ass_path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+        
+        command = [
+            "ffmpeg", "-y", "-i", str(directory / media_name),
+            "-vf", f"subtitles='{escaped}'",
+            "-c:v", "libx264", "-preset", "medium", "-c:a", "aac", "-movflags", "+faststart", str(partial),
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        if completed.returncode != 0 or not partial.is_file():
+            partial.unlink(missing_ok=True)
+            raise HTTPException(500, {"message": "正式書き出しに失敗しました。", "stderr": completed.stderr[-2000:]})
+        os.replace(partial, output)
+        return {
+            "status": "success",
+            "revision": request.revision,
+            "media_url": f"/api/runs/{run_id}/media/editor_exported.mp4",
+            "output_path": str(output),
+        }
+
     @app.get("/api/runs/{run_id}/media/{filename}")
     def media(run_id: str, filename: str):
-        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4"}:
+        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4", "editor_exported.mp4"}:
             raise HTTPException(403, "配信を許可されていないファイルです。")
         target = run_dir(run_id) / filename
         if not target.is_file():
             raise HTTPException(404, "動画が見つかりません。")
         return FileResponse(target, media_type="video/mp4")
+
+    dist_dir = Path(__file__).parent / "editor_frontend" / "dist"
+    if dist_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="frontend")
 
     return app
 
@@ -195,3 +249,4 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("editor_api:app", host="127.0.0.1", port=8766, reload=False)
+

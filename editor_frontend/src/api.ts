@@ -12,5 +12,7 @@ export const api={
   undo:(id:string)=>call<Project>(`/api/projects/${id}/undo`,{method:'POST'}),
   redo:(id:string)=>call<Project>(`/api/projects/${id}/redo`,{method:'POST'}),
   render:(id:string,start:number,end:number)=>call<{revision:number;media_url:string}>(`/api/projects/${id}/render-preview`,{method:'POST',body:JSON.stringify({start,end})}),
+  export:(id:string,revision:number)=>call<{status:string;revision:number;media_url:string}>(`/api/projects/${id}/exports`,{method:'POST',body:JSON.stringify({revision})}),
   media:(path:string)=>API+path,
 }
+

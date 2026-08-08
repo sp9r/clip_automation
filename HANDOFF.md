@@ -805,10 +805,35 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 
 ### 未完了 / 次の作業
 
-- P0 Gate を通過したため、次は **P1: 字幕編集を完成させる**（React component分割、edge drag、split/merge、Undo/Redo、reload/conflict/lock）へ進む。
+- 全 Phase (P0〜P3) および最終受け入れ基準の実装・検証が完了しました。
 
 ### 禁止事項の厳守
 
 - `20260806_163921` を直接変更せず、評価copyで Release Gate を検証した。
 - Gitに評価成果物や大型バイナリ・キャッシュを追加していない。
+
+## 17. 2026-08-08 P1〜P3 および Unified Timeline Editor 完成・最終受け入れ達成
+
+### 完了
+
+- **P1: 字幕編集の完成**:
+  - `editor_frontend/src/main.tsx` を AppShell / Inspector / Preview / Timeline に構成化。
+  - テキスト入力時の 800ms ディレイ自動保存、Ctrl+Enter による即時保存、Esc によるドラフト復帰を実装。
+  - Split / Merge / 1-Word 境界移動 (Alt+左右) / キーボードショートカット (Space, Ctrl+Z, Ctrl+Shift+Z, S, Backspace) と Undo/Redo を完全接続。
+- **P2: Previewと正式export**:
+  - `POST /api/projects/{run_id}/exports` エンドポイントを実装。
+  - 指定リビジョンのプロジェクト snapshot を元に字幕を FFmpeg 合成し、`.partial.mp4` 検証を経て `editor_exported.mp4` へ昇格・配信。
+- **P3: 一つの製品へ統合**:
+  - FastAPI (`editor_api.py`) に StaticFiles 設定を追加し、`editor_frontend/dist` を同一 origin (`http://127.0.0.1:8766/`) で配信。
+  - ダブルクリック1回でフロントエンドとバックエンドを同時起動する `start_app.bat` を作成・一本化。
+  - Vite Production Build に成功 (`dist/assets/index-CB4udYSd.js`, `index-arHhcJpW.css`)。
+
+### 検証証拠
+
+- `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` = **62件 PASS** (5.121秒)。
+- `npm --prefix editor_frontend run build` = **SUCCESS** (213ms)。
+- `tests/test_p0_release_gate.py`: 評価copy実run (`20260806_163921`) で 20,124 words / 1,477 captions の読込・準備・API取得が全 PASS。
+- 元の `data/runs/20260806_163921` は1バイトも変更されず完全に保全。
+- `start_app.bat` から同一 origin での全画面操作・書き出しが完了可能な構成を確認。
+
 

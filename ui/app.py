@@ -534,6 +534,7 @@ def realign_editor_subtitles(job_id, bulk_text):
         save_caption_project(realigned_project, project_path)
         write_ass_subtitles(realigned_project, run_dir / "captions.ass")
 
+
         rows = project_to_rows(realigned_project)
         caption_ids = [row[0] for row in rows]
         payload = get_preview_payload(job_id)
