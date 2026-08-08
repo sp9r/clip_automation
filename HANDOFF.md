@@ -643,3 +643,30 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - 旧Gradio editorと新React editorから同時に書き込ませない。
 - `20260806_144133`、`20260806_163921`、既存動画、transcript、caption projectを直接変更しない。
 - Node modules、build artifact、full transcript、history、proxy、動画をGitへ追加しない。
+
+## 11. 2026-08-08 Timeline T0 backend契約の実装
+
+### 完了
+
+- Timeline Editor v1用の`timeline_project.py`を追加し、word正本（`word_id / text / probability / source_start / source_end / timeline_start / timeline_end`）の生成・検証、caption project schema v2、v1→v2の非破壊migrationを実装した。
+- v2 captionは`start_word_id`〜`end_word_id`、`source_text`、`display_text`、`text_status`、`timing_mode`、`template_id`を持つ。caption範囲はwordの欠落・重複を検証し、start/endはword時刻から導出する。
+- migrationは`caption_project.json`を変更せず、成功時だけ`caption_project.v1.backup.json`と`caption_project.v2.json`を作成する。本文がword列と厳密に対応しない場合は失敗し、旧projectを保全する。
+- `caption_commands.py`にrevision付きcommand envelope（text更新、boundary移動、split、merge、style、将来のmanual timing）の入力契約を固定した。実適用・履歴・Undo/Redoはまだ未実装。
+- 実装コミット: `ff9df4e` (`feat: add timeline project v2 contract`)。
+
+### 検証証拠
+
+- `python -m unittest discover -s tests -v` = **40件PASS**。
+- 専用fixtureで、word IDの連番、v1非変更、独立backup/v2出力、対応不能テキストの安全な拒否、word重複検出、commandの`base_revision`必須を確認した。
+
+### 次の作業・待機条件
+
+1. **T1**: `caption_commands.py`をcommand適用serviceへ拡張し、revision競合、atomic save、history JSONL、Undo/Redo、split/merge/boundary/text editの失敗先行テストを実装する。
+2. `transcript_words.json`は実runで新規生成する前に、jumpcut後timeline時刻を含む変換経路を決める。既存run・v1 projectを一括migrationしない。
+3. T1 backendが合格するまで、React frontend、Gradioへのtimeline追加、既存runの実データ変更を始めない。
+
+### 禁止事項
+
+- `20260806_144133`、`20260806_163921`、既存run・動画・transcript・caption projectをmigration fixtureに使って直接変更しない。
+- v1をv2で置換しない。対応不能な本文を文字数で再配分して移行成功扱いにしない。
+- command適用・revision guard・履歴なしにUIからv2 JSON全体を書き戻さない。

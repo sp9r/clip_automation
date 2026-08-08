@@ -168,6 +168,9 @@ data\runs\YYYYMMDD_HHMMSS\
 | `edl.json` | 残す音声・映像区間 |
 | `clean_transcript.json` | ジャンプカット後の文字起こし |
 | `caption_project.json` | 字幕と出力設定の編集プロジェクト |
+| `caption_project.v2.json` | Timeline Editor用v2字幕プロジェクト（T1以降で利用。v1は保持） |
+| `caption_project.v1.backup.json` | v1→v2移行時に作るv1の保全コピー |
+| `transcript_words.json` | Timeline Editor用の不変word正本（T1以降で利用） |
 | `captions.srt` | SRT字幕 |
 | `captions.ass` | 装飾付きASS字幕 |
 | `preview_proxy.mp4` | リアルタイム編集用の軽量動画 |
@@ -221,6 +224,10 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 - `tests\`: 自動テスト
 - Obsidian `30_Projects_and_Ideas\youtube_clip_automation.md`: プロジェクト正本
 - Obsidian `30_Projects_and_Ideas\youtube_clip_automation_architecture.md`: 詳細設計
+
+### Timeline Editor v1 の移行原則
+
+既存のGradio字幕編集は引き続き`caption_project.json`（v1）を使います。Timeline Editor用のv2は、v1を上書きせず`caption_project.v2.json`へ別保存します。移行はWhisper word列との厳密な対応付けに成功した場合だけ行い、対応付けできない編集済み字幕はv1を残して手動確認へ回します。UIは字幕JSON全体を保存せず、`base_revision`付きの編集commandを送る契約です。
 
 ## 13. プロジェクト全体で見る場所
 
