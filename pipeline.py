@@ -20,6 +20,7 @@ from subtitle_project import (
     write_ass_subtitles,
 )
 from transcribe import transcribe_video
+from timeline_preparation import create_native_timeline_project
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -316,6 +317,17 @@ def run_pipeline(
             max_chars=max_chars,
         )
         save_caption_project(caption_project, caption_project_path)
+        create_native_timeline_project(
+            run_dir,
+            captions=caption_project["captions"],
+            source_path=str(video_path),
+            edl_path=str(edl_path),
+            default_template_id=default_template_id,
+            width=output_width,
+            height=output_height,
+            fps=output_fps,
+            max_chars=max_chars,
+        )
         write_ass_subtitles(caption_project, ass_path)
         _emit(progress_callback, "captions", 1.0, "字幕生成完了")
 

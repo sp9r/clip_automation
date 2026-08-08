@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from caption_commands import CaptionCommandService
 from timeline_project import load_timeline_project, validate_timeline_project, validate_transcript_words
 from subtitle_project import write_ass_subtitles
+from timeline_preparation import TimelinePreparationService
 
 
 class CommandRequest(BaseModel):
@@ -79,12 +80,32 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         for directory in sorted(root.iterdir(), reverse=True):
             if not directory.is_dir():
                 continue
+            report_path = directory / "migration_report.json"
+            report = _json(report_path) if report_path.is_file() else None
+            ready_files = (directory / "caption_project.v2.json").is_file() and (directory / "transcript_words.json").is_file()
+            state = "ready" if ready_files and (not report or report.get("state") == "ready") else (report or {}).get("state", "not_ready")
             result.append({
                 "run_id": directory.name,
-                "timeline_ready": (directory / "caption_project.v2.json").is_file() and (directory / "transcript_words.json").is_file(),
+                "state": state,
+                "timeline_ready": state == "ready",
                 "proxy_ready": (directory / "preview_proxy.mp4").is_file(),
             })
         return result
+
+    @app.post("/api/runs/{run_id}/prepare-timeline")
+    def prepare_timeline(run_id: str):
+        try:
+            report = TimelinePreparationService(run_dir(run_id)).prepare()
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            raise HTTPException(422, {"code": "TIMELINE_PREPARATION_FAILED", "message": str(error)}) from error
+        return report
+
+    @app.get("/api/runs/{run_id}/migration-report")
+    def migration_report(run_id: str):
+        path = run_dir(run_id) / "migration_report.json"
+        if not path.is_file():
+            raise HTTPException(404, "migration reportがありません。")
+        return _json(path)
 
     @app.get("/api/projects/{run_id}")
     def project(run_id: str):

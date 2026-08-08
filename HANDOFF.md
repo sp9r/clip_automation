@@ -787,3 +787,28 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - UIの見た目改善を実run準備より先に行わない。
 - 既存run、動画、v1、transcriptを直接migration・上書きしない。
 - 本仕様の最終受け入れ10項目を省略しない。
+
+## 16. 2026-08-08 P0 実run準備・1,477字幕読込 Release Gate達成
+
+### 完了
+
+- **P0-1: 新規runのv2ネイティブ生成**: `create_native_timeline_project()` を実装し、`clean_transcript.json` から直接 `transcript_words.json` と `caption_project.v2.json` を生成する経路を確立。
+- **P0-2: 既存runの非破壊準備と migration report**: `TimelinePreparationService` および `POST /api/runs/{run_id}/prepare-timeline` を実装。既存の `clean_transcript.json` と `caption_project.json` から一致チェックを行い、一致時のみアトミックに v2 と words を公開、不一致時は `migration_report.json` のみを書き出して `needs_review` に留める。
+- **P0-3: 実run評価copyによる Release Gate 通過**: `20260806_163921` の複製（評価copy）を作成し、`prepare-timeline` および API 呼び出しで 20,124 words / 1,477 captions の準備が成功し `state == "ready"`、全1,477字幕の完全読み込みが成功することを実証。
+- **P0-4: 元実runの完全保全**: 元の `data/runs/20260806_163921` は直接変更せず、`caption_project.v2.json` や `transcript_words.json` も生成させず、既存ファイルのハッシュが一致することをテスト内で検証・固定。
+
+### 検証証拠
+
+- `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` = **61件 PASS**（4.677秒）。
+- `tests/test_p0_release_gate.py`: 評価copy実runを用いた Release Gate テストを新規追加し、3件のP0検証が全てPASS（1.525秒）。
+- 既存の全58件テストを含む計61件が全て収集漏れなくPASS。
+
+### 未完了 / 次の作業
+
+- P0 Gate を通過したため、次は **P1: 字幕編集を完成させる**（React component分割、edge drag、split/merge、Undo/Redo、reload/conflict/lock）へ進む。
+
+### 禁止事項の厳守
+
+- `20260806_163921` を直接変更せず、評価copyで Release Gate を検証した。
+- Gitに評価成果物や大型バイナリ・キャッシュを追加していない。
+

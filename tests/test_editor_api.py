@@ -57,6 +57,20 @@ class EditorApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 31}).status_code, 422)
         self.assertEqual(self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 3}).status_code, 409)
 
+    def test_prepares_existing_run_and_reports_state(self):
+        run = Path(self.temp.name) / "legacy_copy"
+        run.mkdir()
+        segments = [{"words": [{"word": "A", "start": 0, "end": 1}, {"word": "B", "start": 1, "end": 2}]}]
+        v1 = {"schema_version": 1, "captions": [{"text": "AB"}]}
+        (run / "clean_transcript.json").write_text(json.dumps(segments), encoding="utf-8")
+        (run / "caption_project.json").write_text(json.dumps(v1), encoding="utf-8")
+        response = self.client.post("/api/runs/legacy_copy/prepare-timeline")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["state"], "ready")
+        states = {item["run_id"]: item["state"] for item in self.client.get("/api/runs").json()}
+        self.assertEqual(states["legacy_copy"], "ready")
+        self.assertEqual(self.client.get("/api/runs/legacy_copy/migration-report").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
