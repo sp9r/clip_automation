@@ -20,6 +20,17 @@ cd C:\Storage\30_Software\90_Self_Made\Apps\clip_automation
 .\.venv\Scripts\python.exe .\ui\app.py
 ```
 
+動画編集ソフト型のTimeline Editorは、初回だけfrontend依存を入れてから起動します。
+
+```powershell
+cd .\editor_frontend
+npm install
+cd ..
+.\start_editor.bat
+```
+
+ブラウザで`http://127.0.0.1:5173`が開きます。左でv2変換済みrunを選び、中央preview、右inspector、下timelineを使います。Spaceで再生／停止、Ctrl+ZでUndo、Ctrl+Shift+ZでRedo、Alt+左右で選択字幕の右境界を1 word動かせます。
+
 ## 2. 終了方法
 
 処理中でなければ、起動時の黒い画面で `Ctrl+C` を押すか、画面を閉じます。
@@ -230,6 +241,8 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 既存のGradio字幕編集は引き続き`caption_project.json`（v1）を使います。Timeline Editor用のv2は、v1を上書きせず`caption_project.v2.json`へ別保存します。移行はWhisper word列との厳密な対応付けに成功した場合だけ行い、対応付けできない編集済み字幕はv1を残して手動確認へ回します。UIは字幕JSON全体を保存せず、`base_revision`付きの編集commandを送る契約です。
 
 T1 backendでは`CaptionCommandService`がtext edit、境界移動、split／merge、style変更を適用します。各commandはrevision競合とword欠落・重複を検証し、projectをatomic replace、履歴を`caption_history.jsonl`へ保存します。Undo／Redoは100操作を保持し、再起動後も復元します。手動修正済み字幕のsplitはword対応が曖昧なため、安全のため明示的に拒否します。React／FastAPI／Gradioからの接続はT2以降です。
+
+T2〜T4では、FastAPI APIとReact／TypeScript editorを実装済みです。run一覧、allowlist動画配信、可視範囲timeline、preview/playhead同期、字幕修正、split／merge、境界移動、Undo／Redo、最大30秒の字幕焼込みpreviewを書き出せます。既存v1 runは自動変換せず、`caption_project.v2.json`と`transcript_words.json`が揃うrunだけを編集可能にします。
 
 ## 13. プロジェクト全体で見る場所
 

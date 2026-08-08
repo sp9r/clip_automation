@@ -43,3 +43,6 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+node_modules/
+editor_frontend/dist/
+*.tsbuildinfo

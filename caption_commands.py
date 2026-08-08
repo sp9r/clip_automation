@@ -6,7 +6,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
-from timeline_project import _atomic_json_write, validate_timeline_project
+from timeline_project import _atomic_json_write, atomic_replace, validate_timeline_project
 
 
 COMMAND_TYPES = {
@@ -157,7 +157,7 @@ class CaptionCommandService:
             file.write(json.dumps({"record_type": "state", "cursor": history["cursor"]}, ensure_ascii=False) + "\n")
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary, self.history_path)
+        atomic_replace(temporary, self.history_path)
 
     def _save_state(self, project, history):
         # projectを先に確定する。history保存失敗時も正常project snapshotは壊れない。

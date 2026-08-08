@@ -1,0 +1,176 @@
+"""Timeline Editor用ローカルHTTP API。既存pipelineを変更せずv2 projectだけを扱う。"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from caption_commands import CaptionCommandService
+from timeline_project import load_timeline_project, validate_timeline_project, validate_transcript_words
+from subtitle_project import write_ass_subtitles
+
+
+class CommandRequest(BaseModel):
+    command_id: str
+    type: str
+    base_revision: int
+    caption_id: str | None = None
+    display_text: str | None = None
+    left_id: str | None = None
+    right_id: str | None = None
+    boundary_word_id: int | None = None
+    after_word_id: int | None = None
+    caption_ids: list[str] | None = None
+    template_id: str | None = None
+
+
+class RenderRequest(BaseModel):
+    start: float
+    end: float
+
+
+def _json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def create_app(runs_dir: str | Path | None = None) -> FastAPI:
+    root = Path(runs_dir or Path(__file__).parent / "data" / "runs").resolve()
+    app = FastAPI(title="Clip Automation Timeline Editor", version="1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+    def run_dir(run_id: str) -> Path:
+        target = (root / run_id).resolve()
+        if target.parent != root or not target.is_dir():
+            raise HTTPException(404, "runが見つかりません。")
+        return target
+
+    def context(run_id: str):
+        directory = run_dir(run_id)
+        project_path = directory / "caption_project.v2.json"
+        words_path = directory / "transcript_words.json"
+        if not project_path.is_file() or not words_path.is_file():
+            raise HTTPException(409, "Timeline v2 projectまたはword正本がありません。")
+        project = load_timeline_project(project_path)
+        words = _json(words_path)
+        issues = validate_transcript_words(words) + validate_timeline_project(project, words)
+        if issues:
+            raise HTTPException(422, {"message": "project検証に失敗しました。", "issues": issues})
+        return directory, project_path, words, project
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "runs_dir": str(root)}
+
+    @app.get("/api/runs")
+    def runs():
+        if not root.is_dir():
+            return []
+        result = []
+        for directory in sorted(root.iterdir(), reverse=True):
+            if not directory.is_dir():
+                continue
+            result.append({
+                "run_id": directory.name,
+                "timeline_ready": (directory / "caption_project.v2.json").is_file() and (directory / "transcript_words.json").is_file(),
+                "proxy_ready": (directory / "preview_proxy.mp4").is_file(),
+            })
+        return result
+
+    @app.get("/api/projects/{run_id}")
+    def project(run_id: str):
+        directory, _, words, data = context(run_id)
+        media = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        return {"project": data, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None}
+
+    @app.get("/api/projects/{run_id}/timeline")
+    def timeline(run_id: str, start: float = Query(0, ge=0), end: float = Query(60, gt=0)):
+        _, _, words, data = context(run_id)
+        if end <= start:
+            raise HTTPException(400, "endはstartより後にしてください。")
+        captions = [c for c in data["captions"] if c["end"] >= start and c["start"] <= end]
+        visible_words = [w for w in words if w["timeline_end"] >= start and w["timeline_start"] <= end]
+        return {"revision": data["revision"], "start": start, "end": end, "captions": captions, "words": visible_words}
+
+    @app.post("/api/projects/{run_id}/commands")
+    def command(run_id: str, request: CommandRequest):
+        _, path, words, _ = context(run_id)
+        try:
+            return CaptionCommandService(path, words).execute(request.model_dump(exclude_none=True))
+        except ValueError as error:
+            status = 409 if "revision競合" in str(error) else 422
+            raise HTTPException(status, str(error)) from error
+
+    @app.post("/api/projects/{run_id}/undo")
+    def undo(run_id: str):
+        _, path, words, _ = context(run_id)
+        try:
+            return CaptionCommandService(path, words).undo()
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.post("/api/projects/{run_id}/redo")
+    def redo(run_id: str):
+        _, path, words, _ = context(run_id)
+        try:
+            return CaptionCommandService(path, words).redo()
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.post("/api/projects/{run_id}/render-preview")
+    def render_preview(run_id: str, request: RenderRequest):
+        directory, _, _, data = context(run_id)
+        if request.start < 0 or request.end <= request.start or request.end - request.start > 30:
+            raise HTTPException(422, "preview renderは0秒以上、最大30秒の範囲で指定してください。")
+        media_name = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        if not media_name:
+            raise HTTPException(409, "render元のproxyまたは完成動画がありません。")
+        export_project = dict(data)
+        export_project["captions"] = [
+            {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption["template_id"]}
+            for caption in data["captions"]
+        ]
+        ass_path = directory / "captions.editor.ass"
+        partial = directory / "editor_preview.partial.mp4"
+        output = directory / "editor_preview.mp4"
+        write_ass_subtitles(export_project, ass_path)
+        escaped = str(ass_path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
+        command = [
+            "ffmpeg", "-y", "-ss", str(request.start), "-i", str(directory / media_name),
+            "-t", str(request.end - request.start), "-vf", f"subtitles='{escaped}'",
+            "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-movflags", "+faststart", str(partial),
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=180)
+        if completed.returncode != 0 or not partial.is_file():
+            partial.unlink(missing_ok=True)
+            raise HTTPException(500, {"message": "preview renderに失敗しました。", "stderr": completed.stderr[-2000:]})
+        os.replace(partial, output)
+        return {"revision": data["revision"], "media_url": f"/api/runs/{run_id}/media/editor_preview.mp4"}
+
+    @app.get("/api/runs/{run_id}/media/{filename}")
+    def media(run_id: str, filename: str):
+        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4"}:
+            raise HTTPException(403, "配信を許可されていないファイルです。")
+        target = run_dir(run_id) / filename
+        if not target.is_file():
+            raise HTTPException(404, "動画が見つかりません。")
+        return FileResponse(target, media_type="video/mp4")
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("editor_api:app", host="127.0.0.1", port=8766, reload=False)

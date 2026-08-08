@@ -721,3 +721,33 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - `20260806_144133`、`20260806_163921`、既存run・動画・transcript・caption projectを直接変更しない。
 - history、proxy、Node modules、build artifact、動画、認証情報をGitへ追加しない。
 - 手動修正済みcaptionを文字数比例でsplitしない。UIからproject JSON全体を上書きしない。
+
+## 14. 2026-08-08 Timeline T2〜T4 editor MVP
+
+### 完了
+
+- `editor_api.py`: FastAPIでrun一覧、v2 project、可視時間範囲timeline、command、Undo／Redo、allowlist media配信、最大30秒preview renderを実装。
+- `editor_frontend/`: React／TypeScript／Viteで左run・中央preview・右inspector・下timelineのworkspaceを実装。可視範囲＋bufferだけcaption blockを描画する。
+- preview/playhead/caption選択の同期、zoom、scroll、fit project、本文修正、split／merge、1 word境界移動、前後字幕、Undo／Redo、Space／Ctrl+Z／Ctrl+Shift+Z／Alt+左右を接続。
+- `start_editor.bat`と短尺GUI fixture生成scriptを追加。既存Gradio editorとは別port／別v2 projectで動作し、v1を上書きしない。
+- Windowsの一時的なatomic replace共有違反に限定retryを追加。
+
+### 検証証拠
+
+- Python全テスト: **53件PASS**（4.623秒）。API新規6件を含む。
+- frontend: `npm run build`成功、Vite production bundle生成成功。
+- Browser GUI fixture: run読込、字幕修正／保存、Undo／Redo、split 2→3、merge 3→2、30秒preview render成功。browser console error／warning 0件。
+- 書出し動画: H.264／AAC、640×360、30fps、3.500秒、18,117 bytesをffprobe確認。
+- 既存run、実動画、transcript、v1 caption projectは変更していない。受入は新規`timeline_editor_fixture`だけで実施した。
+
+### 未完了／次
+
+- T5の2本の実動画受入は未完了。既存2 runはv2未準備で、35分動画には全編word transcriptがなく、102分動画はv1本文とword列の非破壊migration検証が必要。
+- 次は既存runを直接変更せず評価copyを作り、35分動画の全編word transcript生成、2本のv2 migration、操作負荷・preview parity・短区間renderをスペクトルが確認する。
+- Gradio字幕editorのread-only縮小は、2本の実動画受入後に行う。
+
+### 禁止事項
+
+- `20260806_144133`、`20260806_163921`を直接migration・編集・上書きしない。評価copyだけを使う。
+- full transcript、動画、proxy、history、`node_modules`、`dist`をGitへ追加しない。
+- 2本の実動画受入前にGradio編集経路を削除しない。

@@ -5,3 +5,5 @@ nvidia-cudnn-cu12; platform_system == "Windows"
 gradio
 pillow
 opencv-python
+fastapi
+uvicorn

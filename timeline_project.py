@@ -6,11 +6,24 @@ word 正本を参照し、caption は連続した word ID 範囲だけを所有�
 
 import json
 import os
+import time
 from copy import deepcopy
 from pathlib import Path
 
 
 V2_SCHEMA_VERSION = 2
+
+
+def atomic_replace(source: Path, target: Path, attempts: int = 4) -> None:
+    """Windowsの短時間の共有違反だけを限定retryしてatomic replaceする。"""
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 def _atomic_json_write(path: Path, data: dict | list) -> None:
@@ -21,7 +34,7 @@ def _atomic_json_write(path: Path, data: dict | list) -> None:
         file.write("\n")
         file.flush()
         os.fsync(file.fileno())
-    os.replace(temporary, path)
+    atomic_replace(temporary, path)
 
 
 def _word_text(word: dict) -> str:
