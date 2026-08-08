@@ -1,8 +1,8 @@
 # clip_automation 開発引き継ぎ
 
-最終更新: 2026-08-08 17:45 JST
+最終更新: 2026-08-08 17:53 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
-ブランチ / 監査対象HEAD: `dev` / `b102924`（Phase A〜D core実装は`bcb15ef`）
+ブランチ / 監査開始HEAD: `dev` / `5a2238d`（Phase A〜D core実装は`bcb15ef`）
 利用者向け手順: `README.md`
 Obsidian正本: `30_Projects_and_Ideas/youtube_clip_automation.md`
 
@@ -428,3 +428,218 @@ LLM入力は400〜600 wordsを基本とし、前後30 wordsを重ねる。出力
 - LLMへ本文を再生成させない。境界ID以外を字幕正本へ反映しない。
 - Codex評価だけでgold確定としない。難所はスペクトル確認を残す。
 - 全量transcript、評価artifact、動画をGitへ追加しない。
+
+## 10. 2026-08-08 17:53 動画編集ソフト型タイムライン実装構想
+
+### スペクトルの要求
+
+- 既存の動画編集ソフトのように、動画、字幕、再生位置を横方向の時間軸で扱う。
+- 字幕ブロックの境界を直接変更できる。
+- 字幕の誤字を修正できる。
+- split／merge、Undo／Redo、保存／再読込を一貫した操作として提供する。
+- 既存の縦長Gradio画面へ部品を足すだけで済ませず、全体UIを大幅に改善する。
+
+### 技術判断
+
+`ui/app.py`は約55KBで、UI定義、ジョブ操作、字幕編集、テンプレート管理が1ファイルへ密結合している。GradioのDataframeやPython文字列内JavaScriptへ本格タイムラインを追加すると、drag、zoom、virtualization、keyboard、Undo／Redo、draft管理の保守が困難になる。
+
+**Python処理本体は維持し、編集画面をReact＋TypeScriptの専用frontendへ分離する。** Gradioは移行中の新規処理・診断・復旧用compatibility画面として残し、新editor合格後に縮小する。いきなりpipelineやJob Managerを作り直さない。
+
+推奨構成:
+
+```mermaid
+flowchart TB
+    FE["React / TypeScript Editor\npreview・timeline・inspector"] <--> API["Editor API / Application Service\nFastAPI + SSE"]
+    API <--> CS["Caption Command Service\nsplit・merge・text・boundary・history"]
+    API <--> JM["既存 Job Manager / Pipeline"]
+    CS <--> CP["caption_project schema v2\nrevision付き正本"]
+    CS <--> TW["immutable transcript_words.json\nword ID・source/timeline時刻"]
+    FE --> VP["canonical proxy video"]
+    API --> EV["job progress events"]
+```
+
+新規候補ファイル:
+
+- `editor_api.py`または`api/editor.py`: editor用HTTP API、project読込、command適用、履歴、proxy配信、render要求。
+- `caption_commands.py`: UI非依存の字幕編集commandとvalidation。
+- `caption_history.py`: revision、Undo／Redo、snapshot、atomic保存。
+- `editor_frontend/`: React、TypeScript、Vite。timeline、preview、inspector、run browser。
+- `data/runs/<id>/transcript_words.json`: 不変word正本。
+- `data/runs/<id>/caption_history.jsonl`: command履歴。Git対象外。
+
+### 画面レイアウト
+
+```text
+┌ Menu / project / current run / health / save state / Export ┐
+├─────────────┬─────────────────────────────┬─────────────────┤
+│ Media / Runs│          Preview            │ Inspector       │
+│ source      │ playhead / safe area        │ Caption text    │
+│ proxy       │ exact final style           │ Timing / Style  │
+│ run status  │                             │ Validation      │
+├─────────────┴─────────────────────────────┴─────────────────┤
+│ Toolbar: select / split / merge / snap / zoom / undo / redo │
+├─────────────────────────────────────────────────────────────┤
+│ V1  video / EDL blocks                                      │
+│ A1  waveform（後続）                                        │
+│ C1  caption blocks + word boundary ticks                    │
+└─────────────────────────────────────────────────────────────┘
+```
+
+- 左: 素材、run、処理状態。普段使わない設定を置かない。
+- 中央: previewは1つだけ。選択字幕、playhead、timelineを双方向同期する。
+- 右: 誤字修正用本文、元認識との差分、開始／終了、CPS、style、validation。
+- 下: 横スクロール／zoom可能なtimeline。V1とC1をMVP、A1 waveformは次段階。
+- 新規処理は別wizard、高度な出力設定はdrawer、テンプレート管理は独立画面。
+
+### Timeline MVPの操作
+
+#### 基本
+
+- ruler、playhead、horizontal scroll、zoom in/out、fit project／fit selection。
+- caption block選択でpreviewを開始位置へseek。動画再生で現在captionを自動選択し、必要ならtimelineを追従。
+- 1477件以上を全DOM表示せず、可視範囲＋前後bufferだけvirtualizeする。
+- snapping対象はword境界、隣接caption境界、playhead。snapは一時OFF可能。
+
+#### 区切れ位置の変更
+
+- caption左右edgeをdragし、隣接word境界へsnapする。
+- 境界移動は左右2字幕だけを更新し、wordの欠落・重複を禁止する。
+- `Alt+← / Alt+→`で境界を1 wordずつ移動する。
+- playheadまたは選択word位置で`SplitCaption(caption_id, after_word_id)`。
+- 隣接2字幕を`MergeCaptions(left_id, right_id)`。間に未割当wordがある場合は拒否または明示確認。
+- 文字単位の任意秒dragはMVPでは既定にしない。word timestampから外す微調整は`timing_mode=manual`として後続機能へ分離する。
+
+#### 誤字修正
+
+Whisper原文を破壊せず、**音声との対応と表示文字を分ける**。
+
+- `source_text`: word ID範囲から構成する不変認識文字。
+- `display_text`: 画面に出す編集可能文字。誤字修正はここだけ変更する。
+- `text_status`: `as_transcribed / manually_corrected / ai_suggested`。
+- inspectorで元認識と表示文字のdiff、`元に戻す`、前後字幕を表示する。
+- 誤字修正だけではstart／end／word範囲を変えない。
+- 修正済み字幕をsplitする場合、文字cursorとword IDをsequence alignmentで対応付ける。曖昧なら勝手に分けず、split wordを選ばせる。
+- 一括検索・置換、AI誤字候補、固有名詞辞書はMVP後。最初は安全な手動修正を完成させる。
+
+### caption project schema v2案
+
+```json
+{
+  "schema_version": 2,
+  "revision": 12,
+  "captions": [
+    {
+      "id": "cap_000001",
+      "start_word_id": 120,
+      "end_word_id": 134,
+      "start": 23.42,
+      "end": 26.18,
+      "source_text": "Whisper認識文字",
+      "display_text": "修正後の表示文字",
+      "text_status": "manually_corrected",
+      "timing_mode": "word_bound",
+      "template_id": "standard",
+      "updated_at": "..."
+    }
+  ]
+}
+```
+
+`transcript_words.json`は`word_id / text / probability / source_start / source_end / timeline_start / timeline_end`を持つ。captionのword範囲が時間・音声対応の正本で、start／endは検証可能な派生値とする。
+
+旧schema v1を直接書き換えず、初回読込時にbackupを作り、v2の新ファイルへmigrateする。migrate前後で表示文字連結、字幕数、時刻、styleを比較し、失敗時はv1を継続利用する。
+
+### Command／Undo／Redo設計
+
+UIからcaption JSON全体を上書きせず、commandを送る。
+
+- `UpdateCaptionText(caption_id, display_text)`
+- `MoveBoundary(left_id, right_id, boundary_word_id)`
+- `SplitCaption(caption_id, after_word_id)`
+- `MergeCaptions(left_id, right_id)`
+- `ApplyCaptionStyle(caption_ids, template_id)`
+- `SetTimingOverride(caption_id, start, end)`（後続）
+
+各commandは`base_revision`を受け、変更前／変更後diff、new revision、validation結果を返す。revision不一致は上書きせず再読込を要求する。
+
+- commandを`caption_history.jsonl`へappendし、一定件数ごとにsnapshotを作る。
+- Undoは逆command、Redoは再適用。最低100操作を保持し、アプリ再起動後も履歴を復元する。
+- 保存はtemporary→fsync→atomic replace。途中終了でcaption projectを壊さない。
+- render中は編集を禁止するのではなく、新revisionをdraftとして保存し、render対象revisionをmanifestへ固定する。
+
+### Editor API案
+
+- `GET /api/runs`: run一覧と状態。
+- `GET /api/projects/{run_id}`: project、revision、validation、proxy情報。
+- `GET /api/projects/{run_id}/timeline?start=&end=`: 可視範囲のclip／caption／word情報。
+- `POST /api/projects/{run_id}/commands`: command batchをtransaction適用。
+- `POST /api/projects/{run_id}/undo`、`/redo`。
+- `GET /api/projects/{run_id}/history`。
+- `POST /api/projects/{run_id}/render`: revisionを指定して書き出し。
+- `GET /api/projects/{run_id}/events`: SSEでjob progress、render、診断状態を通知。
+
+ローカルファイル配信はrun配下と検証済みsource／proxyだけをallowlist化し、任意パスをHTTP配信しない。
+
+### 実装Phase
+
+#### Phase T0: 契約とfixture
+
+- schema v2、word schema、command、validation、migration仕様を確定。
+- 3秒fixtureと、`20260806_163921`の複製／評価artifactで1477字幕負荷fixtureを作る。元runは変更しない。
+
+#### Phase T1: Backend editing core
+
+- `caption_commands.py`、revision、atomic save、migration、Undo／RedoをUIなしで実装。
+- split、merge、boundary、誤字修正の失敗先行テストを追加。
+
+#### Phase T2: Editor shell
+
+- FastAPI application serviceとReact shellを作り、run一覧、canonical proxy、preview、timeline ruler、caption trackを表示。
+- Gradioと同じJob Manager／projectを読むが、双方から同時編集しないlock／revision guardを入れる。
+
+#### Phase T3: Caption editing UX
+
+- edge drag、snap、split／merge、inline／inspector text edit、validation色、keyboard、Undo／Redoを接続。
+- 選択、playhead、scroll、zoom、draftを再読込後も復元する。
+
+#### Phase T4: Preview parityと書き出し
+
+- 節9のPreview P0を修正し、同じstyle tokenをpreviewとChrome rendererで使用。
+- 選択30秒だけrenderする高速受入経路を追加。preview screenshotと完成frameを比較する。
+
+#### Phase T5: Cutover
+
+- 2本の実動画でsave／reload／undo／renderを実操作。
+- 合格後、Gradio字幕Dataframe／全文editorをread-only互換表示へ縮小し、二重編集を廃止する。
+
+### 受入条件
+
+- 1477字幕projectを読み込み、scroll／zoom／dragが操作中に固まらない。可視範囲virtualizationが動く。
+- caption選択とpreview seekが双方向同期し、proxy時刻と字幕時刻が一致する。
+- 境界を1 word移動してもword欠落／重複0、隣接外字幕は変更されない。
+- split→mergeで元のword範囲と表示文字へ戻せる。
+- 誤字修正でdisplay textだけが変わり、source text、word範囲、時刻は維持される。
+- Undo／Redoを最低100操作、保存→終了→再起動後も復元できる。
+- revision競合、アプリ強制終了、保存中断で最後の正常projectが壊れない。
+- previewと完成frameの字幕位置・サイズ・styleが許容差内で一致する。
+- 既存34テストを維持し、command、migration、React E2E、preview pixelテストを追加する。
+- スペクトルが2本の実動画で、境界移動、split、merge、誤字修正、Undo、保存再読込、短区間renderを操作確認する。
+
+### 次の動作AIへの指示
+
+1. いきなり見た目から作らず、Phase T0のschema／command／migration／acceptance testを先に固定する。
+2. `ui/app.py`へ大規模な生JavaScript timelineを追加しない。Python backendとReact frontendの境界を作る。
+3. 最初の実装コミットはBackend editing coreだけにし、UI再配置と混ぜない。
+4. 旧caption projectを上書きせず、fixture／copyでmigrationをテストする。
+5. Preview P0の時刻系を直す前に「タイムラインが動いた」だけで完成扱いにしない。
+6. 各PhaseでREADME、HANDOFF、Obsidian正本、TODO、development logを同期し、対象限定commitを残す。
+
+### 禁止事項
+
+- Premiere Pro等の全機能を一度に再現しない。MVPはV1／C1、字幕境界、誤字修正、history、preview、exportに限定する。
+- Whisper原文を誤字修正で上書きしない。
+- caption textの文字数だけでword timingを再配分しない。
+- drag中に毎回project全体をディスク保存しない。draft→command確定→atomic保存にする。
+- 旧Gradio editorと新React editorから同時に書き込ませない。
+- `20260806_144133`、`20260806_163921`、既存動画、transcript、caption projectを直接変更しない。
+- Node modules、build artifact、full transcript、history、proxy、動画をGitへ追加しない。
