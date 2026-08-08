@@ -29,6 +29,7 @@ from subtitle_project import (
     load_caption_project,
     load_templates,
     project_to_rows,
+    realign_caption_project_texts,
     save_caption_project,
     save_user_template,
     update_project_from_rows,
@@ -141,13 +142,21 @@ def _stage_index(stage_id):
 
 
 def _job_choices():
-    return [
-        (
-            f"{item['job_id']} | {STATUS_LABELS.get(item['status'], item['status'])} | {item['overall_progress']:.1f}%",
-            item["job_id"],
-        )
-        for item in JOB_MANAGER.list_jobs()
-    ]
+    choices = []
+    for run_dir in sorted(JOB_MANAGER.runs_dir.glob("*"), reverse=True):
+        if not run_dir.is_dir():
+            continue
+        manifest_path = run_dir / "job_manifest.json"
+        try:
+            item = json.loads(manifest_path.read_text(encoding="utf-8"))
+            label = (
+                f"{run_dir.name} | {STATUS_LABELS.get(item.get('status'), item.get('status'))} | "
+                f"{float(item.get('overall_progress', 0.0)):.1f}%"
+            )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            label = f"{run_dir.name} | 未登録（選択時に検査）"
+        choices.append((label, run_dir.name))
+    return choices
 
 
 def _settings(width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
@@ -512,7 +521,15 @@ def realign_editor_subtitles(job_id, bulk_text):
     except Exception as exc:
         payload = get_preview_payload(job_id if job_id else "")
         preview_html = build_template_preview("再同期失敗", "Meiryo", 54, "#FFFFFF", "#000000", True, False, 3, 1, 2, 80, False, None, None, 1920, 1080)
-        return [], bulk_text or "", gr.update(choices=[]), payload, preview_html, f"再同期失敗: {exc}"
+        rows = []
+        try:
+            manifest = JOB_MANAGER.get(job_id)
+            project = load_caption_project(Path(manifest["run_dir"]) / "caption_project.json")
+            rows = project_to_rows(project)
+        except Exception:
+            pass
+        caption_ids = [row[0] for row in rows]
+        return rows, bulk_text or "", gr.update(choices=caption_ids, value=caption_ids[0] if caption_ids else None), payload, preview_html, f"再同期失敗: {exc}"
 
 
 
@@ -583,8 +600,9 @@ def queue_edited_render(job_id, rows, default_template_id, width, height, fps, m
                 "default_template_id": default_template_id,
                 "video_encoder": encoder,
             },
+            invalidate=False,
         )
-        JOB_MANAGER.rewind_and_start(job_id, "render_video")
+        JOB_MANAGER.request_rerender(job_id)
         return "字幕編集を保存し、最終動画の書き出し（再レンダリング）を開始しました！画面上部で進捗を確認できます。"
     except Exception as exc:
         return f"再レンダリング開始失敗: {exc}"

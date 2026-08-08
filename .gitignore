@@ -22,6 +22,8 @@ data/clips/
 data/raw/
 data/transcripts/
 data/runs/
+data/html_caption_cache/
+data/font_cache/
 data/user_caption_templates.json
 *.mp4
 *.mp3

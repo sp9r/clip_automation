@@ -4,12 +4,13 @@ import json
 import os
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from caption import generate_subtitles
 from clip import create_clip
 from download import download_video
-from highlight import analyze_highlights
+from highlight import _validate_highlight, analyze_highlights
 from job_control import raise_if_cancelled
 from jumpcut import generate_jumpcut_data
 from subtitle_project import (
@@ -56,25 +57,80 @@ def _json_is_valid(path: Path, *, nonempty_list=False) -> bool:
     return bool(data) if nonempty_list else isinstance(data, (dict, list))
 
 
+def _transcript_duration(path: Path) -> float:
+    with path.open("r", encoding="utf-8") as file:
+        segments = json.load(file)
+    if not isinstance(segments, list) or not segments:
+        raise ValueError("文字起こしデータが空です。")
+    return max(float(segment["end"]) for segment in segments)
+
+
+def load_valid_highlight(path: Path, clean_transcript_path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    return _validate_highlight(data, _transcript_duration(clean_transcript_path))
+
+
 def video_is_valid(path: str | os.PathLike) -> bool:
     video_path = Path(path)
     if not video_path.is_file() or video_path.stat().st_size == 0:
         return False
-    command = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        str(video_path),
-    ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=20)
-        return result.returncode == 0 and float(result.stdout.strip() or 0) > 0
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return probe_video(video_path)["duration"] > 0
+    except (OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.TimeoutExpired):
         return False
+
+
+def expected_edl_duration(edl_path: str | os.PathLike) -> float:
+    with Path(edl_path).open("r", encoding="utf-8") as file:
+        entries = json.load(file)
+    return sum(float(item["end"]) - float(item["start"]) for item in entries)
+
+
+def probe_video(path: str | os.PathLike) -> dict:
+    command = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=codec_name,width,height,avg_frame_rate:format=duration",
+        "-of", "json", str(path),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    if result.returncode != 0:
+        raise ValueError(result.stderr.strip() or "ffprobeに失敗しました。")
+    data = json.loads(result.stdout)
+    stream = data["streams"][0]
+    rate = stream.get("avg_frame_rate", "0/1")
+    return {
+        "codec": stream.get("codec_name"),
+        "width": int(stream["width"]),
+        "height": int(stream["height"]),
+        "fps": float(Fraction(rate)) if rate != "0/0" else 0.0,
+        "duration": float(data["format"]["duration"]),
+    }
+
+
+def validate_rendered_video(
+    path: str | os.PathLike,
+    edl_path: str | os.PathLike,
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    duration_tolerance: float = 0.75,
+) -> dict:
+    info = probe_video(path)
+    expected = expected_edl_duration(edl_path)
+    if info["codec"] not in {"h264", "hevc"}:
+        raise ValueError(f"未対応の動画codecです: {info['codec']}")
+    if (info["width"], info["height"]) != (int(width), int(height)):
+        raise ValueError("完成動画の解像度が設定と一致しません。")
+    if abs(info["fps"] - float(fps)) > 0.1:
+        raise ValueError("完成動画のFPSが設定と一致しません。")
+    if abs(info["duration"] - expected) > duration_tolerance:
+        raise ValueError(
+            f"完成動画の尺がEDL期待尺と一致しません: actual={info['duration']:.3f}, expected={expected:.3f}"
+        )
+    info["expected_duration"] = expected
+    return info
 
 
 def _discover_source(run_dir: Path) -> Path | None:
@@ -118,7 +174,11 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         and paths["srt"].is_file()
         and paths["ass"].is_file(),
         "render": video_is_valid(paths["final_video"]),
-        "highlight": _json_is_valid(paths["highlight"]),
+        "highlight": (
+            _json_is_valid(paths["highlight"])
+            and _json_is_valid(paths["clean_transcript"], nonempty_list=True)
+            and _highlight_is_valid(paths["highlight"], paths["clean_transcript"])
+        ),
     }
     return {
         "run_dir": str(run_path),
@@ -126,6 +186,14 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         "paths": {key: str(value) for key, value in paths.items()},
         "completed": completed,
     }
+
+
+def _highlight_is_valid(path: Path, clean_transcript_path: Path) -> bool:
+    try:
+        load_valid_highlight(path, clean_transcript_path)
+        return True
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return False
 
 
 def _emit(callback, stage_id: str, progress: float, message: str):
@@ -301,17 +369,24 @@ def run_pipeline(
             ),
             cancel_event=cancel_event,
         )
+    render_info["validation"] = validate_rendered_video(
+        final_video_path,
+        edl_path,
+        width=output_width,
+        height=output_height,
+        fps=output_fps,
+    )
 
     raise_if_cancelled(cancel_event)
-    if resume and _json_is_valid(highlight_json_path):
-        with highlight_json_path.open("r", encoding="utf-8") as file:
-            highlight_data = json.load(file)
+    if resume and _highlight_is_valid(highlight_json_path, clean_transcript_path):
+        highlight_data = load_valid_highlight(highlight_json_path, clean_transcript_path)
         _emit(progress_callback, "highlight", 1.0, "既存のハイライト結果を使用")
     else:
         _emit(progress_callback, "highlight", 0.0, "ハイライトを抽出中")
         highlight_data = analyze_highlights(
-            str(clean_transcript_path), str(highlight_json_path)
+            str(clean_transcript_path), str(highlight_json_path), cancel_event=cancel_event
         )
+        highlight_data = load_valid_highlight(highlight_json_path, clean_transcript_path)
         _emit(progress_callback, "highlight", 1.0, "ハイライト抽出完了")
 
     return {

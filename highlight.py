@@ -6,6 +6,7 @@ import re
 import os
 
 from feedback import DEFAULT_FEEDBACK_PATH, build_feedback_prompt
+from job_control import raise_if_cancelled
 
 
 def _validate_highlight(data: dict, transcript_duration: float) -> dict:
@@ -34,6 +35,7 @@ def analyze_highlights(
     clean_transcript_json: str,
     output_highlight_json: str,
     feedback_json: str | os.PathLike | None = None,
+    cancel_event=None,
 ):
     """
     クリーンな文字起こしをOllama (gemma3) に送信し、
@@ -43,8 +45,7 @@ def analyze_highlights(
         segments = json.load(f)
         
     if not segments:
-        print("文字起こしデータが空です。")
-        return None
+        raise ValueError("文字起こしデータが空です。")
 
     transcript_duration = max(float(segment["end"]) for segment in segments)
         
@@ -99,8 +100,10 @@ def analyze_highlights(
     )
     
     print("Ollama (gemma3) によるハイライト抽出を実行中...")
+    raise_if_cancelled(cancel_event)
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
+            raise_if_cancelled(cancel_event)
             result = json.loads(response.read().decode('utf-8'))
             response_text = result.get("response", "")
             
@@ -110,7 +113,7 @@ def analyze_highlights(
                 highlight_data = _validate_highlight(
                     json.loads(json_match.group(0)), transcript_duration
                 )
-                
+
                 os.makedirs(os.path.dirname(output_highlight_json) or '.', exist_ok=True)
                 with open(output_highlight_json, 'w', encoding='utf-8') as f:
                     json.dump(highlight_data, f, ensure_ascii=False, indent=2)
@@ -120,17 +123,10 @@ def analyze_highlights(
                 print(f"保存先: {output_highlight_json}")
                 return highlight_data
             else:
-                print("JSONフォーマットで回答を取得できませんでした。")
-                print("生の回答:", response_text)
-                return None
-                
+                raise ValueError("Ollama応答からハイライトJSONを取得できませんでした。")
+
     except urllib.error.URLError as e:
-        print(f"Ollamaサーバーへの接続に失敗しました: {e}")
-        print("Ollamaが起動しているか確認してください。")
-        return None
-    except Exception as e:
-        print(f"エラーが発生しました: {e}")
-        return None
+        raise RuntimeError(f"Ollamaサーバーへの接続に失敗しました: {e}") from e
 
 if __name__ == "__main__":
     import sys

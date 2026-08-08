@@ -20,7 +20,27 @@ from subtitle_project import load_caption_project
 
 
 MANIFEST_NAME = "job_manifest.json"
-MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_SCHEMA_VERSION = 2
+
+STAGE_ARTIFACTS = {
+    "acquire": (),
+    "transcribe": ("transcript.json",),
+    "jumpcut": ("edl.json", "clean_transcript.json"),
+    "captions": ("captions.srt", "captions.ass", "caption_project.json"),
+    "render": ("final_jumpcut_video.mp4",),
+    "highlight": ("highlight.json",),
+}
+
+SETTING_STAGE = {
+    "max_chars": "captions",
+    "use_llm_captions": "captions",
+    "caption_model": "captions",
+    "default_template_id": "captions",
+    "output_width": "render",
+    "output_height": "render",
+    "output_fps": "render",
+    "video_encoder": "render",
+}
 
 
 def _now_iso() -> str:
@@ -59,9 +79,25 @@ def _new_stages() -> dict:
             "message": "待機中",
             "started_at": None,
             "finished_at": None,
+            "input_fingerprint": None,
+            "artifact_fingerprint": None,
         }
         for stage_id, label, weight in STAGE_DEFINITIONS
     }
+
+
+def _file_fingerprint(paths: list[Path]) -> str | None:
+    digest = hashlib.sha256()
+    found = False
+    for path in paths:
+        if not path.is_file():
+            continue
+        found = True
+        digest.update(path.name.encode("utf-8"))
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest() if found else None
 
 
 def _calculate_overall(stages: dict) -> float:
@@ -118,8 +154,13 @@ class JobManager:
             return self.adopt_run(job_id)
         with manifest_path.open("r", encoding="utf-8") as file:
             manifest = json.load(file)
-        if manifest.get("schema_version") != MANIFEST_SCHEMA_VERSION:
+        schema_version = int(manifest.get("schema_version", 1))
+        if schema_version > MANIFEST_SCHEMA_VERSION:
             raise ValueError("未対応のジョブマニフェストです。")
+        manifest["schema_version"] = MANIFEST_SCHEMA_VERSION
+        for stage in manifest.get("stages", {}).values():
+            stage.setdefault("input_fingerprint", None)
+            stage.setdefault("artifact_fingerprint", None)
         manifest.setdefault(
             "request_key",
             _request_key(
@@ -177,6 +218,52 @@ class JobManager:
             "error": None,
             "force_render_pending": False,
         }
+
+    def _invalidate_from(self, manifest: dict, stage_id: str):
+        stage_ids = [item[0] for item in STAGE_DEFINITIONS]
+        target_index = stage_ids.index(stage_id)
+        run_dir = Path(manifest["run_dir"])
+        for current in stage_ids[target_index:]:
+            for filename in STAGE_ARTIFACTS[current]:
+                (run_dir / filename).unlink(missing_ok=True)
+            manifest["stages"][current].update(
+                {
+                    "status": "pending", "progress": 0.0, "message": "待機中",
+                    "started_at": None, "finished_at": None,
+                    "input_fingerprint": None, "artifact_fingerprint": None,
+                }
+            )
+        manifest.update(
+            {
+                "status": "pending", "current_stage": stage_id,
+                "stage_number": _stage_number(stage_id), "stage_progress": 0.0,
+                "results": None, "error": None, "eta_seconds": None,
+            }
+        )
+
+    def _record_fingerprints(self, manifest: dict):
+        run_dir = Path(manifest["run_dir"])
+        previous = hashlib.sha256(
+            json.dumps(
+                {"source": manifest.get("source"), "is_local": manifest.get("is_local")},
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        for stage_id, _, _ in STAGE_DEFINITIONS:
+            relevant_settings = {
+                key: value for key, value in manifest["settings"].items()
+                if SETTING_STAGE.get(key) == stage_id
+            }
+            input_digest = hashlib.sha256(
+                json.dumps(
+                    {"upstream": previous, "settings": relevant_settings},
+                    ensure_ascii=False, sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            artifact = _file_fingerprint([run_dir / name for name in STAGE_ARTIFACTS[stage_id]])
+            manifest["stages"][stage_id]["input_fingerprint"] = input_digest
+            manifest["stages"][stage_id]["artifact_fingerprint"] = artifact
+            previous = artifact or input_digest
 
     def create_job(
         self,
@@ -439,6 +526,7 @@ class JobManager:
                     }
                 )
                 manifest["artifacts"] = inspect_run(manifest["run_dir"])["paths"]
+                self._record_fingerprints(manifest)
                 self._save(manifest)
         finally:
             with self._lock:
@@ -536,6 +624,44 @@ class JobManager:
             
         return self.start(job_id, resume=True)
 
+    def request_rerender(self, job_id: str, *, auto_start: bool = True) -> dict:
+        """字幕編集を保持したまま、render以降だけを再実行可能にする。"""
+        with self._lock:
+            manifest = self._load(job_id)
+            active = self._active.get(job_id)
+            if active and active["thread"].is_alive():
+                raise RuntimeError("実行中のジョブは再レンダリングできません。先に停止してください。")
+
+            run_dir = Path(manifest["run_dir"])
+            for filename in ("final_jumpcut_video.mp4", "highlight.json"):
+                (run_dir / filename).unlink(missing_ok=True)
+            for stage_id in ("render", "highlight"):
+                manifest["stages"][stage_id].update(
+                    {
+                        "status": "pending",
+                        "progress": 0.0,
+                        "message": "再レンダリング待ち" if stage_id == "render" else "待機中",
+                        "started_at": None,
+                        "finished_at": None,
+                    }
+                )
+            manifest.update(
+                {
+                    "status": "pending",
+                    "current_stage": "render",
+                    "stage_number": _stage_number("render"),
+                    "stage_progress": 0.0,
+                    "message": "字幕編集を反映する再レンダリング待ち",
+                    "eta_seconds": None,
+                    "force_render_pending": True,
+                    "results": None,
+                    "error": None,
+                }
+            )
+            self._save(manifest)
+
+        return self.start(job_id, resume=True, force_render=True) if auto_start else self.get(job_id)
+
     def cancel(self, job_id: str) -> dict:
         with self._lock:
             manifest = self._load(job_id)
@@ -552,13 +678,21 @@ class JobManager:
             self._save(manifest)
             return manifest
 
-    def update_settings(self, job_id: str, updates: dict) -> dict:
+    def update_settings(self, job_id: str, updates: dict, *, invalidate: bool = True) -> dict:
         with self._lock:
             manifest = self._load(job_id)
             active = self._active.get(job_id)
             if active and active["thread"].is_alive():
                 raise RuntimeError("実行中の設定は変更できません。先に停止してください。")
+            changed = [key for key, value in updates.items() if manifest["settings"].get(key) != value]
             manifest["settings"].update(updates)
+            if invalidate and changed:
+                stage_ids = [item[0] for item in STAGE_DEFINITIONS]
+                affected = [SETTING_STAGE[key] for key in changed if key in SETTING_STAGE]
+                if affected:
+                    first_stage = min(affected, key=stage_ids.index)
+                    self._invalidate_from(manifest, first_stage)
+                    manifest["message"] = f"設定変更により{manifest['stages'][first_stage]['label']}以降を無効化しました。"
             manifest["request_key"] = _request_key(
                 manifest.get("source", ""),
                 bool(manifest.get("is_local")),

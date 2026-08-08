@@ -116,6 +116,71 @@ class JobManagerTests(unittest.TestCase):
             self.assertGreater(updated["eta_seconds"], 10)
             self.assertLess(updated["eta_seconds"], 15)
 
+    def test_request_rerender_invalidates_render_without_deleting_caption_project(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = JobManager(Path(temp_dir) / "runs")
+            created = manager.create_job(
+                "https://example.com/video",
+                is_local=False,
+                settings=self._settings(),
+                auto_start=False,
+            )
+            job_id = created["job_id"]
+            run_dir = Path(created["run_dir"])
+            caption_project = run_dir / "caption_project.json"
+            final_video = run_dir / "final_jumpcut_video.mp4"
+            caption_project.write_text('{"captions": []}', encoding="utf-8")
+            final_video.write_bytes(b"old-render")
+
+            updated = manager.request_rerender(job_id, auto_start=False)
+
+            self.assertTrue(caption_project.is_file())
+            self.assertFalse(final_video.exists())
+            self.assertEqual(updated["status"], "pending")
+            self.assertEqual(updated["current_stage"], "render")
+            self.assertEqual(updated["stages"]["render"]["status"], "pending")
+            self.assertEqual(updated["stages"]["highlight"]["status"], "pending")
+            self.assertTrue(updated["force_render_pending"])
+
+    def test_setting_change_invalidates_only_affected_stage_and_downstream(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = JobManager(Path(temp_dir) / "runs")
+            created = manager.create_job(
+                "https://example.com/video", is_local=False,
+                settings=self._settings(), auto_start=False,
+            )
+            stored = manager._load(created["job_id"])
+            for stage in stored["stages"].values():
+                stage.update({"status": "completed", "progress": 1.0})
+            manager._save(stored)
+
+            updated = manager.update_settings(created["job_id"], {"output_fps": 30})
+
+            self.assertEqual(updated["stages"]["captions"]["status"], "completed")
+            self.assertEqual(updated["stages"]["render"]["status"], "pending")
+            self.assertEqual(updated["stages"]["highlight"]["status"], "pending")
+            self.assertEqual(updated["current_stage"], "render")
+
+    def test_schema_v1_manifest_is_migrated_in_memory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manager = JobManager(Path(temp_dir) / "runs")
+            created = manager.create_job(
+                "https://example.com/video", is_local=False,
+                settings=self._settings(), auto_start=False,
+            )
+            path = manager._manifest_path(created["job_id"])
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["schema_version"] = 1
+            for stage in data["stages"].values():
+                stage.pop("input_fingerprint", None)
+                stage.pop("artifact_fingerprint", None)
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+            migrated = manager._load(created["job_id"])
+
+            self.assertEqual(migrated["schema_version"], 2)
+            self.assertIn("input_fingerprint", migrated["stages"]["render"])
+
 
 if __name__ == "__main__":
     unittest.main()

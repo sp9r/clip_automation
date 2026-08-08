@@ -1,6 +1,6 @@
 # clip_automation 開発引き継ぎ
 
-最終更新: 2026-08-08 13:56 JST
+最終更新: 2026-08-08 14:45 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
 ブランチ / 監査対象コードHEAD: `dev` / `2b3f328`
 利用者向け手順: `README.md`
@@ -145,3 +145,31 @@ git log -5 --oneline
 - Phase 4までYouTube OAuth・自動投稿を始めない。
 - 19件PASSだけでUI・再レンダリング・長尺動作を完了扱いにしない。
 - 基盤P0が残ったままPhase 2.8、サムネイル、Editor B/Cへ進まない。
+
+## 6. 2026-08-08 P0-1〜P0-4 実装・検証記録
+
+### 完了
+
+- P0-1: `JobManager.request_rerender()`を追加し、字幕プロジェクトを保持してrender/highlightだけを無効化する正式経路へUIを接続。未実装時に`AttributeError`で落ちる回帰テストを先に確認し、修正後PASS。
+- P0-2: Ollama接続失敗・不正JSON・空文字起こしを例外として上へ返し、既存`highlight.json`も開始終了秒を再検証。失敗をcompletedにしない回帰テストを追加。
+- P0-3: manifest schema v2、旧v1互換読込、段階別fingerprint、設定別の影響段階無効化、完成動画のcodec・解像度・FPS・EDL期待尺検証を追加。
+- P0-4: 未収集字幕分割テストをunittest化。既存run上書き型2本を`tests/manual/`へ隔離。Chrome HTML字幕を一時ディレクトリでRGBA透過検証。GUI起動時の未登録run検査を選択時へ遅延化。
+- GUI実操作で判明した`realign_caption_project_texts`未importと、再同期失敗時に字幕表を空にする問題も修正。
+
+### 検証証拠
+
+- 自動テスト: `python -m unittest discover -s tests -v` = **26件PASS**（最終実行39.452秒）。
+- GUI短尺run: `20260808_142145`。既存run読込→字幕を「GUI受入」「テストです」の2行へ編集→再同期→再レンダリングを確認。
+- 完成MP4: H.264、640×360、30fps、3.018005秒、AAC音声。EDL期待尺3.0秒との差0.018秒。manifest最終`completed`、highlight 0.0〜0.5秒。
+- 長尺run `20260806_163921`は再開・削除・編集・上書きしていない。
+
+### 未完了・次の作業
+
+- Ollama HTTP要求は前後のcancel確認まで。120秒待機中の即時中断はキャンセル可能HTTPクライアントへの分離が次候補。
+- GUI再レンダリング直後、workerがrender 100%で停止したケースが1回あり、プロセス再起動後に検証済みMP4を再利用してhighlightまで完走。再現性調査をP1として残す。
+- 次はPhase 2.7の残り受入確認を行い、P0完了状態を維持してから後続機能へ進む。
+
+### 禁止事項
+
+- `20260806_163921`、`data/runs/`、動画、キャッシュ、認証情報、ユーザーテンプレートを編集対象・Git対象にしない。
+- 既存runを直接書き換えるmanualテストを通常テストとして実行しない。
