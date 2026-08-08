@@ -675,7 +675,7 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 
 ### 確認済みの現状
 
-- ブランチは`dev`。最新HEADは`fb86fcb`（T0実装は`ff9df4e`）。アプリworktreeはclean。
+- ブランチは`dev`。引き継ぎ確認時の実装・文書基準は`ff9df4e`（T0実装）と`fb86fcb`（T0文書）。アプリworktreeはclean。
 - `python -m unittest discover -s tests -v`をアプリrootで再実行し、**40件PASS**（約2.9秒）。テスト出力にあるLLM fallbackはfixtureの期待動作で、失敗ではない。
 - Timeline T0は完了。v2 schema、word正本、非破壊migration、command envelope、専用fixtureまで実装済み。T1のcommand適用・history・Undo/RedoとReact frontendは未着手。
 - 既存run、動画、transcript、`caption_project.json`は一切変更していない。長尺run `20260806_163921`は未操作。
