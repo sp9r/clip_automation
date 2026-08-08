@@ -6,6 +6,8 @@ YouTube動画またはローカル動画を、文字起こし、無音・フィ�
 
 利用者はこのファイルを読んでください。開発状況や次の実装作業は [HANDOFF.md](HANDOFF.md) に分離しています。
 
+> **Timeline Editorは現在、開発fixtureでの編集検証段階です。** 2026-08-08 18:52時点では、通常の実runはv2未準備のためそのまま編集できず、字幕block端のdragと正式な完成動画への書き出しも未実装です。完成版の操作手順として扱わないでください。実装契約と受入条件は [TIMELINE_EDITOR_SPEC.md](TIMELINE_EDITOR_SPEC.md) を正とします。
+
 ## 1. 一番簡単な起動方法
 
 1. `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`をエクスプローラーで開く。
@@ -20,7 +22,7 @@ cd C:\Storage\30_Software\90_Self_Made\Apps\clip_automation
 .\.venv\Scripts\python.exe .\ui\app.py
 ```
 
-動画編集ソフト型のTimeline Editorは、初回だけfrontend依存を入れてから起動します。
+開発中のTimeline Editorを確認する場合は、初回だけfrontend依存を入れてから起動します。
 
 ```powershell
 cd .\editor_frontend
@@ -29,7 +31,7 @@ cd ..
 .\start_editor.bat
 ```
 
-ブラウザで`http://127.0.0.1:5173`が開きます。左でv2変換済みrunを選び、中央preview、右inspector、下timelineを使います。Spaceで再生／停止、Ctrl+ZでUndo、Ctrl+Shift+ZでRedo、Alt+左右で選択字幕の右境界を1 word動かせます。
+ブラウザで`http://127.0.0.1:5173`が開きます。現状で確実に開けるのは開発用`timeline_editor_fixture`です。左でv2変換済みrunを選び、中央preview、右inspector、下timelineを使います。Spaceで再生／停止、Ctrl+ZでUndo、Ctrl+Shift+ZでRedo、Alt+左右で選択字幕の右境界を1 word動かせます。
 
 ## 2. 終了方法
 

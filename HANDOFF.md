@@ -751,3 +751,39 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - `20260806_144133`、`20260806_163921`を直接migration・編集・上書きしない。評価copyだけを使う。
 - full transcript、動画、proxy、history、`node_modules`、`dist`をGitへ追加しない。
 - 2本の実動画受入前にGradio編集経路を削除しない。
+
+## 15. 2026-08-08 18:52 再監査・完成仕様への引き継ぎ
+
+### 結論
+
+- Timeline Editorはbackend／API／Reactの技術fixtureとしては成立しているが、製品としては未完成。現状を「T2〜T4完成」と呼ぶと利用者へ誤解を与える。
+- 完成仕様の正本を`TIMELINE_EDITOR_SPEC.md`として新設した。次担当は同仕様のP0から順に実装し、release gateを飛ばさない。
+
+### 再確認した証拠
+
+- `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: 53件PASS。
+- `npm --prefix editor_frontend run build`: PASS。
+- 調査時点でTimeline readyなのは`timeline_editor_fixture`だけ。確認した通常runはいずれも`transcript_words.json`／`caption_project.v2.json`を持たない。
+- メモリ内の非破壊診断では`20260806_163921`の厳密migrationが成功し、20,124 words／1,477 captions。`20260808_181039`は字幕44、`20260808_172414`は字幕1で不一致となった。
+- 現frontendにedge drag、migration操作、正式export、unified startupはない。境界移動は1 wordボタン／keyboard、書き出しは最大30秒previewのみ。
+
+### 次担当が必ず最初に行うこと
+
+1. `TIMELINE_EDITOR_SPEC.md`のP0だけを実装する。
+2. 新規runでword正本／v2 projectをネイティブ生成する。
+3. 既存runへ`TimelinePreparationService`と`prepare-timeline` APIを追加し、成功時だけatomic保存、不一致時はreportだけを残す。
+4. `20260806_163921`を直接触らず評価copyで1,477字幕読込を実証する。
+5. その後にedge drag、正式export、FastAPI同一origin配信、`start_app.bat`一本化へ進む。
+
+### 今回の変更範囲
+
+- スペクトルの使用量節約指示により、実装コードは変更していない。
+- READMEに開発fixture段階であることを明記し、試作品を完成版として案内しないようにした。
+- 次担当が仕様から逸脱した場合に自動テストとrelease gateで検出できる粒度まで、状態、データ、API、操作、失敗、性能、受入を固定した。
+
+### 禁止
+
+- fixtureだけの成功で完成扱いにしない。
+- UIの見た目改善を実run準備より先に行わない。
+- 既存run、動画、v1、transcriptを直接migration・上書きしない。
+- 本仕様の最終受け入れ10項目を省略しない。
