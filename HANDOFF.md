@@ -692,3 +692,32 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - v1 projectを置換しない。migrationで対応不能な本文を推測補正しない。
 - `20260806_144133`、`20260806_163921`、`data/runs/`、動画、proxy、history、キャッシュ、認証情報、ユーザーテンプレートを編集・Git追加しない。
 - T1のrevision guardとatomic saveを実装する前に、UIからproject全体を保存させない。
+
+## 13. 2026-08-08 Timeline T1 backend editing core
+
+### 完了
+
+- `caption_commands.py`をcommand適用serviceへ拡張し、`UpdateCaptionText`、`MoveBoundary`、`SplitCaption`、`MergeCaptions`、`ApplyCaptionStyle`をUI非依存で実装した。
+- `base_revision`不一致を拒否し、適用後はproject全体を再検証する。境界操作は隣接captionだけを更新し、word欠落・重複・空captionを拒否する。
+- 誤字修正は`display_text`と`text_status`だけを変更し、`source_text`、word範囲、時刻を維持する。手動修正済み字幕のsplitは曖昧な自動対応付けをせず拒否する。
+- `CaptionCommandService`でtemporary→fsync→atomic replaceによるproject保存、`caption_history.jsonl`、Undo／Redo、再起動後の履歴復元、100操作保持を実装した。
+- `tests/test_caption_commands_t1.py`にrevision競合、text不変条件、boundary安全性、split→merge復元、保存中断、再起動後Undo／Redo、100操作保持のfixtureを追加した。
+
+### 検証証拠
+
+- `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` = **47件PASS**（4.191秒）。
+- system Pythonでは`faster_whisper`不足により既存4 test moduleがimport不能だったため、README指定の`.venv`で全件を再実行して合格を確認した。
+- temporary fixtureだけを使用し、既存run、動画、transcript、caption project、Gradio UIは変更していない。
+
+### 次の作業・待機条件
+
+1. **T2**: FastAPI application serviceとReact／TypeScript editor shellを作り、run一覧、project読込、preview、ruler、virtualized caption trackを表示する。
+2. command APIへT1 serviceを接続する際は、run配下allowlist、編集lock、revision conflict responseを先にテストへ固定する。
+3. 実runへ接続する前に、jumpcut後の`timeline_start/end`を含む`transcript_words.json`生成経路とcopy fixtureを確定する。
+4. T2でも既存Gradio editorと新editorの同時書込を禁止し、UIの見た目変更とpreview P0を同じコミットへ混ぜない。
+
+### 禁止事項
+
+- `20260806_144133`、`20260806_163921`、既存run・動画・transcript・caption projectを直接変更しない。
+- history、proxy、Node modules、build artifact、動画、認証情報をGitへ追加しない。
+- 手動修正済みcaptionを文字数比例でsplitしない。UIからproject JSON全体を上書きしない。

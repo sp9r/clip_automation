@@ -229,6 +229,8 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 
 既存のGradio字幕編集は引き続き`caption_project.json`（v1）を使います。Timeline Editor用のv2は、v1を上書きせず`caption_project.v2.json`へ別保存します。移行はWhisper word列との厳密な対応付けに成功した場合だけ行い、対応付けできない編集済み字幕はv1を残して手動確認へ回します。UIは字幕JSON全体を保存せず、`base_revision`付きの編集commandを送る契約です。
 
+T1 backendでは`CaptionCommandService`がtext edit、境界移動、split／merge、style変更を適用します。各commandはrevision競合とword欠落・重複を検証し、projectをatomic replace、履歴を`caption_history.jsonl`へ保存します。Undo／Redoは100操作を保持し、再起動後も復元します。手動修正済み字幕のsplitはword対応が曖昧なため、安全のため明示的に拒否します。React／FastAPI／Gradioからの接続はT2以降です。
+
 ## 13. プロジェクト全体で見る場所
 
 | 知りたいこと・管理対象 | 正本 |
