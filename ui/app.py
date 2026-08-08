@@ -10,7 +10,9 @@ import gradio as gr
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from feedback import record_feedback
+from diagnostics import run_preflight
 from job_manager import JOB_MANAGER
+from ollama_service import check_ollama, start_ollama
 from pipeline import PROJECT_ROOT, STAGE_DEFINITIONS, video_is_valid
 from preview import (
     PREVIEW_CSS_TEMPLATE,
@@ -42,6 +44,7 @@ from ui_helpers import (
     detect_resolution_preset,
     installed_font_names,
 )
+from ui_presenter import format_health, format_user_error
 
 
 RUNS_DIR = (PROJECT_ROOT / "data" / "runs").resolve()
@@ -64,6 +67,7 @@ STATUS_LABELS = {
     "cancel_requested": "停止処理中",
     "canceled": "停止済み",
     "failed": "失敗",
+    "interrupted": "中断・再開可能",
     "completed": "完了",
 }
 
@@ -108,6 +112,10 @@ def _progress_card(manifest: dict | None) -> str:
     stage_label = manifest.get("stages", {}).get(stage, {}).get("label", "待機")
     status = STATUS_LABELS.get(manifest.get("status"), manifest.get("status", "不明"))
     message = html.escape(str(manifest.get("message", "")))
+    error_html = ""
+    if manifest.get("error"):
+        error_text = html.escape(format_user_error(manifest["error"])).replace("\n", "<br>")
+        error_html = f"<div class='job-error'>{error_text}</div>"
     return f"""
     <div class="job-card">
       <div class="job-card-head"><b>{html.escape(manifest['job_id'])}</b><span>{status}</span></div>
@@ -115,7 +123,7 @@ def _progress_card(manifest: dict | None) -> str:
       <div class="job-progress"><div style="width:{overall:.2f}%"></div></div>
       <div class="job-overall">全体 {overall:.1f}%</div>
       <div class="job-times">経過 {_format_seconds(manifest.get('elapsed_seconds'))} ／ 残り目安 {_format_eta(manifest)}</div>
-      <p>{message}</p>
+      <p>{message}</p>{error_html}
     </div>
     """
 
@@ -195,6 +203,16 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
         payload = get_preview_payload("")
         return None, gr.update(), _progress_card(None), "動画またはURLを指定してください。", payload, payload
     try:
+        report = run_preflight(
+            clean_source,
+            is_local=is_local,
+            require_ollama=segmentation_mode == "llm",
+            required_model=str(caption_model),
+        )
+        if not report["ok"]:
+            payload = get_preview_payload("")
+            return None, gr.update(), _progress_card(None), format_user_error(report["errors"][0]), payload, payload
+        clean_source = report["source"]
         manifest = JOB_MANAGER.create_job(
             clean_source,
             is_local=is_local,
@@ -230,6 +248,17 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
     except Exception as exc:
         payload = get_preview_payload("")
         return None, gr.update(), _progress_card(None), f"開始失敗: {exc}", payload, payload
+
+
+def refresh_system_health(required_model):
+    state = check_ollama()
+    choices = state.get("models") or [required_model or "gemma3:latest"]
+    value = required_model if required_model in choices else choices[0]
+    return format_health(state, required_model), gr.update(choices=choices, value=value)
+
+
+def launch_ollama_from_ui(required_model):
+    return format_health(start_ollama(), required_model)
 
 
 def process_youtube(url, *settings):
@@ -745,6 +774,7 @@ CSS = """
 .job-card { border: 1px solid #444; border-radius: 14px; padding: 16px; background: #171717; margin-bottom: 12px; }
 .job-card-head { display:flex; justify-content:space-between; gap:12px; align-items:center; }
 .job-stage,.job-overall,.job-times { margin-top:8px; font-size: 0.95em; color: #ddd; }
+.job-error { margin-top:10px; padding:10px; border-left:4px solid #e35b5b; background:#351f1f; color:#ffdede; }
 .job-progress { height:14px; background:#333; border-radius:8px; overflow:hidden; margin-top:10px; }
 .job-progress > div { height:100%; background:linear-gradient(90deg,#f05a24,#ff9b4a); transition:width .3s; }
 .section-note { color:#aaa; margin-top:-4px; margin-bottom:12px; font-size:0.9em; }
@@ -778,8 +808,14 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
 
     gr.Markdown("# 🎬 YouTube 切り抜き自動化・字幕エディタ")
     gr.Markdown("処理はrun単位で保存されます。新規処理 → 進捗確認 → 字幕編集 → 最終書き出しの順で操作します。")
+    with gr.Row():
+        health_bar = gr.Markdown(
+            format_health(check_ollama(), initial_ollama_models[0] if initial_ollama_models else "gemma3:latest")
+        )
+        refresh_health_btn = gr.Button("再確認")
+        start_ollama_btn = gr.Button("Ollamaを起動")
 
-    with gr.Accordion("① 出力・自動字幕設定", open=True):
+    with gr.Accordion("① 入力と事前確認（出力・字幕設定）", open=True):
         with gr.Row():
             project_settings_selector = gr.Dropdown(
                 choices=initial_project_settings_choices,
@@ -829,7 +865,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 value="auto", label="動画エンコーダー",
             )
 
-    gr.Markdown("## ② runの実行・再開")
+    gr.Markdown("## ② 処理と進捗")
     gr.Markdown("同じ入力・同じ設定で開始ボタンを連打しても、処理中の1ジョブへ統合します。", elem_classes="section-note")
     with gr.Row():
         job_selector = gr.Dropdown(choices=initial_job_choices, label="既存run")
@@ -856,7 +892,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     out_log = gr.Textbox(label="現在の状態", interactive=False)
 
     with gr.Tabs():
-        with gr.Tab("動画処理"):
+        with gr.Tab("① 入力と開始"):
             with gr.Tabs():
                 with gr.Tab("YouTubeから取得"):
                     yt_url = gr.Textbox(label="YouTube URL")
@@ -894,7 +930,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             feedback_btn = gr.Button("フィードバックを保存")
             feedback_status = gr.Textbox(label="保存結果")
 
-        with gr.Tab("字幕編集・リアルタイムプレビュー"):
+        with gr.Tab("③ 字幕確認・修正"):
             load_captions_btn = gr.Button("直近の字幕データを読み込む")
             
             gr.Markdown("### 1. 文章・区切りの自由直感編集 ＆ タイムスタンプ全自動再同期")
@@ -926,7 +962,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 )
                 apply_template_btn = gr.Button("選択字幕へ適用")
             editor_status = gr.Textbox(label="編集状態")
-            render_btn = gr.Button("表の編集を保存して最終書き出し", variant="primary")
+            render_btn = gr.Button("④ 字幕編集を保存して最終書き出し", variant="primary")
 
 
 
@@ -1032,6 +1068,13 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         output_width, output_height, output_fps, max_chars, segmentation_mode,
         caption_model, default_template, video_encoder,
     ]
+    refresh_health_btn.click(
+        refresh_system_health, inputs=caption_model,
+        outputs=[health_bar, caption_model], show_progress="hidden",
+    )
+    start_ollama_btn.click(
+        launch_ollama_from_ui, inputs=caption_model, outputs=health_bar,
+    )
     resolution_preset.change(
         apply_resolution_preset,
         inputs=[resolution_preset, output_width, output_height],

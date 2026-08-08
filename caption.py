@@ -4,6 +4,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from caption_boundary_v2 import optimize_boundaries
 
 
 TARGET_MIN_CHARS = 4
@@ -146,76 +147,11 @@ def _heuristic_break_indices(
     max_chars: int = HARD_MAX_CHARS,
 ) -> list[int]:
     """ポーズ間隔や文節・話題転換を最優先した字幕分割。"""
-    breaks = []
-    start_index = 0
-
-    while start_index < len(words):
-        current_chars = 0
-        soft_candidate = None
-        end_index = start_index
-
-        while end_index < len(words):
-            word = words[end_index]
-            word_text = word["word"]
-            next_chars = current_chars + len(word_text)
-            duration = word["end"] - words[start_index]["start"]
-
-            # ポーズ（無音間隔）による話題・発話の切れ目検知
-            has_pause_after = False
-            if end_index < len(words) - 1:
-                gap = words[end_index + 1]["start"] - word["end"]
-                if gap >= PAUSE_THRESHOLD_SECONDS:
-                    has_pause_after = True
-
-            # 話題転換接続詞が次の単語に来る場合
-            next_is_topic_shift = False
-            if end_index < len(words) - 1:
-                next_word_text = words[end_index + 1]["word"]
-                if any(next_word_text.startswith(prefix) for prefix in TOPIC_SHIFT_PREFIXES):
-                    next_is_topic_shift = True
-
-            if end_index > start_index and (
-                next_chars > min(TARGET_MAX_CHARS, max_chars)
-                or duration > HARD_MAX_DURATION_SECONDS
-            ):
-                break
-
-            current_chars = next_chars
-            if _is_soft_boundary(word_text):
-                soft_candidate = end_index
-
-            # 強い区切り（文末句読点、ポーズ間隔、次が話題転換）
-            if (
-                _is_sentence_boundary(word_text)
-                or has_pause_after
-                or next_is_topic_shift
-            ):
-                end_index += 1
-                break
-
-            end_index += 1
-
-        proposed_end = end_index - 1
-        if proposed_end < start_index:
-            proposed_end = start_index
-
-        # 助詞直後で切れるのを防ぎ、Soft Boundary を優先
-        if (
-            soft_candidate is not None
-            and soft_candidate >= start_index
-            and proposed_end > soft_candidate
-        ):
-            remaining_chars = sum(
-                len(w["word"])
-                for w in words[soft_candidate + 1 : proposed_end + 1]
-            )
-            if remaining_chars >= 2:
-                proposed_end = soft_candidate
-
-        breaks.append(proposed_end)
-        start_index = proposed_end + 1
-
-    return _validate_break_indices(breaks, words, max_chars=max_chars)
+    return _validate_break_indices(
+        optimize_boundaries(words, max_chars=max_chars, max_duration=HARD_MAX_DURATION_SECONDS),
+        words,
+        max_chars=max_chars,
+    )
 
 
 

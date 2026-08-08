@@ -17,6 +17,7 @@ from pipeline import (
     run_pipeline,
 )
 from subtitle_project import load_caption_project
+from errors import PipelineUserError
 
 
 MANIFEST_NAME = "job_manifest.json"
@@ -141,6 +142,24 @@ class JobManager:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._active: dict[str, dict] = {}
+        self._recover_stale_manifests()
+
+    def _recover_stale_manifests(self):
+        for path in self.runs_dir.glob(f"*/{MANIFEST_NAME}"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if data.get("status") not in {"running", "cancel_requested"}:
+                    continue
+                stage_id = data.get("current_stage")
+                if stage_id in data.get("stages", {}):
+                    data["stages"][stage_id]["status"] = "interrupted"
+                data.update({
+                    "status": "interrupted", "message": "前回のアプリ終了で中断されました。再開できます。",
+                    "eta_seconds": None, "finished_at": _now_iso(),
+                })
+                _atomic_write(path, data)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
 
     def _manifest_path(self, job_id: str) -> Path:
         run_dir = (self.runs_dir / job_id).resolve()
@@ -498,9 +517,13 @@ class JobManager:
                     {
                         "status": "failed",
                         "message": f"処理失敗: {exc}",
-                        "error": {
+                        "error": exc.to_dict(traceback.format_exc()) if isinstance(exc, PipelineUserError) else {
                             "type": type(exc).__name__,
                             "message": str(exc),
+                            "error_code": "UNEXPECTED_ERROR",
+                            "stage": stage_id,
+                            "retryable": False,
+                            "user_action": "診断詳細を確認して、失敗段階から再開してください。",
                             "traceback": traceback.format_exc(),
                         },
                         "finished_at": _now_iso(),
@@ -716,7 +739,7 @@ class JobManager:
                 manifest["eta_seconds"] = None
                 self._save(manifest)
             manifest["can_stop"] = bool(active and active["thread"].is_alive())
-            manifest["can_resume"] = manifest["status"] in {"canceled", "failed"}
+            manifest["can_resume"] = manifest["status"] in {"canceled", "failed", "interrupted"}
             return manifest
 
     def list_jobs(self) -> list[dict]:

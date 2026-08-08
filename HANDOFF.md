@@ -260,3 +260,34 @@ Gradioを維持してよいが、コンポーネント追加ではなく情報�
 
 - 実装コード、run、動画、Ollamaプロセス、Gradioプロセスには変更していない。
 - stale run `20260808_151112`と長尺run `20260806_163921`を再開・停止・編集・削除していない。
+
+## 8. 2026-08-08 Phase A〜D基盤実装・短尺GUI受入
+
+### 完了
+
+- Phase A: 引用符付きローカルパス正規化、FFmpeg/ffprobe/Ollama preflight、`PipelineUserError`、manifestの構造化エラー、起動時stale `running`→`interrupted`回収を実装。
+- Phase B: Ollama health check、未起動／モデル不足の分離、明示ボタン時だけの`ollama serve`起動、原因・再試行可否・利用者操作の表示を実装。
+- Phase C core: Whisper単語へ不変`word_id`を割り当て、全体DPで文字数・表示尺のhard constraintと、ポーズ・文末・助詞／助動詞の一般化scoreを評価する字幕境界v2を実装。原文保持を回帰テスト化。
+- Phase D core: health barと「①入力と事前確認→②処理と進捗→③字幕確認・修正→④書き出し」の主導線、構造化エラー表示を実装。
+
+### 検証証拠
+
+- 失敗先行: `tests/test_preflight.py`は実装前に`ModuleNotFoundError: diagnostics`、`tests/test_ollama_service.py`は`ModuleNotFoundError: ui_presenter`、`tests/test_caption_boundary_v2.py`は対象module欠如で失敗することを確認後に実装。
+- 自動テスト: `python -m unittest discover -s tests -v`、34件PASS、5.925秒。
+- GUI正常系: 新規短尺run `20260808_155611`で字幕1件「GUI受入テストです」を「GUI受入」／「テストです」の2件へ編集・再同期し、④から再レンダリング。完成MP4はH.264/AAC、640×360、30fps、3.018005秒、48,702 bytes。
+- GUI復旧系: PCシャットダウンでrender中断後、再起動時に同runが「中断・再開可能」へ自動回収されることを画面で確認し、保存済み字幕を再読込して完成MP4を生成。
+- GUI異常系: シャットダウン後のOllama停止をhealth barが赤色「未起動」と表示し、モデル不足とは別コードで扱うことを単体テストでも確認。
+
+### 未完了・次の作業
+
+- Phase A残り: Chrome、CUDA/Whisper、空き容量、ポート競合までpreflightを拡張し、atomic出力と限定retryを共通化する。
+- Phase B残り: GUIに独立した「ルール方式で続行」を置き、モデルpull進捗／cancelとLLM timeoutの実GUI受入を行う。
+- Phase C残り: 実形態素解析・CPS・固有名詞特徴、LLMの境界ID rerank、sequence alignment再同期、fixture網羅を追加する。
+- Phase D残り: 動画中心editor、split/merge、境界移動、Undo/Redo、未保存表示、回復メニューを実装する。
+- run `20260808_155611`はrender成果物完成後、PCシャットダウンによりhighlight段階が`running`で残った。次回起動時のstale回収対象であり、完成MP4検証には影響しない。
+
+### 禁止事項
+
+- 長尺run `20260806_163921`を明示許可なしに再開・削除・編集・上書きしない。
+- `data/runs`、動画、キャッシュ、認証情報、ユーザーテンプレートをGitへ追加しない。
+- Phase C/Dの残項目を完了扱いにしない。短尺受入を長尺性能検証の代用にしない。
