@@ -1,8 +1,8 @@
 # clip_automation 開発引き継ぎ
 
-最終更新: 2026-08-08 15:27 JST
+最終更新: 2026-08-08 17:45 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
-ブランチ / 監査開始HEAD: `dev` / `6689c96`（P0実装コミットは`9451184`）
+ブランチ / 監査対象HEAD: `dev` / `b102924`（Phase A〜D core実装は`bcb15ef`）
 利用者向け手順: `README.md`
 Obsidian正本: `30_Projects_and_Ideas/youtube_clip_automation.md`
 
@@ -293,3 +293,138 @@ Gradioを維持してよいが、コンポーネント追加ではなく情報�
 - Phase C/Dの残項目を完了扱いにしない。短尺受入を長尺性能検証の代用にしない。
 
 実装コミット: `bcb15ef`（診断基盤、Ollama UX、字幕境界v2 core、4ステップUI、回帰テスト、README／HANDOFF同期）。
+
+## 9. 2026-08-08 17:45 現状再監査と全量字幕評価計画
+
+### 現在の到達段階
+
+- Phase 0〜2.6、P0-1〜P0-4は完了。
+- Phase A〜Dの**core**は`bcb15ef`で実装済み。preflight、構造化エラー、stale run回収、Ollama health／明示起動、word ID、境界DP、4ステップ見出しまで存在する。
+- 自動テストは`python -m unittest discover -s tests -v`で**34件PASS、2.737秒**。
+- ただし完成段階ではない。字幕境界v2は形態素解析、CPS、LLM境界ID rerank、sequence alignment、実動画全量評価が未実装。UIは既存の縦長構造へ見出しを付けたcoreで、動画中心editorへ再配置されていない。
+- スペクトルの実使用評価では、プレビューと字幕区切りは未合格。単体テストPASSを完成根拠にしない。
+
+### 2本の評価動画と既存資産
+
+| 入力 | 長さ・形式 | 文字起こし状態 | 評価上の扱い |
+|---|---|---|---|
+| `data/runs/20260806_144133/video_9jP4gg_JL4I.mp4` | 2126.855秒（約35分27秒）、1280×720、30fps、AV1/AAC、約210MB | 全編なし。45秒サンプルのみ5 segment／119 words／188文字 | Whisper large-v3で全編を新規文字起こしする |
+| `data/runs/20260806_163921/video_aBgp1i-vCKo.mp4` | 6119.317秒（約1時間41分59秒）、1920×1080、60fps、AV1/AAC、約2.87GB | 全編あり。2446 segment／20333 words／27805文字、clean 20124 words／27382文字 | 既存全編を再利用し、連番word IDを付与。無作為区間だけ再文字起こしして精度監査する |
+
+旧`20260806_163921/caption_project.json`は1477字幕。最小1文字、2文字以下17件、0.5秒未満71件、5秒超27件、12 CPS超183件、最大200 CPSで、品質基準を満たしていない。新境界v2の比較baselineとして保存し、上書きしない。
+
+### スペクトル案への判断
+
+「全量文字起こし→LLMへ境界提案→Codexがレビュー→改善判断」は正しい。ただし、全約2時間17分の文章を1回のLLM要求へ入れてはいけない。context超過、前半忘却、JSON破損、境界IDずれ、再試行コストが大きい。**全量を一つの評価corpusにし、処理は小窓、判定は全体集計**にする。
+
+### Caption Evaluation Loop v1
+
+```mermaid
+flowchart LR
+    V["2本の元動画"] --> T["Whisper word timestamps\n原文・時刻・確信度"]
+    T --> N["正規化corpus\n不変word_id"]
+    N --> W["400〜600 words窓\n前後30 words overlap"]
+    W --> B0["旧字幕 baseline"]
+    W --> B1["現行DP core"]
+    W --> B2["LLM境界ID提案"]
+    B0 --> R["Codex blind review"]
+    B1 --> R
+    B2 --> R
+    R --> G["accepted / rejected / uncertain\n理由コード付きgold候補"]
+    G --> I["境界score・prompt・UIを改善"]
+    I --> E["再評価・回帰fixture化"]
+```
+
+#### Phase 1: 非破壊corpus作成
+
+1. 元runを変更せず、`data/evaluations/<eval_id>/`へ入力path、SHA-256、ffprobe、Whisper設定、モデル版をmanifest化する。
+2. 1本目だけ全編Whisper large-v3を実行する。2本目は既存`transcript.json`を採用し、5〜10個の無作為区間だけ再文字起こしして大きな差がないか確認する。
+3. 全wordへ連番`word_id`を付け、`text / start / end / probability / source_segment_id`を保持する。句読点除去やフィラー除去前の原文も残す。
+4. 全量transcriptや評価結果はGitへ追加しない。回帰テストへ入れるのは短い匿名化fixtureだけ。
+
+#### Phase 2: 候補生成
+
+同一corpusから次の4案を作り、生成元を隠して比較する。
+
+- A: 旧`caption_project.json`または旧ルールbaseline。
+- B: 現行boundary DP core。
+- C: LLM境界IDだけの提案。
+- D: DP候補をLLMがrerankするhybrid。
+
+LLM入力は400〜600 wordsを基本とし、前後30 wordsを重ねる。出力は`boundary_after_word_id`、`confidence`、`reason_code`だけ。本文の返却・改変は禁止。窓の継ぎ目は重複領域の信頼度と全体DPで統合する。
+
+理由コードは最低限`sentence_end / clause_end / long_pause / speaker_change / topic_shift / readability / avoid_particle_split / avoid_compound_split`を使う。自由文理由はデバッグ用に限定する。
+
+#### Phase 3: Codexレビュー
+
+1. まず全候補へ自動hard checkを掛ける: 原文100%保持、word順、時刻単調、重複・欠落なし、最大文字数、最小／最大表示秒、CPS。
+2. Codexは生成元を伏せたA/B/C/Dを、前後2字幕と音声時刻付きでpairwise評価する。`採用 / 不採用 / どちらでもよい / 要音声確認`と理由コードを保存する。
+3. 全境界を一度に読ませず、話題単位または100〜200候補ずつreview batch化する。各batchの判定件数・モデル・prompt hashを記録する。
+4. 候補間で一致した高信頼境界は自動採用候補、食い違い・低信頼・短字幕・高CPSだけを重点レビューする。
+5. Codexだけを絶対的goldにしない。最終的に、難所100〜200境界をスペクトルが確認したものをgold setとする。
+
+#### Phase 4: 改善判断
+
+比較指標:
+
+- 原文保持率100%、時刻順違反0、word欠落／重複0。
+- 2文字以下、0.5秒未満、5秒超、CPS超過の件数。
+- 助詞・助動詞・複合語・固有名詞内の禁止切断数。
+- Codex blind reviewの勝率、uncertain率、スペクトルの無修正採用率。
+- 1時間当たり処理時間、Ollama失敗率、fallback率、再試行回数。
+
+最初の合格基準は、hard違反0、旧baselineより主要違反を80%以上削減、スペクトルgold 100境界で無修正採用80%以上とする。数字は初回評価結果を見て調整する。
+
+### プレビューが未合格な構造的理由
+
+1. `preview.py`はproxy→final→sourceの順で動画を選ぶ。sourceへフォールバックした場合、字幕はジャンプカット後時間、動画は元時間なので同期しない。
+2. ブラウザpreviewは`video.clientWidth / output_width`基準の独自JavaScript style、完成動画は`build_raw_caption_html()`の高さ基準`cqh`で描画する。位置・文字サイズ・縁・影の計算が同一ではない。
+3. preview payload更新時に`fillEditor(payload.project.captions[0])`を呼び、選択字幕と再生位置を先頭へ戻す。
+4. 埋め込みpreview editor、全文改行editor、Dataframe editorの3経路があり、draft・保存済み・最終書き出しの状態が分かりにくい。
+5. `max-height: 62vh`と横幅基準scaleは、実映像content rect、letterbox、縦動画、狭い画面を正確に扱わない。
+
+### Preview P0修正案
+
+1. **時刻系を統一**: editorではジャンプカット後proxyを必須にする。proxy未生成なら「準備中」と表示し、元動画を偽の同期previewとして使わない。必要ならEDL後に軽量proxyを先行生成する独立段階へ分ける。
+2. **描画系を統一**: JavaScriptでtemplateを再解釈せず、`build_raw_caption_html()`と同じstyle token／計算結果をAPIから受け取る。previewとChrome PNGが同じDOM/CSSを使う形へ寄せる。
+3. **実映像領域を基準化**: `ResizeObserver`でvideoのcontent rectとletterbox offsetを取得し、高さ基準で字幕を配置する。横・縦・正方形を同じ計算で扱う。
+4. **選択状態を保持**: payload更新時に`selected_caption_id`、`currentTime`、再生中／停止中、scroll位置を保持する。保存後に先頭字幕へ戻さない。
+5. **編集正本を一本化**: `caption_project revision + draft revision`を状態正本とし、埋め込みeditorと表の二重編集を廃止する。未保存、保存中、保存済み、書き出し待ちを明示する。
+6. **見た目の回帰試験**: 10個の時刻でbrowser preview screenshotと完成動画frameを比較し、字幕bounding box、baseline、font size、色、縁、影、位置を許容差付きで検証する。
+
+### 全体UI修正案
+
+現行の4ステップは見出し追加に近く、実際の画面構造は旧UIのまま。次はGradio部品を追加するのではなく、workspaceへ再配置する。
+
+```text
+┌ health / current run / save state / primary action ┐
+├ run・素材一覧 ┬──────── video preview ────────┬ inspector ┤
+│  source       │ playhead / safe area / caption   │ text      │
+│  runs         │                                  │ style     │
+│  status       ├──────── captions / timeline ─────┤ timing    │
+└───────────────┴───────────────────────────────────┴───────────┘
+```
+
+- 新規処理は別wizardへ分離し、普段の編集workspaceから解像度・encoder・Ollama等の初期設定を隠す。
+- 左: source/run一覧と状態。中央: 唯一の動画preview。右: 選択字幕の本文・時刻・style。下: 検索可能な字幕一覧／簡易timeline。
+- 主操作は現在段階に応じて1つだけ強調する。停止・再開・巻戻しは`復旧`メニュー、高度な設定はdrawer、テンプレート管理は独立画面へ移す。
+- split、merge、境界を前後wordへ移動、Undo/Redo、前後字幕移動、再生／停止のkeyboard shortcutを実装する。
+- エラーは画面上部へ常設せず対象stageに紐付け、`原因 / 失われていない成果物 / 次の操作`と`再試行 / 段階から再開 / 診断コピー`を出す。
+
+### 次の動作AIへの実装順
+
+1. 評価corpusのmanifest・word schema・非破壊出力先・集計器を先に作る。
+2. 1本目を全編文字起こしし、2本目既存transcriptを移行する。元runは変更しない。
+3. A/B/C/D候補とCodex review batchを生成し、初回レポートを作る。結果が出るまで境界重みを感覚で変更しない。
+4. Preview P0の時刻系→描画系→状態保持→pixel比較の順で直す。
+5. その後にworkspace型UIへ再配置する。字幕評価とUI再配置を同じコミットへ混在させない。
+6. 各段階で34件の既存テストを維持し、評価・preview回帰を追加する。GUI実操作とスペクトル確認なしに完了扱いにしない。
+
+### 禁止事項
+
+- `20260806_144133`と`20260806_163921`の既存run・transcript・caption project・動画を上書きしない。
+- 長尺動画をいきなり完成レンダリングまで流さない。今回の目的は文字起こし・境界評価・preview修正。
+- 全文を1回のOllama promptへ投入しない。
+- LLMへ本文を再生成させない。境界ID以外を字幕正本へ反映しない。
+- Codex評価だけでgold確定としない。難所はスペクトル確認を残す。
+- 全量transcript、評価artifact、動画をGitへ追加しない。
