@@ -1,7 +1,7 @@
 export type Caption={id:string;start_word_id:number;end_word_id:number;start:number;end:number;source_text:string;display_text:string;text_status:string;template_id:string}
 export type Project={revision:number;captions:Caption[];output?:{width?:number;height?:number}}
 export type Run={run_id:string;state:'not_ready'|'preparing'|'ready'|'needs_review'|'invalid'|'locked';timeline_ready:boolean;proxy_ready:boolean}
-const API=(import.meta.env.VITE_API_URL||'http://127.0.0.1:8766').replace(/\/$/,'')
+const API=(import.meta.env.VITE_API_URL||window.location.origin).replace(/\/$/,'')
 async function call<T>(path:string,init?:RequestInit):Promise<T>{const response=await fetch(API+path,{headers:{'Content-Type':'application/json'},...init});if(!response.ok){const body=await response.json().catch(()=>({detail:response.statusText}));throw new Error(typeof body.detail==='string'?body.detail:JSON.stringify(body.detail))}return response.json()}
 export const api={
   runs:()=>call<Run[]>('/api/runs'),
@@ -15,4 +15,3 @@ export const api={
   export:(id:string,revision:number)=>call<{status:string;revision:number;media_url:string}>(`/api/projects/${id}/exports`,{method:'POST',body:JSON.stringify({revision})}),
   media:(path:string)=>API+path,
 }
-

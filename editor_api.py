@@ -255,5 +255,7 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("editor_api:app", host="127.0.0.1", port=8766, reload=False)
+    host = os.environ.get("CLIP_AUTOMATION_HOST", "127.0.0.1")
+    port = int(os.environ.get("CLIP_AUTOMATION_PORT", "8766"))
+    uvicorn.run("editor_api:app", host=host, port=port, reload=False)
 
