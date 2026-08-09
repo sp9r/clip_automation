@@ -4,6 +4,18 @@ import { api, Caption, Project, Run } from './api';
 import './style.css';
 
 const uid = () => crypto.randomUUID();
+const TRACK_HEADER_WIDTH = 104;
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const formatTime = (seconds: number) => {
+  const safe = Math.max(0, seconds);
+  const minutes = Math.floor(safe / 60);
+  const secs = Math.floor(safe % 60);
+  const frames = Math.floor((safe % 1) * 30);
+  return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}:${String(frames).padStart(2, '0')}`;
+};
+
+type ResizeEdge = 'start' | 'end';
+type ResizeSession = { captionId: string; edge: ResizeEdge; startX: number };
 
 function AppShell() {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -14,72 +26,92 @@ function AppShell() {
   const [playhead, setPlayhead] = useState(0);
   const [zoom, setZoom] = useState(80);
   const [scroll, setScroll] = useState(0);
-  const [status, setStatus] = useState('起動中…');
+  const [snap, setSnap] = useState(true);
+  const [status, setStatus] = useState('Loading project…');
   const [error, setError] = useState('');
   const [draftText, setDraftText] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const draftTimer = useRef<number | null>(null);
+  const resizeRef = useRef<ResizeSession | null>(null);
 
-  const selectedRun = runs.find(x => x.run_id === run);
-  const selectedCaption = project?.captions.find(c => c.id === selected) || null;
+  const selectedRun = runs.find(item => item.run_id === run);
+  const selectedCaption = project?.captions.find(caption => caption.id === selected) || null;
+  const selectedIndex = project?.captions.findIndex(caption => caption.id === selected) ?? -1;
+  const leftCaption = selectedIndex > 0 ? project!.captions[selectedIndex - 1] : null;
+  const rightCaption = selectedIndex >= 0 && selectedIndex < project!.captions.length - 1
+    ? project!.captions[selectedIndex + 1]
+    : null;
+  const duration = project?.captions.at(-1)?.end || 1;
+  const visibleStart = Math.max(0, (scroll - TRACK_HEADER_WIDTH) / zoom);
+  const viewportWidth = timelineRef.current?.clientWidth || 900;
+  const visibleEnd = visibleStart + viewportWidth / zoom;
+  const timelineWidth = Math.max(1100, duration * zoom + 180);
 
-  // 初期ロード
+  const visibleCaptions = useMemo(
+    () => project?.captions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2) || [],
+    [project, visibleStart, visibleEnd]
+  );
+  const tickStep = zoom < 45 ? 5 : zoom < 75 ? 2 : 1;
+  const ticks = useMemo(() => {
+    const result: number[] = [];
+    for (let time = 0; time <= duration + tickStep; time += tickStep) result.push(time);
+    return result;
+  }, [duration, tickStep]);
+
+  const selectRun = (nextRun: string) => {
+    setRun(nextRun);
+    setProject(null);
+    setMedia(null);
+    setSelected('');
+    setError('');
+  };
+
   useEffect(() => {
     api.runs()
-      .then(r => {
-        setRuns(r);
-        const ready = r.find(x => x.timeline_ready);
-        if (ready) setRun(ready.run_id);
-        setStatus(ready ? '準備完了' : 'Timeline v2 runを選択してください');
+      .then(nextRuns => {
+        setRuns(nextRuns);
+        const preferred = nextRuns.find(item => item.timeline_ready && item.run_id.includes('eval'))
+          || nextRuns.find(item => item.timeline_ready);
+        if (preferred) setRun(preferred.run_id);
+        setStatus(preferred ? 'Ready to edit' : 'Select a timeline-ready run');
       })
-      .catch(e => setError(e.message));
+      .catch((exception: Error) => setError(exception.message));
   }, []);
 
-  // Run切替時プロジェクト取得
   useEffect(() => {
     if (!run) return;
     api.project(run)
-      .then(x => {
-        setProject(x.project);
-        setMedia(x.media_url);
-        const firstId = x.project.captions[0]?.id || '';
-        setSelected(firstId);
-        setDraftText(x.project.captions[0]?.display_text || '');
-        setStatus(`保存済み (revision ${x.project.revision})`);
+      .then(result => {
+        setProject(result.project);
+        setMedia(result.media_url);
+        setSelected(result.project.captions[0]?.id || '');
+        setDraftText(result.project.captions[0]?.display_text || '');
+        setPlayhead(0);
+        setStatus(`Saved · revision ${result.project.revision}`);
       })
-      .catch(e => setError(e.message));
+      .catch((exception: Error) => setError(exception.message));
   }, [run]);
 
-  // 選択字幕が変わったら draftText を更新
   useEffect(() => {
-    if (selectedCaption) {
-      setDraftText(selectedCaption.display_text);
-    }
+    if (selectedCaption) setDraftText(selectedCaption.display_text);
   }, [selectedCaption?.id]);
-
-  const duration = project?.captions.at(-1)?.end || 1;
-  const visibleStart = scroll / zoom;
-  const visibleEnd = visibleStart + (timelineRef.current?.clientWidth || 900) / zoom;
-
-  const visible = useMemo(
-    () => project?.captions.filter(c => c.end >= visibleStart - 2 && c.start <= visibleEnd + 2) || [],
-    [project, visibleStart, visibleEnd]
-  );
 
   const applyCommand = async (body: Record<string, unknown>) => {
     if (!project) return;
-    setStatus('保存中…');
+    setStatus('Saving…');
     setError('');
     try {
       const next = await api.command(run, { command_id: uid(), base_revision: project.revision, ...body });
       setProject(next);
-      setStatus(`保存済み (revision ${next.revision})`);
-    } catch (e) {
-      setError((e as Error).message);
-      setStatus('保存失敗');
+      setSelected(current => next.captions.some(caption => caption.id === current) ? current : next.captions[0]?.id || '');
+      setStatus(`Saved · revision ${next.revision}`);
+    } catch (exception) {
+      setError((exception as Error).message);
+      setStatus('Save failed');
     }
   };
 
@@ -88,89 +120,67 @@ function AppShell() {
     try {
       const next = await api[kind](run);
       setProject(next);
-      const nextSelected = next.captions.find(c => c.id === selected) || next.captions[0] || null;
-      if (nextSelected) {
-        setSelected(nextSelected.id);
-        setDraftText(nextSelected.display_text);
-      }
-      setStatus(`${kind.toUpperCase()} 完了 (revision ${next.revision})`);
-    } catch (e) {
-      setError((e as Error).message);
+      const nextSelected = next.captions.find(caption => caption.id === selected) || next.captions[0];
+      setSelected(nextSelected?.id || '');
+      setDraftText(nextSelected?.display_text || '');
+      setStatus(`${kind === 'undo' ? 'Undo' : 'Redo'} · revision ${next.revision}`);
+    } catch (exception) {
+      setError((exception as Error).message);
     }
   };
 
-  const renderPreview = async () => {
-    if (!run) return;
-    setStatus('30秒Preview書き出し中…');
-    setError('');
-    try {
-      const start = selectedCaption?.start ?? playhead;
-      const end = Math.min(duration, start + 30);
-      const result = await api.render(run, start, end);
-      setMedia(result.media_url);
-      setStatus(`Preview生成完了 (revision ${result.revision})`);
-    } catch (e) {
-      setError((e as Error).message);
-      setStatus('Preview書き出し失敗');
-    }
-  };
-
-  const exportFullVideo = async () => {
-    if (!run || !project) return;
-    setIsExporting(true);
-    setStatus('正式動画書き出し中… (FFmpeg)');
-    setError('');
-    try {
-      const result = await api.export(run, project.revision);
-      setMedia(result.media_url);
-      setStatus(`正式書き出し完了！(revision ${result.revision})`);
-    } catch (e) {
-      setError((e as Error).message);
-      setStatus('正式書き出し失敗');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const prepareTimeline = async () => {
-    if (!run) return;
-    setStatus('Timelineを安全に準備中…');
-    setError('');
-    try {
-      const report = await api.prepare(run);
-      const nextRuns = await api.runs();
-      setRuns(nextRuns);
-      if (report.state === 'ready') {
-        const loaded = await api.project(run);
-        setProject(loaded.project);
-        setMedia(loaded.media_url);
-        setSelected(loaded.project.captions[0]?.id || '');
-        setStatus(`${report.caption_count}字幕 / ${report.word_count} words を準備しました`);
-      } else {
-        setProject(null);
-        setStatus(`準備結果: ${report.state}`);
-        setError('元runは保全されています。migration reportを確認してください。');
-      }
-    } catch (e) {
-      setError((e as Error).message);
-      setStatus('Timeline準備失敗');
-    }
+  const setPlayheadAt = (clientX: number) => {
+    if (!timelineRef.current) return;
+    const rect = timelineRef.current.getBoundingClientRect();
+    const x = clientX - rect.left + timelineRef.current.scrollLeft - TRACK_HEADER_WIDTH;
+    const nextTime = clamp(x / zoom, 0, duration);
+    setPlayhead(snap ? Math.round(nextTime * 10) / 10 : nextTime);
+    if (videoRef.current) videoRef.current.currentTime = nextTime;
   };
 
   const seekToCaption = (caption: Caption) => {
     setSelected(caption.id);
     setDraftText(caption.display_text);
     setPlayhead(caption.start);
-    if (videoRef.current) {
-      videoRef.current.currentTime = caption.start;
-    }
+    if (videoRef.current) videoRef.current.currentTime = caption.start;
   };
 
-  const selectedIndex = project?.captions.findIndex(c => c.id === selected) ?? -1;
-  const leftCaption = selectedIndex > 0 ? project!.captions[selectedIndex - 1] : null;
-  const rightCaption = selectedIndex >= 0 && selectedIndex < project!.captions.length - 1 ? project!.captions[selectedIndex + 1] : null;
+  const beginResize = (event: React.PointerEvent, caption: Caption, edge: ResizeEdge) => {
+    event.preventDefault();
+    event.stopPropagation();
+    resizeRef.current = { captionId: caption.id, edge, startX: event.clientX };
+    setSelected(caption.id);
+    setIsResizing(true);
+  };
 
-  // テキストドラフト変更 & オートセーブ (800ms)
+  useEffect(() => {
+    const finishResize = (event: PointerEvent) => {
+      const session = resizeRef.current;
+      if (!session || !project) return;
+      resizeRef.current = null;
+      setIsResizing(false);
+      const caption = project.captions.find(item => item.id === session.captionId);
+      if (!caption) return;
+      const deltaWords = Math.round((event.clientX - session.startX) / Math.max(24, zoom * 0.42));
+      if (deltaWords === 0) return;
+
+      if (session.edge === 'end' && rightCaption) {
+        const boundary = clamp(caption.end_word_id + deltaWords, caption.start_word_id, rightCaption.end_word_id - 1);
+        if (boundary !== caption.end_word_id) {
+          applyCommand({ type: 'MoveBoundary', left_id: caption.id, right_id: rightCaption.id, boundary_word_id: boundary });
+        }
+      }
+      if (session.edge === 'start' && leftCaption) {
+        const boundary = clamp(caption.start_word_id - 1 + deltaWords, leftCaption.start_word_id, caption.end_word_id - 1);
+        if (boundary !== caption.start_word_id - 1) {
+          applyCommand({ type: 'MoveBoundary', left_id: leftCaption.id, right_id: caption.id, boundary_word_id: boundary });
+        }
+      }
+    };
+    window.addEventListener('pointerup', finishResize);
+    return () => window.removeEventListener('pointerup', finishResize);
+  }, [project, rightCaption, leftCaption, run, zoom]);
+
   const handleTextChange = (text: string) => {
     setDraftText(text);
     if (draftTimer.current) window.clearTimeout(draftTimer.current);
@@ -188,38 +198,92 @@ function AppShell() {
     }
   };
 
-  // キーボードショートカット
+  const renderPreview = async () => {
+    if (!run) return;
+    setStatus('Rendering 30-second preview…');
+    setError('');
+    try {
+      const start = selectedCaption?.start ?? playhead;
+      const end = Math.min(duration, start + 30);
+      const result = await api.render(run, start, end);
+      setMedia(result.media_url);
+      setStatus(`Preview ready · revision ${result.revision}`);
+    } catch (exception) {
+      setError((exception as Error).message);
+      setStatus('Preview failed');
+    }
+  };
+
+  const exportFullVideo = async () => {
+    if (!run || !project) return;
+    setIsExporting(true);
+    setStatus('Exporting full video…');
+    setError('');
+    try {
+      const result = await api.export(run, project.revision);
+      setMedia(result.media_url);
+      setStatus(`Export ready · revision ${result.revision}`);
+    } catch (exception) {
+      setError((exception as Error).message);
+      setStatus('Export failed');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const prepareTimeline = async () => {
+    if (!run) return;
+    setStatus('Preparing timeline…');
+    setError('');
+    try {
+      const report = await api.prepare(run);
+      const nextRuns = await api.runs();
+      setRuns(nextRuns);
+      if (report.state === 'ready') {
+        const loaded = await api.project(run);
+        setProject(loaded.project);
+        setMedia(loaded.media_url);
+        setSelected(loaded.project.captions[0]?.id || '');
+        setStatus(`${report.caption_count} captions · ${report.word_count} words ready`);
+      } else {
+        setProject(null);
+        setStatus(`Preparation result: ${report.state}`);
+        setError('This run needs review. Check its migration report before editing.');
+      }
+    } catch (exception) {
+      setError((exception as Error).message);
+      setStatus('Timeline preparation failed');
+    }
+  };
+
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-        e.preventDefault();
-        handleHistory(e.shiftKey ? 'redo' : 'undo');
+    const handler = (event: KeyboardEvent) => {
+      const active = document.activeElement?.tagName;
+      const editable = active === 'TEXTAREA' || active === 'INPUT' || active === 'SELECT';
+      if ((event.ctrlKey || event.metaKey) && event.key === 'z' && !editable) {
+        event.preventDefault();
+        handleHistory(event.shiftKey ? 'redo' : 'undo');
       }
-      if (e.code === 'Space' && document.activeElement?.tagName !== 'TEXTAREA') {
-        e.preventDefault();
-        if (videoRef.current?.paused) {
-          videoRef.current.play();
-        } else {
-          videoRef.current?.pause();
-        }
+      if (event.code === 'Space' && !editable) {
+        event.preventDefault();
+        if (videoRef.current?.paused) videoRef.current.play();
+        else videoRef.current?.pause();
       }
-      if (e.altKey && selectedCaption && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        e.preventDefault();
-        const boundary = selectedCaption.end_word_id + (e.key === 'ArrowLeft' ? -1 : 1);
-        if (rightCaption) {
-          applyCommand({
-            type: 'MoveBoundary',
-            left_id: selectedCaption.id,
-            right_id: rightCaption.id,
-            boundary_word_id: boundary,
-          });
-        }
+      if (!editable && event.key.toLowerCase() === 'j' && videoRef.current) {
+        videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 1);
       }
-      if (e.key === 's' && selectedCaption && document.activeElement?.tagName !== 'TEXTAREA') {
-        e.preventDefault();
-        const midWord = Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2);
-        if (midWord > selectedCaption.start_word_id && selectedCaption.text_status === 'as_transcribed') {
-          applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: midWord });
+      if (!editable && event.key.toLowerCase() === 'k') videoRef.current?.pause();
+      if (!editable && event.key.toLowerCase() === 'l') videoRef.current?.play();
+      if (!editable && event.altKey && selectedCaption && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && rightCaption) {
+        event.preventDefault();
+        const boundary = selectedCaption.end_word_id + (event.key === 'ArrowLeft' ? -1 : 1);
+        applyCommand({ type: 'MoveBoundary', left_id: selectedCaption.id, right_id: rightCaption.id, boundary_word_id: boundary });
+      }
+      if (!editable && event.key.toLowerCase() === 's' && selectedCaption && selectedCaption.text_status === 'as_transcribed') {
+        event.preventDefault();
+        const midpoint = Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2);
+        if (midpoint > selectedCaption.start_word_id) {
+          applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: midpoint });
         }
       }
     };
@@ -228,274 +292,93 @@ function AppShell() {
   });
 
   return (
-    <div className="app">
-      {/* Header */}
-      <header>
-        <div className="title-area">
-          <strong>Clip Automation Unified Editor</strong>
-          <select
-            value={run}
-            onChange={e => {
-              setRun(e.target.value);
-              setProject(null);
-              setError('');
-            }}
-          >
-            {runs.map(r => (
-              <option key={r.run_id} value={r.run_id}>
-                {r.run_id}
-                {r.timeline_ready ? '' : ` (${r.state})`}
-              </option>
-            ))}
+    <div className="app-shell">
+      <header className="appbar">
+        <div className="brandmark">CA</div>
+        <div className="brand-copy"><strong>Clip Automation</strong><span>Unified Editor</span></div>
+        <div className="app-divider" />
+        <label className="project-picker">
+          <span>PROJECT</span>
+          <select value={run} onChange={event => selectRun(event.target.value)}>
+            {runs.map(item => <option key={item.run_id} value={item.run_id}>{item.run_id}{item.timeline_ready ? '' : ` · ${item.state}`}</option>)}
           </select>
+        </label>
+        <div className="workspace-tabs">
+          <button className="active">Editing</button><button>Audio</button><button>Captions</button>
         </div>
-
-        <div className="status-badge">{status}</div>
-
-        <div className="button-group">
-          {selectedRun && !selectedRun.timeline_ready && (
-            <button className="primary" onClick={prepareTimeline}>
-              安全に準備
-            </button>
-          )}
-          <button disabled={!project} onClick={() => handleHistory('undo')}>
-            Undo
-          </button>
-          <button disabled={!project} onClick={() => handleHistory('redo')}>
-            Redo
-          </button>
-          <button className="secondary" disabled={!media || !project} onClick={renderPreview}>
-            30秒Preview
-          </button>
-          <button className="primary" disabled={!project || isExporting} onClick={exportFullVideo}>
-            {isExporting ? '書き出し中…' : '正式Export'}
-          </button>
+        <div className="appbar-spacer" />
+        <div className="status-line"><span className="status-dot" />{status}</div>
+        <div className="header-actions">
+          {selectedRun && !selectedRun.timeline_ready && <button className="accent" onClick={prepareTimeline}>Prepare</button>}
+          <button disabled={!project} onClick={() => handleHistory('undo')}>↶</button>
+          <button disabled={!project} onClick={() => handleHistory('redo')}>↷</button>
+          <button className="secondary" disabled={!media || !project} onClick={renderPreview}>Preview</button>
+          <button className="accent" disabled={!project || isExporting} onClick={exportFullVideo}>{isExporting ? 'Exporting…' : 'Export'}</button>
         </div>
       </header>
 
-      {/* Error alert */}
-      {error && (
-        <div className="error">
-          <span>エラー: {error}</span>
-          <button onClick={() => setError('')}>閉じる</button>
-        </div>
-      )}
+      {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
 
-      {/* Main Workspace */}
-      <main>
-        {/* Project Browser */}
-        <aside className="browser">
-          <h3>Media / Runs</h3>
-          <div className="run-list">
-            {runs.map(r => (
-              <button
-                key={r.run_id}
-                className={r.run_id === run ? 'active' : ''}
-                onClick={() => {
-                  setRun(r.run_id);
-                  setProject(null);
-                  setError('');
-                }}
-              >
-                <strong>{r.run_id}</strong>
-                <small>{r.timeline_ready ? '編集可能 (ready)' : r.state}</small>
-              </button>
-            ))}
-          </div>
-        </aside>
-
-        {/* Preview Monitor */}
-        <section className="preview">
-          <div className="monitor">
-            {media ? (
-              <video
-                ref={videoRef}
-                src={api.media(media)}
-                controls
-                onTimeUpdate={e => {
-                  const t = e.currentTarget.currentTime;
-                  setPlayhead(t);
-                  const activeCap = project?.captions.find(x => t >= x.start && t < x.end);
-                  if (activeCap && activeCap.id !== selected) {
-                    setSelected(activeCap.id);
-                  }
-                }}
-              />
-            ) : (
-              <div className="no-media">proxy動画なし（字幕テキスト編集のみ可能）</div>
-            )}
-            <div className="captionOverlay">
-              {project?.captions.find(c => playhead >= c.start && playhead < c.end)?.display_text}
+      <div className="editor-workspace">
+        <aside className="media-panel">
+          <div className="panel-tabs"><button className="active">Project</button><button>Effects</button><button>History</button></div>
+          <div className="panel-heading"><div><span className="eyebrow">BROWSER</span><h2>Media</h2></div><button className="icon-button">•••</button></div>
+          <div className="search-field"><span>⌕</span><input placeholder="Search runs" /></div>
+          <div className="bin-section"><div className="bin-title"><span>▾</span><strong>Timeline-ready</strong><small>{runs.filter(item => item.timeline_ready).length}</small></div>
+            <div className="run-list">
+              {runs.filter(item => item.timeline_ready).map(item => (
+                <button key={item.run_id} className={item.run_id === run ? 'run-card active' : 'run-card'} onClick={() => selectRun(item.run_id)}>
+                  <span className="run-thumb">▣</span><span className="run-info"><strong>{item.run_id}</strong><small>{item.run_id.includes('eval') ? 'Evaluation copy' : 'Ready to edit'}</small></span><span className="ready-pill">READY</span>
+                </button>
+              ))}
             </div>
           </div>
+          <div className="bin-section muted-bin"><div className="bin-title"><span>▸</span><strong>Needs preparation</strong><small>{runs.filter(item => !item.timeline_ready).length}</small></div></div>
+          <div className="media-footer"><span>LOCAL PROJECT</span><span>•</span><span>{runs.length} runs</span></div>
+        </aside>
+
+        <section className="monitor-panel">
+          <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR</div><div className="monitor-toolbar-actions"><button>Fit</button><button>100%</button><span className="timecode">{formatTime(playhead)}</span></div></div>
+          <div className="monitor-stage">
+            <div className="safe-frame" />
+            {media ? <video ref={videoRef} src={api.media(media)} controls onTimeUpdate={event => {
+              const time = event.currentTarget.currentTime;
+              setPlayhead(time);
+              const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
+              if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
+            }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No proxy loaded</strong><small>Caption editing is available without media.</small></div>}
+            <div className="caption-overlay">{project?.captions.find(caption => playhead >= caption.start && playhead < caption.end)?.display_text}</div>
+          </div>
+          <div className="transport-bar"><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, playhead - 1); }}>−1s</button><button className="play-button" onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) videoRef.current.play(); else videoRef.current.pause(); }}>▶</button><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(duration, playhead + 1); }}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
         </section>
 
-        {/* Caption Inspector */}
-        <aside className="inspector">
-          <h3>Caption Inspector</h3>
-          {selectedCaption ? (
-            <>
-              <label>
-                表示テキスト
-                <textarea
-                  value={draftText}
-                  onChange={e => handleTextChange(e.target.value)}
-                  onBlur={saveTextImmediate}
-                  onKeyDown={e => {
-                    if (e.ctrlKey && e.key === 'Enter') {
-                      e.preventDefault();
-                      saveTextImmediate();
-                    }
-                    if (e.key === 'Escape') {
-                      setDraftText(selectedCaption.display_text);
-                    }
-                  }}
-                />
-              </label>
-              <button className="primary" onClick={saveTextImmediate}>
-                文字を保存 (Ctrl+Enter)
-              </button>
-
-              <dl className="meta">
-                <dt>認識原文 (source)</dt>
-                <dd>{selectedCaption.source_text}</dd>
-                <dt>対応時間</dt>
-                <dd>
-                  {selectedCaption.start.toFixed(2)}s – {selectedCaption.end.toFixed(2)}s
-                </dd>
-                <dt>Word ID 範囲</dt>
-                <dd>
-                  {selectedCaption.start_word_id} – {selectedCaption.end_word_id}
-                </dd>
-                <dt>ステータス</dt>
-                <dd>{selectedCaption.text_status}</dd>
-              </dl>
-
-              <div className="actions">
-                <button
-                  disabled={
-                    selectedCaption.start_word_id === selectedCaption.end_word_id ||
-                    selectedCaption.text_status !== 'as_transcribed'
-                  }
-                  onClick={() =>
-                    applyCommand({
-                      type: 'SplitCaption',
-                      caption_id: selected,
-                      after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2),
-                    })
-                  }
-                >
-                  Split
-                </button>
-                <button
-                  disabled={!rightCaption}
-                  onClick={() =>
-                    rightCaption &&
-                    applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })
-                  }
-                >
-                  Merge →
-                </button>
-                <button
-                  disabled={!rightCaption}
-                  onClick={() =>
-                    rightCaption &&
-                    applyCommand({
-                      type: 'MoveBoundary',
-                      left_id: selected,
-                      right_id: rightCaption.id,
-                      boundary_word_id: selectedCaption.end_word_id - 1,
-                    })
-                  }
-                >
-                  境界 ←
-                </button>
-                <button
-                  disabled={!rightCaption}
-                  onClick={() =>
-                    rightCaption &&
-                    applyCommand({
-                      type: 'MoveBoundary',
-                      left_id: selected,
-                      right_id: rightCaption.id,
-                      boundary_word_id: selectedCaption.end_word_id + 1,
-                    })
-                  }
-                >
-                  境界 →
-                </button>
-              </div>
-
-              <nav className="nav-buttons">
-                <button disabled={!leftCaption} onClick={() => leftCaption && seekToCaption(leftCaption)}>
-                  ← 前の字幕
-                </button>
-                <button disabled={!rightCaption} onClick={() => rightCaption && seekToCaption(rightCaption)}>
-                  次の字幕 →
-                </button>
-              </nav>
-            </>
-          ) : (
-            <p>字幕を選択してください</p>
-          )}
+        <aside className="inspector-panel">
+          <div className="inspector-tabs"><button className="active">Inspector</button><button>Metadata</button></div>
+          {selectedCaption ? <>
+            <div className="inspector-header"><div><span className="eyebrow">CAPTION CLIP</span><h2>{selectedCaption.id}</h2></div><span className="status-chip">{selectedCaption.text_status}</span></div>
+            <label className="field-label">Display text<textarea value={draftText} onChange={event => handleTextChange(event.target.value)} onBlur={saveTextImmediate} onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); saveTextImmediate(); } if (event.key === 'Escape') setDraftText(selectedCaption.display_text); }} /></label>
+            <button className="save-button" onClick={saveTextImmediate}>Save caption <kbd>Ctrl ↵</kbd></button>
+            <div className="inspector-section"><div className="section-title">Timing</div><div className="property-grid"><span>Start</span><strong>{selectedCaption.start.toFixed(2)}s</strong><span>End</span><strong>{selectedCaption.end.toFixed(2)}s</strong><span>Duration</span><strong>{(selectedCaption.end - selectedCaption.start).toFixed(2)}s</strong><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div>
+            <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id || selectedCaption.text_status !== 'as_transcribed'} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button></div></div>
+            <div className="inspector-nav"><button disabled={!leftCaption} onClick={() => leftCaption && seekToCaption(leftCaption)}>← Previous</button><button disabled={!rightCaption} onClick={() => rightCaption && seekToCaption(rightCaption)}>Next →</button></div>
+          </> : <div className="empty-inspector"><span>◎</span><p>Select a caption clip to inspect and edit it.</p></div>}
         </aside>
-      </main>
+      </div>
 
-      {/* Timeline Panel */}
-      <section className="timelinePanel">
-        <div className="toolbar">
-          <button onClick={() => setZoom(z => Math.max(20, z / 1.5))}>−</button>
-          <input
-            type="range"
-            min="20"
-            max="300"
-            value={zoom}
-            onChange={e => setZoom(+e.target.value)}
-          />
-          <button onClick={() => setZoom(z => Math.min(300, z * 1.5))}>＋</button>
-          <button
-            onClick={() => {
-              setZoom(Math.max(20, (timelineRef.current?.clientWidth || 900) / duration));
-              setScroll(0);
-            }}
-          >
-            全体表示
-          </button>
-          <span>
-            {playhead.toFixed(2)}s / {duration.toFixed(2)}s
-          </span>
-        </div>
-
-        <div
-          ref={timelineRef}
-          className="timeline"
-          onScroll={e => setScroll(e.currentTarget.scrollLeft)}
-        >
-          <div className="track" style={{ width: duration * zoom }}>
-            <div className="playhead" style={{ left: playhead * zoom }} />
-            {visible.map(c => (
-              <div
-                key={c.id}
-                className={`block ${c.id === selected ? 'selected' : ''}`}
-                style={{
-                  left: c.start * zoom,
-                  width: Math.max(8, (c.end - c.start) * zoom),
-                }}
-                onClick={() => seekToCaption(c)}
-                title={c.display_text}
-              >
-                <span className="block-label">{c.display_text}</span>
-              </div>
-            ))}
+      <section className={`timeline-panel ${isResizing ? 'is-resizing' : ''}`}>
+        <div className="timeline-toolbar"><div className="tool-cluster"><button className="tool active">↖ Select</button><button className="tool">✂ Razor</button><button className="tool">T Type</button><label className="snap-toggle"><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /> Snap</label></div><div className="sequence-name"><span className="sequence-dot" />{run || 'No sequence'} <small>· {project?.captions.length || 0} caption clips</small></div><div className="timeline-actions"><button onClick={() => setZoom(value => Math.max(24, value - 16))}>−</button><input aria-label="Timeline zoom" type="range" min="24" max="260" value={zoom} onChange={event => setZoom(+event.target.value)} /><button onClick={() => setZoom(value => Math.min(260, value + 16))}>＋</button><button onClick={() => { setZoom(Math.max(24, (timelineRef.current?.clientWidth || 900) / duration)); setScroll(0); }}>Fit</button></div></div>
+        <div ref={timelineRef} className="timeline-scroll" onScroll={event => setScroll(event.currentTarget.scrollLeft)}>
+          <div className="timeline-canvas" style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}>
+            <div className="timeline-ruler" style={{ left: TRACK_HEADER_WIDTH, width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{ticks.map(time => <div key={time} className="ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time).slice(0, 5)}</span></div>)}</div>
+            <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playhead * zoom }}><span className="playhead-handle" /></div>
+            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => { event.stopPropagation(); seekToCaption(caption); }} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
+            <div className="track-row audio-track"><div className="track-header"><strong>A1</strong><span>AUDIO</span><small>🔊</small></div><div className="track-lane audio-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}><div className="audio-label">SOURCE AUDIO</div><div className="waveform">{Array.from({ length: Math.ceil(timelineWidth / 18) }).map((_, index) => <i key={index} style={{ height: `${14 + ((index * 17) % 35)}%` }} />)}</div></div></div>
           </div>
         </div>
+        <div className="timeline-status"><span>{visibleCaptions.length} visible clips</span><span>Selected: {selectedCaption?.display_text || 'none'}</span><span className="timeline-help">Drag clip edges to move caption boundaries · Alt + ←/→ · S split · Space play</span></div>
       </section>
     </div>
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <AppShell />
-  </React.StrictMode>
-);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><AppShell /></React.StrictMode>);
