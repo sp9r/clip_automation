@@ -29,6 +29,7 @@ function AppShell() {
   const [snap, setSnap] = useState(true);
   const [status, setStatus] = useState('Loading project…');
   const [error, setError] = useState('');
+  const [mediaError, setMediaError] = useState('');
   const [draftText, setDraftText] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
@@ -68,6 +69,7 @@ function AppShell() {
     setMedia(null);
     setSelected('');
     setError('');
+    setMediaError('');
   };
 
   useEffect(() => {
@@ -88,6 +90,7 @@ function AppShell() {
       .then(result => {
         setProject(result.project);
         setMedia(result.media_url);
+        setMediaError('');
         setSelected(result.project.captions[0]?.id || '');
         setDraftText(result.project.captions[0]?.display_text || '');
         setPlayhead(0);
@@ -207,6 +210,7 @@ function AppShell() {
       const end = Math.min(duration, start + 30);
       const result = await api.render(run, start, end);
       setMedia(result.media_url);
+      setMediaError('');
       setStatus(`Preview ready · revision ${result.revision}`);
     } catch (exception) {
       setError((exception as Error).message);
@@ -222,6 +226,7 @@ function AppShell() {
     try {
       const result = await api.export(run, project.revision);
       setMedia(result.media_url);
+      setMediaError('');
       setStatus(`Export ready · revision ${result.revision}`);
     } catch (exception) {
       setError((exception as Error).message);
@@ -243,6 +248,7 @@ function AppShell() {
         const loaded = await api.project(run);
         setProject(loaded.project);
         setMedia(loaded.media_url);
+        setMediaError('');
         setSelected(loaded.project.captions[0]?.id || '');
         setStatus(`${report.caption_count} captions · ${report.word_count} words ready`);
       } else {
@@ -341,12 +347,16 @@ function AppShell() {
           <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR</div><div className="monitor-toolbar-actions"><button>Fit</button><button>100%</button><span className="timecode">{formatTime(playhead)}</span></div></div>
           <div className="monitor-stage">
             <div className="safe-frame" />
-            {media ? <video ref={videoRef} src={api.media(media)} controls onTimeUpdate={event => {
+            {media ? <video ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onError={() => {
+              setMediaError('This video cannot be decoded. Check the source media or choose another run.');
+              setStatus('Media failed to load');
+            }} onTimeUpdate={event => {
               const time = event.currentTarget.currentTime;
               setPlayhead(time);
               const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
             }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No proxy loaded</strong><small>Caption editing is available without media.</small></div>}
+            {mediaError && <div className="media-error"><strong>Media error</strong><span>{mediaError}</span></div>}
             <div className="caption-overlay">{project?.captions.find(caption => playhead >= caption.start && playhead < caption.end)?.display_text}</div>
           </div>
           <div className="transport-bar"><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, playhead - 1); }}>−1s</button><button className="play-button" onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) videoRef.current.play(); else videoRef.current.pause(); }}>▶</button><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(duration, playhead + 1); }}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
