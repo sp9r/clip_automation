@@ -233,16 +233,30 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     @app.post("/api/projects/{run_id}/render-preview")
     def render_preview(run_id: str, request: RenderRequest):
         directory, _, _, data = context(run_id)
-        if request.start < 0 or request.end <= request.start or request.end - request.start > 30:
+        # Allow a tiny representation error when JSON floats such as
+        # 34.06 - 4.06 are evaluated in Python as 30.000000000000004.
+        if request.start < 0 or request.end <= request.start or request.end - request.start > 30.000001:
             raise HTTPException(422, "preview renderは0秒以上、最大30秒の範囲で指定してください。")
         media_name = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
         if not media_name:
             raise HTTPException(409, "render元のproxyまたは完成動画がありません。")
         export_project = dict(data)
-        export_project["captions"] = [
-            {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption.get("template_id", "")}
-            for caption in data["captions"]
-        ]
+        preview_duration = request.end - request.start
+        export_project["captions"] = []
+        for caption in data["captions"]:
+            caption_start = max(0.0, float(caption["start"]) - request.start)
+            caption_end = min(preview_duration, float(caption["end"]) - request.start)
+            if caption_end <= caption_start:
+                continue
+            export_project["captions"].append(
+                {
+                    "id": caption["id"],
+                    "start": round(caption_start, 3),
+                    "end": round(caption_end, 3),
+                    "text": caption["display_text"],
+                    "template_id": caption.get("template_id", ""),
+                }
+            )
         ass_path = directory / "captions.editor.ass"
         partial = directory / "editor_preview.partial.mp4"
         output = directory / "editor_preview.mp4"

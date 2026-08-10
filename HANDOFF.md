@@ -949,3 +949,15 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - これらの未追跡ファイルは既存の作業成果として、今回の確認ではステージ・削除していない。
 - `git remote -v` の出力は空。現在はgalleria内のローカルGit管理のみで、push先は未設定。
 
+
+## 2026-08-10 実動画E2E検証とPreview同期修正
+
+- 検証素材: `data/runs/20260806_204906/preview_proxy.mp4`（ノートPC側の`C:\Users\谷本真幸\Downloads\preview_proxy.mp4`と同一サイズ39,557,572 bytes）。
+- 実ブラウザでrun選択→Prepareを実行し、38字幕・517語のtimeline-ready化を確認。動画はduration 107.9秒、readyState 4、decode errorなし。
+- Preview（非ゼロ開始位置）で発生した30秒境界の浮動小数点誤差を修正。UI側の丸め・0.001秒マージンとAPI側の微小誤差許容を追加。
+- Preview字幕の時間基準を切り出し開始位置から再計算するよう修正。frontendに`mediaOffset`を追加し、Preview中のplayhead・字幕overlay・シークを元タイムライン時刻に同期。
+- 1280x720で動画の固有サイズがMonitorを押し広げ、transport barがtimelineの下へ隠れる問題を発見。`.monitor-panel`に`min-height:0; overflow:hidden`を追加し、再生・±1秒ボタンが表示されることを確認。
+- 修正後の実ブラウザ検証: Preview ready、Preview動画30秒・decode errorなし、+1秒で動画相対時刻と元タイムライン時刻が一致、再生で字幕overlayが追従、Export ready、Export動画107.9秒・decode errorなし。
+- UIのUndo/Redoを39字幕→38→39→38で確認。テスト用Splitは最終Undoし、APIプロジェクトはrevision 6・字幕38件へ復元。
+- Browser consoleのerror/warningは0件。APIの最終取得でもrevision 6・captions 38を確認。
+

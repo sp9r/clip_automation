@@ -26,6 +26,7 @@ function AppShell() {
   const [run, setRun] = useState('');
   const [project, setProject] = useState<Project | null>(null);
   const [media, setMedia] = useState<string | null>(null);
+  const [mediaOffset, setMediaOffset] = useState(0);
   const [selected, setSelected] = useState('');
   const [playhead, setPlayhead] = useState(0);
   const [zoom, setZoom] = useState(80);
@@ -89,6 +90,7 @@ function AppShell() {
     setRun(nextRun);
     setProject(null);
     setMedia(null);
+    setMediaOffset(0);
     setSelected('');
     setError('');
     setMediaError('');
@@ -121,6 +123,7 @@ function AppShell() {
       .then(result => {
         setProject(result.project);
         setMedia(result.media_url);
+        setMediaOffset(0);
         setMediaError('');
         setSelected(result.project.captions[0]?.id || '');
         setDraftText(result.project.captions[0]?.display_text || '');
@@ -201,15 +204,15 @@ function AppShell() {
       ? mediaDuration
       : null;
     const maxTime = usableMediaDuration !== null
-      ? Math.min(duration, usableMediaDuration)
+      ? Math.min(duration, mediaOffset + usableMediaDuration)
       : duration;
-    const nextTime = clamp(requestedTime, 0, maxTime);
+    const nextTime = clamp(requestedTime, mediaOffset, maxTime);
     setPlayhead(nextTime);
-    if (videoRef.current) videoRef.current.currentTime = nextTime;
+    if (videoRef.current) videoRef.current.currentTime = Math.max(0, nextTime - mediaOffset);
   };
 
   const nudgeVideo = (delta: number) => {
-    const currentTime = videoRef.current?.currentTime ?? playhead;
+    const currentTime = mediaOffset + (videoRef.current?.currentTime ?? Math.max(0, playhead - mediaOffset));
     seekVideo(currentTime + delta);
   };
 
@@ -291,10 +294,16 @@ function AppShell() {
     setStatus('Rendering 30-second preview…');
     setError('');
     try {
-      const start = selectedCaption?.start ?? playhead;
-      const end = Math.min(duration, start + 30);
+      // Keep the requested window strictly below the API's 30-second limit.
+      // Without the small margin, binary floating-point rounding can turn
+      // `start + 30` into 30.000000000000004 on the server.
+      const rawStart = selectedCaption?.start ?? playhead;
+      const start = Number(rawStart.toFixed(3));
+      const end = Number(Math.min(duration, start + 30 - 0.001).toFixed(3));
       const result = await api.render(run, start, end);
+      setMediaOffset(start);
       setMedia(result.media_url);
+      setPlayhead(start);
       setMediaError('');
       setStatus(`Preview ready · revision ${result.revision}`);
     } catch (exception) {
@@ -310,7 +319,9 @@ function AppShell() {
     setError('');
     try {
       const result = await api.export(run, project.revision);
+      setMediaOffset(0);
       setMedia(result.media_url);
+      setPlayhead(0);
       setMediaError('');
       setStatus(`Export ready · revision ${result.revision}`);
     } catch (exception) {
@@ -333,6 +344,7 @@ function AppShell() {
         const loaded = await api.project(run);
         setProject(loaded.project);
         setMedia(loaded.media_url);
+        setMediaOffset(0);
         setMediaError('');
         setSelected(loaded.project.captions[0]?.id || '');
         setStatus(`${report.caption_count} captions · ${report.word_count} words ready`);
@@ -481,7 +493,7 @@ function AppShell() {
               setMediaError('This video cannot be decoded. Check the source media or choose another run.');
               setStatus('Media failed to load');
             }} onTimeUpdate={event => {
-              const time = event.currentTarget.currentTime;
+              const time = mediaOffset + event.currentTarget.currentTime;
               setPlayhead(time);
               const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
