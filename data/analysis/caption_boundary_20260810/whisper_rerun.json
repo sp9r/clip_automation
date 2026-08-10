@@ -1,0 +1,3392 @@
+[
+  {
+    "start": 0.02,
+    "end": 2.42,
+    "text": "俺もうさ全然100超えてるかと思って",
+    "words": [
+      {
+        "start": 0.02,
+        "end": 0.44,
+        "word": "俺",
+        "probability": 0.69970703125
+      },
+      {
+        "start": 0.44,
+        "end": 0.58,
+        "word": "もう",
+        "probability": 0.49365234375
+      },
+      {
+        "start": 0.58,
+        "end": 0.7,
+        "word": "さ",
+        "probability": 0.91259765625
+      },
+      {
+        "start": 0.7,
+        "end": 0.86,
+        "word": "全",
+        "probability": 0.875
+      },
+      {
+        "start": 0.86,
+        "end": 1.1,
+        "word": "然",
+        "probability": 0.998046875
+      },
+      {
+        "start": 1.1,
+        "end": 1.28,
+        "word": "100",
+        "probability": 0.994140625
+      },
+      {
+        "start": 1.28,
+        "end": 1.7,
+        "word": "超",
+        "probability": 0.9765625
+      },
+      {
+        "start": 1.7,
+        "end": 1.92,
+        "word": "えて",
+        "probability": 1.0
+      },
+      {
+        "start": 1.92,
+        "end": 1.98,
+        "word": "る",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 1.98,
+        "end": 2.06,
+        "word": "か",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 2.06,
+        "end": 2.24,
+        "word": "と思",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 2.24,
+        "end": 2.42,
+        "word": "って",
+        "probability": 0.9970703125
+      }
+    ]
+  },
+  {
+    "start": 2.9,
+    "end": 4.9,
+    "text": "参加力送ってくんじゃねーぞ",
+    "words": [
+      {
+        "start": 2.9,
+        "end": 3.26,
+        "word": "参",
+        "probability": 0.768798828125
+      },
+      {
+        "start": 3.26,
+        "end": 3.42,
+        "word": "加",
+        "probability": 1.0
+      },
+      {
+        "start": 3.42,
+        "end": 3.56,
+        "word": "力",
+        "probability": 0.60546875
+      },
+      {
+        "start": 3.56,
+        "end": 3.78,
+        "word": "送",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 3.78,
+        "end": 4.02,
+        "word": "って",
+        "probability": 1.0
+      },
+      {
+        "start": 4.02,
+        "end": 4.14,
+        "word": "く",
+        "probability": 0.98876953125
+      },
+      {
+        "start": 4.14,
+        "end": 4.28,
+        "word": "ん",
+        "probability": 0.998046875
+      },
+      {
+        "start": 4.28,
+        "end": 4.4,
+        "word": "じゃ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 4.4,
+        "end": 4.56,
+        "word": "ね",
+        "probability": 0.98828125
+      },
+      {
+        "start": 4.56,
+        "end": 4.68,
+        "word": "ー",
+        "probability": 0.81005859375
+      },
+      {
+        "start": 4.68,
+        "end": 4.9,
+        "word": "ぞ",
+        "probability": 0.9990234375
+      }
+    ]
+  },
+  {
+    "start": 4.9,
+    "end": 5.74,
+    "text": "ガレー",
+    "words": [
+      {
+        "start": 4.9,
+        "end": 5.14,
+        "word": "ガ",
+        "probability": 0.81884765625
+      },
+      {
+        "start": 5.14,
+        "end": 5.28,
+        "word": "レ",
+        "probability": 0.449462890625
+      },
+      {
+        "start": 5.28,
+        "end": 5.74,
+        "word": "ー",
+        "probability": 0.9052734375
+      }
+    ]
+  },
+  {
+    "start": 5.74,
+    "end": 9.06,
+    "text": "精霊さもう200種類くらいいるかなと思ったらさ",
+    "words": [
+      {
+        "start": 5.74,
+        "end": 6.06,
+        "word": "精",
+        "probability": 0.88037109375
+      },
+      {
+        "start": 6.06,
+        "end": 6.34,
+        "word": "霊",
+        "probability": 1.0
+      },
+      {
+        "start": 6.34,
+        "end": 6.54,
+        "word": "さ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 6.54,
+        "end": 7.16,
+        "word": "もう",
+        "probability": 0.431884765625
+      },
+      {
+        "start": 7.16,
+        "end": 7.54,
+        "word": "200",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 7.54,
+        "end": 7.84,
+        "word": "種",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 7.84,
+        "end": 8.0,
+        "word": "類",
+        "probability": 1.0
+      },
+      {
+        "start": 8.0,
+        "end": 8.08,
+        "word": "く",
+        "probability": 0.9853515625
+      },
+      {
+        "start": 8.08,
+        "end": 8.16,
+        "word": "ら",
+        "probability": 0.98876953125
+      },
+      {
+        "start": 8.16,
+        "end": 8.22,
+        "word": "いい",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 8.22,
+        "end": 8.32,
+        "word": "る",
+        "probability": 1.0
+      },
+      {
+        "start": 8.32,
+        "end": 8.42,
+        "word": "かな",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 8.42,
+        "end": 8.64,
+        "word": "と思",
+        "probability": 0.92822265625
+      },
+      {
+        "start": 8.64,
+        "end": 8.82,
+        "word": "った",
+        "probability": 1.0
+      },
+      {
+        "start": 8.82,
+        "end": 8.94,
+        "word": "ら",
+        "probability": 1.0
+      },
+      {
+        "start": 8.94,
+        "end": 9.06,
+        "word": "さ",
+        "probability": 0.9951171875
+      }
+    ]
+  },
+  {
+    "start": 9.06,
+    "end": 10.86,
+    "text": "まだ100いないんだよ多分",
+    "words": [
+      {
+        "start": 9.06,
+        "end": 9.5,
+        "word": "まだ",
+        "probability": 0.998046875
+      },
+      {
+        "start": 9.5,
+        "end": 9.8,
+        "word": "100",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 9.8,
+        "end": 10.18,
+        "word": "い",
+        "probability": 1.0
+      },
+      {
+        "start": 10.18,
+        "end": 10.36,
+        "word": "ない",
+        "probability": 1.0
+      },
+      {
+        "start": 10.36,
+        "end": 10.5,
+        "word": "んだ",
+        "probability": 1.0
+      },
+      {
+        "start": 10.5,
+        "end": 10.6,
+        "word": "よ",
+        "probability": 1.0
+      },
+      {
+        "start": 10.6,
+        "end": 10.72,
+        "word": "多",
+        "probability": 0.9130859375
+      },
+      {
+        "start": 10.72,
+        "end": 10.86,
+        "word": "分",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 10.86,
+    "end": 11.94,
+    "text": "100いないか",
+    "words": [
+      {
+        "start": 10.86,
+        "end": 11.28,
+        "word": "100",
+        "probability": 0.472412109375
+      },
+      {
+        "start": 11.28,
+        "end": 11.54,
+        "word": "い",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 11.54,
+        "end": 11.78,
+        "word": "ない",
+        "probability": 1.0
+      },
+      {
+        "start": 11.78,
+        "end": 11.94,
+        "word": "か",
+        "probability": 0.54150390625
+      }
+    ]
+  },
+  {
+    "start": 11.94,
+    "end": 13.66,
+    "text": "だるいじゃん集めんの",
+    "words": [
+      {
+        "start": 11.94,
+        "end": 12.32,
+        "word": "だ",
+        "probability": 0.9765625
+      },
+      {
+        "start": 12.32,
+        "end": 12.46,
+        "word": "る",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 12.46,
+        "end": 12.58,
+        "word": "い",
+        "probability": 1.0
+      },
+      {
+        "start": 12.58,
+        "end": 12.7,
+        "word": "じゃ",
+        "probability": 1.0
+      },
+      {
+        "start": 12.7,
+        "end": 12.8,
+        "word": "ん",
+        "probability": 1.0
+      },
+      {
+        "start": 12.8,
+        "end": 13.24,
+        "word": "集",
+        "probability": 0.99267578125
+      },
+      {
+        "start": 13.24,
+        "end": 13.54,
+        "word": "め",
+        "probability": 1.0
+      },
+      {
+        "start": 13.54,
+        "end": 13.54,
+        "word": "ん",
+        "probability": 0.966796875
+      },
+      {
+        "start": 13.54,
+        "end": 13.66,
+        "word": "の",
+        "probability": 0.99951171875
+      }
+    ]
+  },
+  {
+    "start": 13.66,
+    "end": 15.22,
+    "text": "えじゃあ全部集めんのみたいな",
+    "words": [
+      {
+        "start": 13.66,
+        "end": 13.78,
+        "word": "え",
+        "probability": 0.732421875
+      },
+      {
+        "start": 13.78,
+        "end": 14.02,
+        "word": "じゃあ",
+        "probability": 0.7666015625
+      },
+      {
+        "start": 14.02,
+        "end": 14.4,
+        "word": "全部",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 14.4,
+        "end": 14.62,
+        "word": "集",
+        "probability": 1.0
+      },
+      {
+        "start": 14.62,
+        "end": 14.88,
+        "word": "め",
+        "probability": 1.0
+      },
+      {
+        "start": 14.88,
+        "end": 14.88,
+        "word": "ん",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 14.88,
+        "end": 14.96,
+        "word": "の",
+        "probability": 1.0
+      },
+      {
+        "start": 14.96,
+        "end": 15.1,
+        "word": "みたい",
+        "probability": 0.9892578125
+      },
+      {
+        "start": 15.1,
+        "end": 15.22,
+        "word": "な",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 15.22,
+    "end": 18.02,
+    "text": "今いるやつ全部集めないとダメなんみたいな",
+    "words": [
+      {
+        "start": 15.22,
+        "end": 15.76,
+        "word": "今",
+        "probability": 0.998046875
+      },
+      {
+        "start": 15.76,
+        "end": 15.98,
+        "word": "いる",
+        "probability": 1.0
+      },
+      {
+        "start": 15.98,
+        "end": 16.18,
+        "word": "や",
+        "probability": 0.98388671875
+      },
+      {
+        "start": 16.18,
+        "end": 16.22,
+        "word": "つ",
+        "probability": 1.0
+      },
+      {
+        "start": 16.22,
+        "end": 16.5,
+        "word": "全部",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 16.5,
+        "end": 16.82,
+        "word": "集",
+        "probability": 1.0
+      },
+      {
+        "start": 16.82,
+        "end": 17.06,
+        "word": "め",
+        "probability": 1.0
+      },
+      {
+        "start": 17.06,
+        "end": 17.14,
+        "word": "ない",
+        "probability": 1.0
+      },
+      {
+        "start": 17.14,
+        "end": 17.26,
+        "word": "と",
+        "probability": 1.0
+      },
+      {
+        "start": 17.26,
+        "end": 17.36,
+        "word": "ダ",
+        "probability": 0.94189453125
+      },
+      {
+        "start": 17.36,
+        "end": 17.44,
+        "word": "メ",
+        "probability": 1.0
+      },
+      {
+        "start": 17.44,
+        "end": 17.6,
+        "word": "なん",
+        "probability": 0.70263671875
+      },
+      {
+        "start": 17.6,
+        "end": 17.84,
+        "word": "みたい",
+        "probability": 0.97705078125
+      },
+      {
+        "start": 17.84,
+        "end": 18.02,
+        "word": "な",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 18.02,
+    "end": 20.1,
+    "text": "それが嫌になっちゃって無理",
+    "words": [
+      {
+        "start": 18.02,
+        "end": 18.38,
+        "word": "それ",
+        "probability": 0.9892578125
+      },
+      {
+        "start": 18.38,
+        "end": 18.56,
+        "word": "が",
+        "probability": 1.0
+      },
+      {
+        "start": 18.56,
+        "end": 18.9,
+        "word": "嫌",
+        "probability": 0.999755859375
+      },
+      {
+        "start": 18.9,
+        "end": 19.0,
+        "word": "にな",
+        "probability": 1.0
+      },
+      {
+        "start": 19.0,
+        "end": 19.24,
+        "word": "っちゃ",
+        "probability": 1.0
+      },
+      {
+        "start": 19.24,
+        "end": 19.4,
+        "word": "って",
+        "probability": 0.583984375
+      },
+      {
+        "start": 19.4,
+        "end": 19.82,
+        "word": "無",
+        "probability": 0.98095703125
+      },
+      {
+        "start": 19.82,
+        "end": 20.1,
+        "word": "理",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 20.1,
+    "end": 21.64,
+    "text": "精霊集めは断念",
+    "words": [
+      {
+        "start": 20.1,
+        "end": 20.52,
+        "word": "精",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 20.52,
+        "end": 20.78,
+        "word": "霊",
+        "probability": 1.0
+      },
+      {
+        "start": 20.78,
+        "end": 20.92,
+        "word": "集",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 20.92,
+        "end": 21.14,
+        "word": "め",
+        "probability": 1.0
+      },
+      {
+        "start": 21.14,
+        "end": 21.24,
+        "word": "は",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 21.24,
+        "end": 21.48,
+        "word": "断",
+        "probability": 0.97265625
+      },
+      {
+        "start": 21.48,
+        "end": 21.64,
+        "word": "念",
+        "probability": 0.998046875
+      }
+    ]
+  },
+  {
+    "start": 21.64,
+    "end": 24.64,
+    "text": "リアルさんスーパーチャット5000円あるよ",
+    "words": [
+      {
+        "start": 21.64,
+        "end": 22.0,
+        "word": "リ",
+        "probability": 0.74169921875
+      },
+      {
+        "start": 22.0,
+        "end": 22.04,
+        "word": "ア",
+        "probability": 0.99609375
+      },
+      {
+        "start": 22.04,
+        "end": 22.18,
+        "word": "ル",
+        "probability": 0.40234375
+      },
+      {
+        "start": 22.18,
+        "end": 22.3,
+        "word": "さん",
+        "probability": 0.99365234375
+      },
+      {
+        "start": 22.3,
+        "end": 22.46,
+        "word": "ス",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 22.46,
+        "end": 22.64,
+        "word": "ーパ",
+        "probability": 1.0
+      },
+      {
+        "start": 22.64,
+        "end": 22.82,
+        "word": "ーチ",
+        "probability": 0.788330078125
+      },
+      {
+        "start": 22.82,
+        "end": 22.84,
+        "word": "ャ",
+        "probability": 0.9931640625
+      },
+      {
+        "start": 22.84,
+        "end": 22.92,
+        "word": "ット",
+        "probability": 1.0
+      },
+      {
+        "start": 22.92,
+        "end": 23.46,
+        "word": "5000",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 23.46,
+        "end": 24.0,
+        "word": "円",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 24.0,
+        "end": 24.52,
+        "word": "ある",
+        "probability": 0.4794921875
+      },
+      {
+        "start": 24.52,
+        "end": 24.64,
+        "word": "よ",
+        "probability": 0.87548828125
+      }
+    ]
+  },
+  {
+    "start": 24.64,
+    "end": 25.66,
+    "text": "参加型してほしい",
+    "words": [
+      {
+        "start": 24.64,
+        "end": 24.96,
+        "word": "参",
+        "probability": 0.98876953125
+      },
+      {
+        "start": 24.96,
+        "end": 25.1,
+        "word": "加",
+        "probability": 1.0
+      },
+      {
+        "start": 25.1,
+        "end": 25.28,
+        "word": "型",
+        "probability": 0.916015625
+      },
+      {
+        "start": 25.28,
+        "end": 25.42,
+        "word": "して",
+        "probability": 0.9677734375
+      },
+      {
+        "start": 25.42,
+        "end": 25.52,
+        "word": "ほ",
+        "probability": 0.994140625
+      },
+      {
+        "start": 25.52,
+        "end": 25.66,
+        "word": "しい",
+        "probability": 0.9990234375
+      }
+    ]
+  },
+  {
+    "start": 25.66,
+    "end": 27.88,
+    "text": "参加型まあ参加型すんなら",
+    "words": [
+      {
+        "start": 25.66,
+        "end": 26.06,
+        "word": "参",
+        "probability": 0.996337890625
+      },
+      {
+        "start": 26.06,
+        "end": 26.26,
+        "word": "加",
+        "probability": 1.0
+      },
+      {
+        "start": 26.26,
+        "end": 26.48,
+        "word": "型",
+        "probability": 1.0
+      },
+      {
+        "start": 26.48,
+        "end": 26.64,
+        "word": "まあ",
+        "probability": 0.431396484375
+      },
+      {
+        "start": 26.64,
+        "end": 26.96,
+        "word": "参",
+        "probability": 1.0
+      },
+      {
+        "start": 26.96,
+        "end": 27.08,
+        "word": "加",
+        "probability": 1.0
+      },
+      {
+        "start": 27.08,
+        "end": 27.26,
+        "word": "型",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 27.26,
+        "end": 27.42,
+        "word": "す",
+        "probability": 0.95751953125
+      },
+      {
+        "start": 27.42,
+        "end": 27.7,
+        "word": "んな",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 27.7,
+        "end": 27.88,
+        "word": "ら",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 27.88,
+    "end": 30.58,
+    "text": "皆様から参加料の精霊もらえますけどね",
+    "words": [
+      {
+        "start": 27.88,
+        "end": 28.06,
+        "word": "皆",
+        "probability": 0.1337890625
+      },
+      {
+        "start": 28.06,
+        "end": 28.34,
+        "word": "様",
+        "probability": 0.953125
+      },
+      {
+        "start": 28.34,
+        "end": 28.56,
+        "word": "から",
+        "probability": 0.966796875
+      },
+      {
+        "start": 28.56,
+        "end": 28.94,
+        "word": "参",
+        "probability": 0.97021484375
+      },
+      {
+        "start": 28.94,
+        "end": 29.02,
+        "word": "加",
+        "probability": 1.0
+      },
+      {
+        "start": 29.02,
+        "end": 29.24,
+        "word": "料",
+        "probability": 0.9794921875
+      },
+      {
+        "start": 29.24,
+        "end": 29.38,
+        "word": "の",
+        "probability": 0.9951171875
+      },
+      {
+        "start": 29.38,
+        "end": 29.56,
+        "word": "精",
+        "probability": 0.537109375
+      },
+      {
+        "start": 29.56,
+        "end": 29.78,
+        "word": "霊",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 29.78,
+        "end": 29.88,
+        "word": "も",
+        "probability": 0.96533203125
+      },
+      {
+        "start": 29.88,
+        "end": 30.06,
+        "word": "ら",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 30.06,
+        "end": 30.06,
+        "word": "え",
+        "probability": 0.71337890625
+      },
+      {
+        "start": 30.06,
+        "end": 30.26,
+        "word": "ます",
+        "probability": 0.998046875
+      },
+      {
+        "start": 30.26,
+        "end": 30.44,
+        "word": "けど",
+        "probability": 0.99609375
+      },
+      {
+        "start": 30.44,
+        "end": 30.58,
+        "word": "ね",
+        "probability": 0.9853515625
+      }
+    ]
+  },
+  {
+    "start": 30.58,
+    "end": 32.32,
+    "text": "当然もらえますけどね",
+    "words": [
+      {
+        "start": 30.58,
+        "end": 30.98,
+        "word": "当然",
+        "probability": 0.73681640625
+      },
+      {
+        "start": 30.98,
+        "end": 31.64,
+        "word": "も",
+        "probability": 0.98828125
+      },
+      {
+        "start": 31.64,
+        "end": 31.78,
+        "word": "ら",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 31.78,
+        "end": 31.86,
+        "word": "え",
+        "probability": 0.96484375
+      },
+      {
+        "start": 31.86,
+        "end": 32.02,
+        "word": "ます",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 32.02,
+        "end": 32.2,
+        "word": "けど",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 32.2,
+        "end": 32.32,
+        "word": "ね",
+        "probability": 0.703125
+      }
+    ]
+  },
+  {
+    "start": 32.32,
+    "end": 35.0,
+    "text": "なんで○○くんのことフォローしたんですか",
+    "words": [
+      {
+        "start": 32.32,
+        "end": 32.64,
+        "word": "なん",
+        "probability": 0.88671875
+      },
+      {
+        "start": 32.64,
+        "end": 32.92,
+        "word": "で",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 32.92,
+        "end": 33.18,
+        "word": "○",
+        "probability": 0.89794921875
+      },
+      {
+        "start": 33.18,
+        "end": 33.46,
+        "word": "○",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 33.46,
+        "end": 33.54,
+        "word": "く",
+        "probability": 0.300537109375
+      },
+      {
+        "start": 33.54,
+        "end": 33.72,
+        "word": "ん",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 33.72,
+        "end": 33.82,
+        "word": "の",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 33.82,
+        "end": 34.0,
+        "word": "こと",
+        "probability": 0.99365234375
+      },
+      {
+        "start": 34.0,
+        "end": 34.16,
+        "word": "フ",
+        "probability": 0.998046875
+      },
+      {
+        "start": 34.16,
+        "end": 34.24,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 34.24,
+        "end": 34.32,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 34.32,
+        "end": 34.36,
+        "word": "ー",
+        "probability": 0.998046875
+      },
+      {
+        "start": 34.36,
+        "end": 34.56,
+        "word": "した",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 34.56,
+        "end": 34.76,
+        "word": "んです",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 34.76,
+        "end": 35.0,
+        "word": "か",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 35.0,
+    "end": 36.08,
+    "text": "フォロバしたんですか",
+    "words": [
+      {
+        "start": 35.0,
+        "end": 35.2,
+        "word": "フ",
+        "probability": 0.363037109375
+      },
+      {
+        "start": 35.2,
+        "end": 35.28,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 35.28,
+        "end": 35.32,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 35.32,
+        "end": 35.42,
+        "word": "バ",
+        "probability": 0.98388671875
+      },
+      {
+        "start": 35.42,
+        "end": 35.62,
+        "word": "した",
+        "probability": 0.9912109375
+      },
+      {
+        "start": 35.62,
+        "end": 35.82,
+        "word": "んです",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 35.82,
+        "end": 36.08,
+        "word": "か",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 36.08,
+    "end": 38.82,
+    "text": "別に私が誰をフォロバしたって",
+    "words": [
+      {
+        "start": 36.08,
+        "end": 36.6,
+        "word": "別",
+        "probability": 0.97802734375
+      },
+      {
+        "start": 36.6,
+        "end": 36.94,
+        "word": "に",
+        "probability": 1.0
+      },
+      {
+        "start": 36.94,
+        "end": 37.26,
+        "word": "私",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 37.26,
+        "end": 37.7,
+        "word": "が",
+        "probability": 1.0
+      },
+      {
+        "start": 37.7,
+        "end": 37.92,
+        "word": "誰",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 37.92,
+        "end": 38.12,
+        "word": "を",
+        "probability": 1.0
+      },
+      {
+        "start": 38.12,
+        "end": 38.24,
+        "word": "フ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 38.24,
+        "end": 38.28,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 38.28,
+        "end": 38.32,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 38.32,
+        "end": 38.42,
+        "word": "バ",
+        "probability": 0.97802734375
+      },
+      {
+        "start": 38.42,
+        "end": 38.62,
+        "word": "した",
+        "probability": 1.0
+      },
+      {
+        "start": 38.62,
+        "end": 38.82,
+        "word": "って",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 38.82,
+    "end": 39.48,
+    "text": "いいだろ",
+    "words": [
+      {
+        "start": 38.82,
+        "end": 39.28,
+        "word": "いい",
+        "probability": 0.99560546875
+      },
+      {
+        "start": 39.28,
+        "end": 39.42,
+        "word": "だ",
+        "probability": 1.0
+      },
+      {
+        "start": 39.42,
+        "end": 39.48,
+        "word": "ろ",
+        "probability": 0.97607421875
+      }
+    ]
+  },
+  {
+    "start": 39.48,
+    "end": 41.56,
+    "text": "なんでお前らに文句言わなきゃいけねえんだ",
+    "words": [
+      {
+        "start": 39.48,
+        "end": 39.86,
+        "word": "なん",
+        "probability": 0.96484375
+      },
+      {
+        "start": 39.86,
+        "end": 40.12,
+        "word": "で",
+        "probability": 1.0
+      },
+      {
+        "start": 40.12,
+        "end": 40.22,
+        "word": "お",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 40.22,
+        "end": 40.34,
+        "word": "前",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 40.34,
+        "end": 40.48,
+        "word": "ら",
+        "probability": 1.0
+      },
+      {
+        "start": 40.48,
+        "end": 40.58,
+        "word": "に",
+        "probability": 1.0
+      },
+      {
+        "start": 40.58,
+        "end": 40.68,
+        "word": "文",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 40.68,
+        "end": 40.82,
+        "word": "句",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 40.82,
+        "end": 40.94,
+        "word": "言",
+        "probability": 0.43212890625
+      },
+      {
+        "start": 40.94,
+        "end": 41.0,
+        "word": "わ",
+        "probability": 1.0
+      },
+      {
+        "start": 41.0,
+        "end": 41.06,
+        "word": "な",
+        "probability": 0.98828125
+      },
+      {
+        "start": 41.06,
+        "end": 41.14,
+        "word": "き",
+        "probability": 1.0
+      },
+      {
+        "start": 41.14,
+        "end": 41.18,
+        "word": "ゃ",
+        "probability": 1.0
+      },
+      {
+        "start": 41.18,
+        "end": 41.26,
+        "word": "い",
+        "probability": 1.0
+      },
+      {
+        "start": 41.26,
+        "end": 41.26,
+        "word": "け",
+        "probability": 1.0
+      },
+      {
+        "start": 41.26,
+        "end": 41.38,
+        "word": "ね",
+        "probability": 0.9423828125
+      },
+      {
+        "start": 41.38,
+        "end": 41.42,
+        "word": "え",
+        "probability": 0.9423828125
+      },
+      {
+        "start": 41.42,
+        "end": 41.56,
+        "word": "んだ",
+        "probability": 0.99951171875
+      }
+    ]
+  },
+  {
+    "start": 42.74,
+    "end": 44.82,
+    "text": "私がとあるリスナーを",
+    "words": [
+      {
+        "start": 42.74,
+        "end": 43.1,
+        "word": "私",
+        "probability": 0.4521484375
+      },
+      {
+        "start": 43.1,
+        "end": 43.46,
+        "word": "が",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 43.46,
+        "end": 43.98,
+        "word": "と",
+        "probability": 0.98046875
+      },
+      {
+        "start": 43.98,
+        "end": 44.22,
+        "word": "ある",
+        "probability": 0.9931640625
+      },
+      {
+        "start": 44.22,
+        "end": 44.44,
+        "word": "リ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 44.44,
+        "end": 44.52,
+        "word": "ス",
+        "probability": 1.0
+      },
+      {
+        "start": 44.52,
+        "end": 44.58,
+        "word": "ナ",
+        "probability": 1.0
+      },
+      {
+        "start": 44.58,
+        "end": 44.72,
+        "word": "ー",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 44.72,
+        "end": 44.82,
+        "word": "を",
+        "probability": 0.99853515625
+      }
+    ]
+  },
+  {
+    "start": 44.82,
+    "end": 46.9,
+    "text": "Xフォローバックしたら",
+    "words": [
+      {
+        "start": 44.82,
+        "end": 45.2,
+        "word": "X",
+        "probability": 0.8505859375
+      },
+      {
+        "start": 45.2,
+        "end": 45.64,
+        "word": "フ",
+        "probability": 0.364013671875
+      },
+      {
+        "start": 45.64,
+        "end": 46.02,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 46.02,
+        "end": 46.1,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 46.1,
+        "end": 46.34,
+        "word": "ーバ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 46.34,
+        "end": 46.52,
+        "word": "ック",
+        "probability": 0.98779296875
+      },
+      {
+        "start": 46.52,
+        "end": 46.72,
+        "word": "した",
+        "probability": 1.0
+      },
+      {
+        "start": 46.72,
+        "end": 46.9,
+        "word": "ら",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 46.9,
+    "end": 47.94,
+    "text": "ふざけるなー",
+    "words": [
+      {
+        "start": 46.9,
+        "end": 47.28,
+        "word": "ふ",
+        "probability": 0.998046875
+      },
+      {
+        "start": 47.28,
+        "end": 47.4,
+        "word": "ざ",
+        "probability": 1.0
+      },
+      {
+        "start": 47.4,
+        "end": 47.64,
+        "word": "ける",
+        "probability": 0.99169921875
+      },
+      {
+        "start": 47.64,
+        "end": 47.78,
+        "word": "な",
+        "probability": 0.8095703125
+      },
+      {
+        "start": 47.78,
+        "end": 47.94,
+        "word": "ー",
+        "probability": 0.381103515625
+      }
+    ]
+  },
+  {
+    "start": 47.94,
+    "end": 49.82,
+    "text": "なんでそいつだけフォロバするんだ",
+    "words": [
+      {
+        "start": 47.94,
+        "end": 48.46,
+        "word": "なん",
+        "probability": 0.98193359375
+      },
+      {
+        "start": 48.46,
+        "end": 48.72,
+        "word": "で",
+        "probability": 1.0
+      },
+      {
+        "start": 48.72,
+        "end": 48.82,
+        "word": "そ",
+        "probability": 0.99560546875
+      },
+      {
+        "start": 48.82,
+        "end": 48.98,
+        "word": "いつ",
+        "probability": 1.0
+      },
+      {
+        "start": 48.98,
+        "end": 49.16,
+        "word": "だけ",
+        "probability": 1.0
+      },
+      {
+        "start": 49.16,
+        "end": 49.34,
+        "word": "フ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 49.34,
+        "end": 49.36,
+        "word": "ォ",
+        "probability": 0.999755859375
+      },
+      {
+        "start": 49.36,
+        "end": 49.38,
+        "word": "ロ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 49.38,
+        "end": 49.48,
+        "word": "バ",
+        "probability": 0.96044921875
+      },
+      {
+        "start": 49.48,
+        "end": 49.64,
+        "word": "する",
+        "probability": 0.8623046875
+      },
+      {
+        "start": 49.64,
+        "end": 49.82,
+        "word": "んだ",
+        "probability": 0.5849609375
+      }
+    ]
+  },
+  {
+    "start": 49.82,
+    "end": 51.82,
+    "text": "みたいなね怒ってるガキが",
+    "words": [
+      {
+        "start": 49.82,
+        "end": 50.24,
+        "word": "みたい",
+        "probability": 0.98583984375
+      },
+      {
+        "start": 50.24,
+        "end": 50.42,
+        "word": "な",
+        "probability": 1.0
+      },
+      {
+        "start": 50.42,
+        "end": 50.58,
+        "word": "ね",
+        "probability": 0.97705078125
+      },
+      {
+        "start": 50.58,
+        "end": 51.06,
+        "word": "怒",
+        "probability": 0.994873046875
+      },
+      {
+        "start": 51.06,
+        "end": 51.3,
+        "word": "ってる",
+        "probability": 0.990234375
+      },
+      {
+        "start": 51.3,
+        "end": 51.46,
+        "word": "ガ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 51.46,
+        "end": 51.62,
+        "word": "キ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 51.62,
+        "end": 51.82,
+        "word": "が",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 51.82,
+    "end": 53.46,
+    "text": "ワンサカワンサカ湧いてて",
+    "words": [
+      {
+        "start": 51.82,
+        "end": 52.1,
+        "word": "ワ",
+        "probability": 0.771484375
+      },
+      {
+        "start": 52.1,
+        "end": 52.26,
+        "word": "ン",
+        "probability": 0.99072265625
+      },
+      {
+        "start": 52.26,
+        "end": 52.38,
+        "word": "サ",
+        "probability": 0.8759765625
+      },
+      {
+        "start": 52.38,
+        "end": 52.5,
+        "word": "カ",
+        "probability": 0.53271484375
+      },
+      {
+        "start": 52.5,
+        "end": 52.72,
+        "word": "ワ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 52.72,
+        "end": 52.76,
+        "word": "ン",
+        "probability": 1.0
+      },
+      {
+        "start": 52.76,
+        "end": 52.9,
+        "word": "サ",
+        "probability": 1.0
+      },
+      {
+        "start": 52.9,
+        "end": 52.98,
+        "word": "カ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 52.98,
+        "end": 53.16,
+        "word": "湧",
+        "probability": 0.990234375
+      },
+      {
+        "start": 53.16,
+        "end": 53.28,
+        "word": "いて",
+        "probability": 1.0
+      },
+      {
+        "start": 53.28,
+        "end": 53.46,
+        "word": "て",
+        "probability": 0.99951171875
+      }
+    ]
+  },
+  {
+    "start": 53.46,
+    "end": 56.42,
+    "text": "うるせえなって思いましたね",
+    "words": [
+      {
+        "start": 53.46,
+        "end": 53.84,
+        "word": "う",
+        "probability": 0.818359375
+      },
+      {
+        "start": 53.84,
+        "end": 54.76,
+        "word": "る",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 54.76,
+        "end": 54.86,
+        "word": "せ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 54.86,
+        "end": 55.0,
+        "word": "え",
+        "probability": 0.8681640625
+      },
+      {
+        "start": 55.0,
+        "end": 55.1,
+        "word": "な",
+        "probability": 1.0
+      },
+      {
+        "start": 55.1,
+        "end": 55.3,
+        "word": "って",
+        "probability": 1.0
+      },
+      {
+        "start": 55.3,
+        "end": 55.84,
+        "word": "思",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 55.84,
+        "end": 56.18,
+        "word": "いました",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 56.18,
+        "end": 56.42,
+        "word": "ね",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 56.42,
+    "end": 57.86,
+    "text": "誰フォローしたら",
+    "words": [
+      {
+        "start": 56.42,
+        "end": 57.1,
+        "word": "誰",
+        "probability": 0.94482421875
+      },
+      {
+        "start": 57.1,
+        "end": 57.48,
+        "word": "フ",
+        "probability": 0.99560546875
+      },
+      {
+        "start": 57.48,
+        "end": 57.58,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 57.58,
+        "end": 57.64,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 57.64,
+        "end": 57.68,
+        "word": "ー",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 57.68,
+        "end": 57.86,
+        "word": "した",
+        "probability": 0.82080078125
+      },
+      {
+        "start": 57.86,
+        "end": 57.86,
+        "word": "ら",
+        "probability": 0.1536865234375
+      }
+    ]
+  },
+  {
+    "start": 57.86,
+    "end": 59.26,
+    "text": "フォローしたっていいんですよ私が",
+    "words": [
+      {
+        "start": 57.86,
+        "end": 58.0,
+        "word": "フ",
+        "probability": 0.005435943603515625
+      },
+      {
+        "start": 58.0,
+        "end": 58.0,
+        "word": "ォ",
+        "probability": 0.9619140625
+      },
+      {
+        "start": 58.0,
+        "end": 58.0,
+        "word": "ロ",
+        "probability": 0.99658203125
+      },
+      {
+        "start": 58.0,
+        "end": 58.0,
+        "word": "ー",
+        "probability": 0.71484375
+      },
+      {
+        "start": 58.0,
+        "end": 58.0,
+        "word": "した",
+        "probability": 0.1136474609375
+      },
+      {
+        "start": 58.0,
+        "end": 58.0,
+        "word": "って",
+        "probability": 0.916015625
+      },
+      {
+        "start": 58.0,
+        "end": 58.22,
+        "word": "いい",
+        "probability": 0.8349609375
+      },
+      {
+        "start": 58.22,
+        "end": 58.38,
+        "word": "んです",
+        "probability": 0.947265625
+      },
+      {
+        "start": 58.38,
+        "end": 58.6,
+        "word": "よ",
+        "probability": 0.9736328125
+      },
+      {
+        "start": 58.6,
+        "end": 58.9,
+        "word": "私",
+        "probability": 0.498291015625
+      },
+      {
+        "start": 58.9,
+        "end": 59.26,
+        "word": "が",
+        "probability": 0.89794921875
+      }
+    ]
+  },
+  {
+    "start": 59.26,
+    "end": 61.92,
+    "text": "私は好きにフォローさせてもらいますよ",
+    "words": [
+      {
+        "start": 59.26,
+        "end": 59.7,
+        "word": "私",
+        "probability": 0.666015625
+      },
+      {
+        "start": 59.7,
+        "end": 60.04,
+        "word": "は",
+        "probability": 0.9755859375
+      },
+      {
+        "start": 60.04,
+        "end": 60.34,
+        "word": "好",
+        "probability": 0.681640625
+      },
+      {
+        "start": 60.34,
+        "end": 60.76,
+        "word": "き",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 60.76,
+        "end": 60.92,
+        "word": "に",
+        "probability": 0.99365234375
+      },
+      {
+        "start": 60.92,
+        "end": 61.04,
+        "word": "フ",
+        "probability": 0.99462890625
+      },
+      {
+        "start": 61.04,
+        "end": 61.1,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 61.1,
+        "end": 61.18,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 61.18,
+        "end": 61.2,
+        "word": "ー",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 61.2,
+        "end": 61.3,
+        "word": "さ",
+        "probability": 0.98046875
+      },
+      {
+        "start": 61.3,
+        "end": 61.44,
+        "word": "せて",
+        "probability": 0.99609375
+      },
+      {
+        "start": 61.44,
+        "end": 61.58,
+        "word": "も",
+        "probability": 0.9765625
+      },
+      {
+        "start": 61.58,
+        "end": 61.6,
+        "word": "ら",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 61.6,
+        "end": 61.74,
+        "word": "います",
+        "probability": 0.99365234375
+      },
+      {
+        "start": 61.74,
+        "end": 61.92,
+        "word": "よ",
+        "probability": 0.99365234375
+      }
+    ]
+  },
+  {
+    "start": 62.46,
+    "end": 64.46,
+    "text": "エチエチな女の子とか",
+    "words": [
+      {
+        "start": 62.46,
+        "end": 62.82,
+        "word": "エ",
+        "probability": 0.412353515625
+      },
+      {
+        "start": 62.82,
+        "end": 63.18,
+        "word": "チ",
+        "probability": 0.873046875
+      },
+      {
+        "start": 63.18,
+        "end": 63.32,
+        "word": "エ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 63.32,
+        "end": 63.44,
+        "word": "チ",
+        "probability": 1.0
+      },
+      {
+        "start": 63.44,
+        "end": 63.62,
+        "word": "な",
+        "probability": 0.9873046875
+      },
+      {
+        "start": 63.62,
+        "end": 63.92,
+        "word": "女",
+        "probability": 0.99658203125
+      },
+      {
+        "start": 63.92,
+        "end": 64.1,
+        "word": "の",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 64.1,
+        "end": 64.24,
+        "word": "子",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 64.24,
+        "end": 64.46,
+        "word": "とか",
+        "probability": 0.9951171875
+      }
+    ]
+  },
+  {
+    "start": 64.96,
+    "end": 66.92,
+    "text": "コスプレイヤーとグラドル",
+    "words": [
+      {
+        "start": 64.96,
+        "end": 65.32,
+        "word": "コ",
+        "probability": 0.9609375
+      },
+      {
+        "start": 65.32,
+        "end": 65.46,
+        "word": "ス",
+        "probability": 1.0
+      },
+      {
+        "start": 65.46,
+        "end": 65.52,
+        "word": "プ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 65.52,
+        "end": 65.7,
+        "word": "レ",
+        "probability": 1.0
+      },
+      {
+        "start": 65.7,
+        "end": 65.74,
+        "word": "イ",
+        "probability": 0.9873046875
+      },
+      {
+        "start": 65.74,
+        "end": 65.84,
+        "word": "ヤ",
+        "probability": 1.0
+      },
+      {
+        "start": 65.84,
+        "end": 65.94,
+        "word": "ー",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 65.94,
+        "end": 66.0,
+        "word": "と",
+        "probability": 0.18359375
+      },
+      {
+        "start": 66.0,
+        "end": 66.5,
+        "word": "グ",
+        "probability": 0.97119140625
+      },
+      {
+        "start": 66.5,
+        "end": 66.64,
+        "word": "ラ",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 66.64,
+        "end": 66.9,
+        "word": "ド",
+        "probability": 0.93212890625
+      },
+      {
+        "start": 66.9,
+        "end": 66.92,
+        "word": "ル",
+        "probability": 0.66162109375
+      }
+    ]
+  },
+  {
+    "start": 66.92,
+    "end": 69.06,
+    "text": "男フォローバックするわけねえだろ",
+    "words": [
+      {
+        "start": 66.92,
+        "end": 67.18,
+        "word": "男",
+        "probability": 0.95361328125
+      },
+      {
+        "start": 67.18,
+        "end": 67.64,
+        "word": "フ",
+        "probability": 0.99072265625
+      },
+      {
+        "start": 67.64,
+        "end": 67.76,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 67.76,
+        "end": 67.8,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 67.8,
+        "end": 67.98,
+        "word": "ーバ",
+        "probability": 0.998779296875
+      },
+      {
+        "start": 67.98,
+        "end": 68.16,
+        "word": "ック",
+        "probability": 0.9931640625
+      },
+      {
+        "start": 68.16,
+        "end": 68.38,
+        "word": "する",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 68.38,
+        "end": 68.54,
+        "word": "わ",
+        "probability": 0.990234375
+      },
+      {
+        "start": 68.54,
+        "end": 68.56,
+        "word": "け",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 68.56,
+        "end": 68.74,
+        "word": "ね",
+        "probability": 0.89208984375
+      },
+      {
+        "start": 68.74,
+        "end": 68.88,
+        "word": "え",
+        "probability": 0.5947265625
+      },
+      {
+        "start": 68.88,
+        "end": 68.96,
+        "word": "だ",
+        "probability": 0.998046875
+      },
+      {
+        "start": 68.96,
+        "end": 69.06,
+        "word": "ろ",
+        "probability": 0.98779296875
+      }
+    ]
+  },
+  {
+    "start": 69.06,
+    "end": 70.24,
+    "text": "でも今回フォローしたのは",
+    "words": [
+      {
+        "start": 69.06,
+        "end": 69.26,
+        "word": "でも",
+        "probability": 0.386474609375
+      },
+      {
+        "start": 69.26,
+        "end": 69.56,
+        "word": "今回",
+        "probability": 0.99609375
+      },
+      {
+        "start": 69.56,
+        "end": 69.76,
+        "word": "フ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 69.76,
+        "end": 69.84,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 69.84,
+        "end": 69.88,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 69.88,
+        "end": 69.94,
+        "word": "ー",
+        "probability": 1.0
+      },
+      {
+        "start": 69.94,
+        "end": 70.08,
+        "word": "した",
+        "probability": 1.0
+      },
+      {
+        "start": 70.08,
+        "end": 70.24,
+        "word": "のは",
+        "probability": 0.9560546875
+      }
+    ]
+  },
+  {
+    "start": 70.24,
+    "end": 72.06,
+    "text": "モッスーっていうガキだ",
+    "words": [
+      {
+        "start": 70.24,
+        "end": 70.74,
+        "word": "モ",
+        "probability": 0.85986328125
+      },
+      {
+        "start": 70.74,
+        "end": 70.78,
+        "word": "ッ",
+        "probability": 0.69677734375
+      },
+      {
+        "start": 70.78,
+        "end": 70.86,
+        "word": "ス",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 70.86,
+        "end": 71.12,
+        "word": "ー",
+        "probability": 0.98681640625
+      },
+      {
+        "start": 71.12,
+        "end": 71.44,
+        "word": "っていう",
+        "probability": 0.98828125
+      },
+      {
+        "start": 71.44,
+        "end": 71.72,
+        "word": "ガ",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 71.72,
+        "end": 71.9,
+        "word": "キ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 71.9,
+        "end": 72.06,
+        "word": "だ",
+        "probability": 0.99853515625
+      }
+    ]
+  },
+  {
+    "start": 72.06,
+    "end": 75.38,
+    "text": "モッスーっていうガキをフォロバしたら",
+    "words": [
+      {
+        "start": 72.06,
+        "end": 72.46,
+        "word": "モ",
+        "probability": 0.310546875
+      },
+      {
+        "start": 72.46,
+        "end": 72.86,
+        "word": "ッ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 72.86,
+        "end": 72.96,
+        "word": "ス",
+        "probability": 1.0
+      },
+      {
+        "start": 72.96,
+        "end": 73.2,
+        "word": "ー",
+        "probability": 1.0
+      },
+      {
+        "start": 73.2,
+        "end": 73.52,
+        "word": "っていう",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 73.52,
+        "end": 73.72,
+        "word": "ガ",
+        "probability": 1.0
+      },
+      {
+        "start": 73.72,
+        "end": 73.86,
+        "word": "キ",
+        "probability": 1.0
+      },
+      {
+        "start": 73.86,
+        "end": 74.06,
+        "word": "を",
+        "probability": 1.0
+      },
+      {
+        "start": 74.06,
+        "end": 74.86,
+        "word": "フ",
+        "probability": 0.998046875
+      },
+      {
+        "start": 74.86,
+        "end": 74.88,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 74.88,
+        "end": 74.92,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 74.92,
+        "end": 75.04,
+        "word": "バ",
+        "probability": 0.8193359375
+      },
+      {
+        "start": 75.04,
+        "end": 75.22,
+        "word": "した",
+        "probability": 0.9501953125
+      },
+      {
+        "start": 75.22,
+        "end": 75.38,
+        "word": "ら",
+        "probability": 0.99658203125
+      }
+    ]
+  },
+  {
+    "start": 75.38,
+    "end": 79.16,
+    "text": "皆さんがなんでモッスーくんをフォローするんだってね",
+    "words": [
+      {
+        "start": 75.38,
+        "end": 75.72,
+        "word": "皆さん",
+        "probability": 0.91748046875
+      },
+      {
+        "start": 75.72,
+        "end": 76.1,
+        "word": "が",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 76.1,
+        "end": 76.52,
+        "word": "なん",
+        "probability": 0.98486328125
+      },
+      {
+        "start": 76.52,
+        "end": 76.78,
+        "word": "で",
+        "probability": 0.9775390625
+      },
+      {
+        "start": 76.78,
+        "end": 76.86,
+        "word": "モ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 76.86,
+        "end": 76.98,
+        "word": "ッ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 76.98,
+        "end": 77.02,
+        "word": "ス",
+        "probability": 1.0
+      },
+      {
+        "start": 77.02,
+        "end": 77.16,
+        "word": "ー",
+        "probability": 1.0
+      },
+      {
+        "start": 77.16,
+        "end": 77.28,
+        "word": "く",
+        "probability": 0.28759765625
+      },
+      {
+        "start": 77.28,
+        "end": 77.4,
+        "word": "ん",
+        "probability": 1.0
+      },
+      {
+        "start": 77.4,
+        "end": 77.5,
+        "word": "を",
+        "probability": 0.99365234375
+      },
+      {
+        "start": 77.5,
+        "end": 77.68,
+        "word": "フ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 77.68,
+        "end": 77.7,
+        "word": "ォ",
+        "probability": 1.0
+      },
+      {
+        "start": 77.7,
+        "end": 77.76,
+        "word": "ロ",
+        "probability": 1.0
+      },
+      {
+        "start": 77.76,
+        "end": 77.8,
+        "word": "ー",
+        "probability": 1.0
+      },
+      {
+        "start": 77.8,
+        "end": 78.02,
+        "word": "する",
+        "probability": 1.0
+      },
+      {
+        "start": 78.02,
+        "end": 78.28,
+        "word": "んだ",
+        "probability": 1.0
+      },
+      {
+        "start": 78.28,
+        "end": 78.86,
+        "word": "って",
+        "probability": 0.876953125
+      },
+      {
+        "start": 78.86,
+        "end": 79.16,
+        "word": "ね",
+        "probability": 0.94384765625
+      }
+    ]
+  },
+  {
+    "start": 79.16,
+    "end": 80.8,
+    "text": "怒って発狂して",
+    "words": [
+      {
+        "start": 79.16,
+        "end": 79.54,
+        "word": "怒",
+        "probability": 0.87451171875
+      },
+      {
+        "start": 79.54,
+        "end": 79.72,
+        "word": "って",
+        "probability": 0.252685546875
+      },
+      {
+        "start": 79.72,
+        "end": 80.18,
+        "word": "発",
+        "probability": 0.970703125
+      },
+      {
+        "start": 80.18,
+        "end": 80.56,
+        "word": "狂",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 80.56,
+        "end": 80.8,
+        "word": "して",
+        "probability": 0.87255859375
+      }
+    ]
+  },
+  {
+    "start": 80.8,
+    "end": 82.32,
+    "text": "病む者まで現れて",
+    "words": [
+      {
+        "start": 80.8,
+        "end": 81.26,
+        "word": "病",
+        "probability": 0.87841796875
+      },
+      {
+        "start": 81.26,
+        "end": 81.46,
+        "word": "む",
+        "probability": 1.0
+      },
+      {
+        "start": 81.46,
+        "end": 81.68,
+        "word": "者",
+        "probability": 0.9130859375
+      },
+      {
+        "start": 81.68,
+        "end": 81.94,
+        "word": "まで",
+        "probability": 1.0
+      },
+      {
+        "start": 81.94,
+        "end": 82.08,
+        "word": "現",
+        "probability": 1.0
+      },
+      {
+        "start": 82.08,
+        "end": 82.32,
+        "word": "れて",
+        "probability": 0.66162109375
+      }
+    ]
+  },
+  {
+    "start": 82.32,
+    "end": 84.98,
+    "text": "お前らいい加減にしろよ",
+    "words": [
+      {
+        "start": 82.32,
+        "end": 82.68,
+        "word": "お",
+        "probability": 0.97021484375
+      },
+      {
+        "start": 82.68,
+        "end": 82.96,
+        "word": "前",
+        "probability": 0.99658203125
+      },
+      {
+        "start": 82.96,
+        "end": 83.2,
+        "word": "ら",
+        "probability": 0.99560546875
+      },
+      {
+        "start": 83.2,
+        "end": 84.26,
+        "word": "いい",
+        "probability": 0.99609375
+      },
+      {
+        "start": 84.26,
+        "end": 84.46,
+        "word": "加",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 84.46,
+        "end": 84.58,
+        "word": "減",
+        "probability": 1.0
+      },
+      {
+        "start": 84.58,
+        "end": 84.7,
+        "word": "に",
+        "probability": 0.53125
+      },
+      {
+        "start": 84.7,
+        "end": 84.7,
+        "word": "し",
+        "probability": 1.0
+      },
+      {
+        "start": 84.7,
+        "end": 84.82,
+        "word": "ろ",
+        "probability": 1.0
+      },
+      {
+        "start": 84.82,
+        "end": 84.98,
+        "word": "よ",
+        "probability": 0.99951171875
+      }
+    ]
+  },
+  {
+    "start": 85.58,
+    "end": 87.06,
+    "text": "そんな細かいことに",
+    "words": [
+      {
+        "start": 85.58,
+        "end": 85.94,
+        "word": "そんな",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 85.94,
+        "end": 86.28,
+        "word": "細",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 86.28,
+        "end": 86.54,
+        "word": "か",
+        "probability": 1.0
+      },
+      {
+        "start": 86.54,
+        "end": 86.6,
+        "word": "い",
+        "probability": 1.0
+      },
+      {
+        "start": 86.6,
+        "end": 86.8,
+        "word": "こと",
+        "probability": 0.998046875
+      },
+      {
+        "start": 86.8,
+        "end": 87.06,
+        "word": "に",
+        "probability": 0.994140625
+      }
+    ]
+  },
+  {
+    "start": 87.06,
+    "end": 87.62,
+    "text": "なんで",
+    "words": [
+      {
+        "start": 87.06,
+        "end": 87.46,
+        "word": "なん",
+        "probability": 0.478759765625
+      },
+      {
+        "start": 87.46,
+        "end": 87.62,
+        "word": "で",
+        "probability": 0.87646484375
+      }
+    ]
+  },
+  {
+    "start": 87.86,
+    "end": 89.12,
+    "text": "気にするくらいだったら",
+    "words": [
+      {
+        "start": 87.86,
+        "end": 88.0,
+        "word": "気",
+        "probability": 0.89599609375
+      },
+      {
+        "start": 88.0,
+        "end": 88.08,
+        "word": "に",
+        "probability": 0.970703125
+      },
+      {
+        "start": 88.08,
+        "end": 88.32,
+        "word": "する",
+        "probability": 0.9951171875
+      },
+      {
+        "start": 88.32,
+        "end": 88.46,
+        "word": "く",
+        "probability": 0.9609375
+      },
+      {
+        "start": 88.46,
+        "end": 88.7,
+        "word": "らい",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 88.7,
+        "end": 88.78,
+        "word": "だ",
+        "probability": 0.9580078125
+      },
+      {
+        "start": 88.78,
+        "end": 88.96,
+        "word": "った",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 88.96,
+        "end": 89.12,
+        "word": "ら",
+        "probability": 0.99560546875
+      }
+    ]
+  },
+  {
+    "start": 89.12,
+    "end": 91.32,
+    "text": "夏休みの宿題でもやってくださいよ",
+    "words": [
+      {
+        "start": 89.12,
+        "end": 89.54,
+        "word": "夏",
+        "probability": 0.890625
+      },
+      {
+        "start": 89.54,
+        "end": 89.8,
+        "word": "休",
+        "probability": 0.99658203125
+      },
+      {
+        "start": 89.8,
+        "end": 90.04,
+        "word": "み",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 90.04,
+        "end": 90.06,
+        "word": "の",
+        "probability": 0.99609375
+      },
+      {
+        "start": 90.06,
+        "end": 90.24,
+        "word": "宿",
+        "probability": 0.9970703125
+      },
+      {
+        "start": 90.24,
+        "end": 90.4,
+        "word": "題",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 90.4,
+        "end": 90.54,
+        "word": "でも",
+        "probability": 0.97998046875
+      },
+      {
+        "start": 90.54,
+        "end": 90.72,
+        "word": "やって",
+        "probability": 0.92578125
+      },
+      {
+        "start": 90.72,
+        "end": 91.06,
+        "word": "ください",
+        "probability": 0.970703125
+      },
+      {
+        "start": 91.06,
+        "end": 91.32,
+        "word": "よ",
+        "probability": 0.9931640625
+      }
+    ]
+  },
+  {
+    "start": 91.32,
+    "end": 93.42,
+    "text": "朝は8時に起きて",
+    "words": [
+      {
+        "start": 91.32,
+        "end": 91.82,
+        "word": "朝",
+        "probability": 0.72705078125
+      },
+      {
+        "start": 91.82,
+        "end": 92.1,
+        "word": "は",
+        "probability": 0.970703125
+      },
+      {
+        "start": 92.1,
+        "end": 92.9,
+        "word": "8",
+        "probability": 0.97900390625
+      },
+      {
+        "start": 92.9,
+        "end": 93.04,
+        "word": "時",
+        "probability": 0.99169921875
+      },
+      {
+        "start": 93.04,
+        "end": 93.18,
+        "word": "に",
+        "probability": 0.998046875
+      },
+      {
+        "start": 93.18,
+        "end": 93.28,
+        "word": "起",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 93.28,
+        "end": 93.36,
+        "word": "き",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 93.36,
+        "end": 93.42,
+        "word": "て",
+        "probability": 0.9951171875
+      }
+    ]
+  },
+  {
+    "start": 93.42,
+    "end": 95.72,
+    "text": "午前中は夏休みの宿題",
+    "words": [
+      {
+        "start": 93.42,
+        "end": 93.72,
+        "word": "午",
+        "probability": 0.939453125
+      },
+      {
+        "start": 93.72,
+        "end": 94.14,
+        "word": "前",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 94.14,
+        "end": 94.42,
+        "word": "中",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 94.42,
+        "end": 94.7,
+        "word": "は",
+        "probability": 0.998046875
+      },
+      {
+        "start": 94.7,
+        "end": 94.98,
+        "word": "夏",
+        "probability": 0.994140625
+      },
+      {
+        "start": 94.98,
+        "end": 95.18,
+        "word": "休",
+        "probability": 0.998046875
+      },
+      {
+        "start": 95.18,
+        "end": 95.38,
+        "word": "み",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 95.38,
+        "end": 95.42,
+        "word": "の",
+        "probability": 0.998046875
+      },
+      {
+        "start": 95.42,
+        "end": 95.6,
+        "word": "宿",
+        "probability": 0.989501953125
+      },
+      {
+        "start": 95.6,
+        "end": 95.72,
+        "word": "題",
+        "probability": 0.68115234375
+      }
+    ]
+  },
+  {
+    "start": 95.72,
+    "end": 97.82,
+    "text": "その前にラジオ体操に行ってください皆さん",
+    "words": [
+      {
+        "start": 95.72,
+        "end": 95.96,
+        "word": "その",
+        "probability": 0.2484130859375
+      },
+      {
+        "start": 95.96,
+        "end": 96.36,
+        "word": "前",
+        "probability": 0.9931640625
+      },
+      {
+        "start": 96.36,
+        "end": 96.42,
+        "word": "に",
+        "probability": 0.998046875
+      },
+      {
+        "start": 96.42,
+        "end": 96.48,
+        "word": "ラ",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 96.48,
+        "end": 96.66,
+        "word": "ジ",
+        "probability": 1.0
+      },
+      {
+        "start": 96.66,
+        "end": 96.7,
+        "word": "オ",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 96.7,
+        "end": 96.84,
+        "word": "体",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 96.84,
+        "end": 97.14,
+        "word": "操",
+        "probability": 1.0
+      },
+      {
+        "start": 97.14,
+        "end": 97.22,
+        "word": "に",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 97.22,
+        "end": 97.32,
+        "word": "行",
+        "probability": 0.99755859375
+      },
+      {
+        "start": 97.32,
+        "end": 97.36,
+        "word": "って",
+        "probability": 1.0
+      },
+      {
+        "start": 97.36,
+        "end": 97.58,
+        "word": "ください",
+        "probability": 0.99853515625
+      },
+      {
+        "start": 97.58,
+        "end": 97.82,
+        "word": "皆さん",
+        "probability": 0.9482421875
+      }
+    ]
+  },
+  {
+    "start": 97.82,
+    "end": 99.14,
+    "text": "朝6時に起きて",
+    "words": [
+      {
+        "start": 97.82,
+        "end": 98.24,
+        "word": "朝",
+        "probability": 0.97509765625
+      },
+      {
+        "start": 98.24,
+        "end": 98.44,
+        "word": "6",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 98.44,
+        "end": 98.7,
+        "word": "時",
+        "probability": 1.0
+      },
+      {
+        "start": 98.7,
+        "end": 98.84,
+        "word": "に",
+        "probability": 1.0
+      },
+      {
+        "start": 98.84,
+        "end": 98.94,
+        "word": "起",
+        "probability": 1.0
+      },
+      {
+        "start": 98.94,
+        "end": 99.04,
+        "word": "き",
+        "probability": 1.0
+      },
+      {
+        "start": 99.04,
+        "end": 99.14,
+        "word": "て",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 99.14,
+    "end": 100.46,
+    "text": "ラジオ体操に",
+    "words": [
+      {
+        "start": 99.14,
+        "end": 99.54,
+        "word": "ラ",
+        "probability": 0.97119140625
+      },
+      {
+        "start": 99.54,
+        "end": 99.82,
+        "word": "ジ",
+        "probability": 1.0
+      },
+      {
+        "start": 99.82,
+        "end": 99.86,
+        "word": "オ",
+        "probability": 1.0
+      },
+      {
+        "start": 99.86,
+        "end": 100.02,
+        "word": "体",
+        "probability": 1.0
+      },
+      {
+        "start": 100.02,
+        "end": 100.3,
+        "word": "操",
+        "probability": 1.0
+      },
+      {
+        "start": 100.3,
+        "end": 100.46,
+        "word": "に",
+        "probability": 0.99365234375
+      }
+    ]
+  },
+  {
+    "start": 100.46,
+    "end": 102.18,
+    "text": "その後NHKを",
+    "words": [
+      {
+        "start": 100.46,
+        "end": 100.82,
+        "word": "その",
+        "probability": 0.98095703125
+      },
+      {
+        "start": 100.82,
+        "end": 101.32,
+        "word": "後",
+        "probability": 0.99609375
+      },
+      {
+        "start": 101.32,
+        "end": 101.58,
+        "word": "N",
+        "probability": 0.98193359375
+      },
+      {
+        "start": 101.58,
+        "end": 101.86,
+        "word": "H",
+        "probability": 1.0
+      },
+      {
+        "start": 101.86,
+        "end": 102.02,
+        "word": "K",
+        "probability": 1.0
+      },
+      {
+        "start": 102.02,
+        "end": 102.18,
+        "word": "を",
+        "probability": 0.99853515625
+      }
+    ]
+  },
+  {
+    "start": 102.18,
+    "end": 103.44,
+    "text": "夏休みの宿題",
+    "words": [
+      {
+        "start": 102.18,
+        "end": 102.52,
+        "word": "夏",
+        "probability": 0.401123046875
+      },
+      {
+        "start": 102.52,
+        "end": 102.96,
+        "word": "休",
+        "probability": 1.0
+      },
+      {
+        "start": 102.96,
+        "end": 103.16,
+        "word": "み",
+        "probability": 1.0
+      },
+      {
+        "start": 103.16,
+        "end": 103.18,
+        "word": "の",
+        "probability": 1.0
+      },
+      {
+        "start": 103.18,
+        "end": 103.32,
+        "word": "宿",
+        "probability": 0.999755859375
+      },
+      {
+        "start": 103.32,
+        "end": 103.44,
+        "word": "題",
+        "probability": 0.998046875
+      }
+    ]
+  },
+  {
+    "start": 103.44,
+    "end": 105.58,
+    "text": "午後から友達と遊びに行って",
+    "words": [
+      {
+        "start": 103.44,
+        "end": 103.74,
+        "word": "午",
+        "probability": 0.77734375
+      },
+      {
+        "start": 103.74,
+        "end": 104.2,
+        "word": "後",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 104.2,
+        "end": 104.34,
+        "word": "から",
+        "probability": 1.0
+      },
+      {
+        "start": 104.34,
+        "end": 104.56,
+        "word": "友",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 104.56,
+        "end": 104.8,
+        "word": "達",
+        "probability": 1.0
+      },
+      {
+        "start": 104.8,
+        "end": 104.88,
+        "word": "と",
+        "probability": 1.0
+      },
+      {
+        "start": 104.88,
+        "end": 105.0,
+        "word": "遊",
+        "probability": 1.0
+      },
+      {
+        "start": 105.0,
+        "end": 105.2,
+        "word": "び",
+        "probability": 0.99951171875
+      },
+      {
+        "start": 105.2,
+        "end": 105.24,
+        "word": "に",
+        "probability": 1.0
+      },
+      {
+        "start": 105.24,
+        "end": 105.36,
+        "word": "行",
+        "probability": 1.0
+      },
+      {
+        "start": 105.36,
+        "end": 105.58,
+        "word": "って",
+        "probability": 1.0
+      }
+    ]
+  },
+  {
+    "start": 106.26,
+    "end": 107.24,
+    "text": "1日5時間",
+    "words": [
+      {
+        "start": 106.26,
+        "end": 106.62,
+        "word": "1",
+        "probability": 0.9599609375
+      },
+      {
+        "start": 106.62,
+        "end": 106.8,
+        "word": "日",
+        "probability": 0.9990234375
+      },
+      {
+        "start": 106.8,
+        "end": 106.96,
+        "word": "5",
+        "probability": 1.0
+      },
+      {
+        "start": 106.96,
+        "end": 107.24,
+        "word": "時間",
+        "probability": 1.0
+      }
+    ]
+  }
+]
