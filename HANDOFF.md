@@ -961,3 +961,15 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - UIのUndo/Redoを39字幕→38→39→38で確認。テスト用Splitは最終Undoし、APIプロジェクトはrevision 6・字幕38件へ復元。
 - Browser consoleのerror/warningは0件。APIの最終取得でもrevision 6・captions 38を確認。
 
+
+## 2026-08-10 ハイライト範囲外エラーと複数シーン・削除領域対応
+
+- 原因: `20260810_175611_preview_proxy` で、Whisperのclean transcript終端104.23秒に対し、Ollamaの候補が文字起こし範囲外となり、プロジェクト全体が失敗していた。
+- `highlight.py` に候補の範囲補正、複数候補配列の検証、重複排除、動画全体を覆うkeep/delete領域生成を追加。
+- 候補が0件またはOllamaが失敗した場合は、動画全体をkeepするフォールバックへ変更。
+- `highlights.json` に複数候補、`edit_regions.json` に全時間を覆う `keep` / `delete` 領域を保存。既存の `highlight.json` は互換用に維持。
+- WebUIにCut candidates表示を追加。候補外は初期 `DELETE`、クリックすると `KEEP` に戻せ、APIの `POST /api/projects/{run_id}/edit-regions` で保存される。
+- 字幕タイムラインとの同期を優先し、プロジェクトのメディアは `final_jumpcut_video.mp4` を先に使用するよう変更。
+- 長尺では候補数を動画長から最大50件まで要求し、文字起こし全体を均等サンプリングしてOllamaへ渡すよう変更。
+- 実runの再解析結果: 候補 `41.1–101.1秒`、領域 `0–41.1 DELETE / 41.1–101.1 KEEP / 101.1–104.23 DELETE`。ブラウザで先頭DELETEをKEEPへ変更し、再選択後も保存状態を確認。
+- 検証: `py_compile` PASS、`npm run build` PASS、実ブラウザでCut candidates表示・DELETE→KEEP操作・再読込後の保持を確認。pytestはgalleria環境にpytest未導入のため未実行。
