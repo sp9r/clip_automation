@@ -43,6 +43,10 @@ class RenderRequest(BaseModel):
     end: float
 
 
+class EditRegionsRequest(BaseModel):
+    regions: list[dict]
+
+
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024
 
 
@@ -192,8 +196,35 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/projects/{run_id}")
     def project(run_id: str):
         directory, _, words, data = context(run_id)
-        media = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_exported.mp4") if (directory / name).is_file()), None)
-        return {"project": data, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None}
+        media = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4", "editor_exported.mp4") if (directory / name).is_file()), None)
+        highlights_path = directory / "highlights.json"
+        if highlights_path.is_file():
+            highlights = _json(highlights_path)
+        elif (directory / "highlight.json").is_file():
+            highlights = [_json(directory / "highlight.json")]
+        else:
+            highlights = []
+        regions_path = directory / "edit_regions.json"
+        regions = _json(regions_path) if regions_path.is_file() else []
+        return {"project": data, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None, "highlights": highlights, "edit_regions": regions}
+
+    @app.post("/api/projects/{run_id}/edit-regions")
+    def edit_regions(run_id: str, request: EditRegionsRequest):
+        directory = run_dir(run_id)
+        regions = request.regions
+        previous_end = 0.0
+        for region in regions:
+            try:
+                start = float(region["start"])
+                end = float(region["end"])
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(422, "Invalid edit region.") from error
+            if region.get("mode") not in {"keep", "delete"} or start < previous_end - 0.001 or end <= start:
+                raise HTTPException(422, "Edit regions must be ordered, non-overlapping keep/delete ranges.")
+            previous_end = end
+        path = directory / "edit_regions.json"
+        path.write_text(json.dumps(regions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return {"regions": regions}
 
     @app.get("/api/projects/{run_id}/timeline")
     def timeline(run_id: str, start: float = Query(0, ge=0), end: float = Query(60, gt=0)):

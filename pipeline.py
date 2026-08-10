@@ -10,7 +10,13 @@ from pathlib import Path
 from caption import generate_subtitles
 from clip import create_clip
 from download import download_video
-from highlight import _validate_highlight, analyze_highlights
+from highlight import (
+    _validate_highlight,
+    analyze_highlights,
+    build_edit_regions,
+    fallback_highlights,
+    validate_highlights,
+)
 from job_control import raise_if_cancelled
 from jumpcut import generate_jumpcut_data
 from subtitle_project import (
@@ -70,6 +76,17 @@ def load_valid_highlight(path: Path, clean_transcript_path: Path) -> dict:
     with path.open("r", encoding="utf-8") as file:
         data = json.load(file)
     return _validate_highlight(data, _transcript_duration(clean_transcript_path))
+
+
+def load_valid_highlights(path: Path, clean_transcript_path: Path) -> list[dict]:
+    duration = _transcript_duration(clean_transcript_path)
+    if path.is_file():
+        with path.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+        candidates = validate_highlights(data, duration)
+        if candidates:
+            return candidates
+    return [load_valid_highlight(path.with_name("highlight.json"), clean_transcript_path)]
 
 
 def video_is_valid(path: str | os.PathLike) -> bool:
@@ -165,6 +182,8 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         "preview_proxy": run_path / "preview_proxy.mp4",
         "final_video": run_path / "final_jumpcut_video.mp4",
         "highlight": run_path / "highlight.json",
+        "highlights": run_path / "highlights.json",
+        "edit_regions": run_path / "edit_regions.json",
     }
     completed = {
         "acquire": source is not None,
@@ -180,6 +199,8 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
             and _json_is_valid(paths["clean_transcript"], nonempty_list=True)
             and _highlight_is_valid(paths["highlight"], paths["clean_transcript"])
         ),
+        "highlights": _highlights_is_valid(paths["highlights"], paths["clean_transcript"]),
+        "edit_regions": _json_is_valid(paths["edit_regions"], nonempty_list=True),
     }
     return {
         "run_dir": str(run_path),
@@ -193,6 +214,15 @@ def _highlight_is_valid(path: Path, clean_transcript_path: Path) -> bool:
     try:
         load_valid_highlight(path, clean_transcript_path)
         return True
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return False
+
+
+def _highlights_is_valid(path: Path, clean_transcript_path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        return bool(load_valid_highlights(path, clean_transcript_path))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         return False
 
@@ -238,6 +268,8 @@ def run_pipeline(
     preview_proxy_path = run_dir / "preview_proxy.mp4"
     final_video_path = run_dir / "final_jumpcut_video.mp4"
     highlight_json_path = run_dir / "highlight.json"
+    highlights_json_path = run_dir / "highlights.json"
+    edit_regions_json_path = run_dir / "edit_regions.json"
 
     raise_if_cancelled(cancel_event)
     if resume and snapshot and snapshot["completed"]["acquire"]:
@@ -390,15 +422,34 @@ def run_pipeline(
     )
 
     raise_if_cancelled(cancel_event)
-    if resume and _highlight_is_valid(highlight_json_path, clean_transcript_path):
-        highlight_data = load_valid_highlight(highlight_json_path, clean_transcript_path)
+    if resume and _highlights_is_valid(highlights_json_path, clean_transcript_path):
+        highlight_data = load_valid_highlights(highlights_json_path, clean_transcript_path)
         _emit(progress_callback, "highlight", 1.0, "既存のハイライト結果を使用")
     else:
         _emit(progress_callback, "highlight", 0.0, "ハイライトを抽出中")
-        highlight_data = analyze_highlights(
-            str(clean_transcript_path), str(highlight_json_path), cancel_event=cancel_event
-        )
-        highlight_data = load_valid_highlight(highlight_json_path, clean_transcript_path)
+        try:
+            highlight_data = analyze_highlights(
+                str(clean_transcript_path), str(highlight_json_path), cancel_event=cancel_event
+            )
+            highlight_data = load_valid_highlights(highlights_json_path, clean_transcript_path)
+        except (ValueError, RuntimeError) as error:
+            raise_if_cancelled(cancel_event)
+            highlight_data = fallback_highlights(
+                _transcript_duration(clean_transcript_path),
+                f"Ollama candidate was corrected; keeping the full video: {error}",
+            )
+            with highlight_json_path.open("w", encoding="utf-8") as file:
+                json.dump(highlight_data[0], file, ensure_ascii=False, indent=2)
+            with highlights_json_path.open("w", encoding="utf-8") as file:
+                json.dump(highlight_data, file, ensure_ascii=False, indent=2)
+            _emit(progress_callback, "highlight", 1.0, "Highlight candidate corrected; continuing")
+        with edit_regions_json_path.open("w", encoding="utf-8") as file:
+            json.dump(
+                build_edit_regions(highlight_data, _transcript_duration(clean_transcript_path)),
+                file,
+                ensure_ascii=False,
+                indent=2,
+            )
         _emit(progress_callback, "highlight", 1.0, "ハイライト抽出完了")
 
     return {
@@ -409,6 +460,8 @@ def run_pipeline(
         "ass_path": str(ass_path),
         "caption_project_path": str(caption_project_path),
         "highlight_json_path": str(highlight_json_path),
+        "highlights_json_path": str(highlights_json_path),
+        "edit_regions_json_path": str(edit_regions_json_path),
         "highlight_data": highlight_data,
         "caption_result": caption_result,
         "source_path": str(video_path),

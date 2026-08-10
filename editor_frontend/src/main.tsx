@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, Caption, CreationStatus, Project, ProjectPreset, Run } from './api';
+import { api, Caption, CreationStatus, EditRegion, Project, ProjectPreset, Run } from './api';
 import './style.css';
 
 const uid = () => crypto.randomUUID();
@@ -25,6 +25,7 @@ function AppShell() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [run, setRun] = useState('');
   const [project, setProject] = useState<Project | null>(null);
+  const [editRegions, setEditRegions] = useState<EditRegion[]>([]);
   const [media, setMedia] = useState<string | null>(null);
   const [mediaOffset, setMediaOffset] = useState(0);
   const [selected, setSelected] = useState('');
@@ -68,7 +69,7 @@ function AppShell() {
   const rightCaption = selectedIndex >= 0 && selectedIndex < project!.captions.length - 1
     ? project!.captions[selectedIndex + 1]
     : null;
-  const duration = project?.captions.at(-1)?.end || 1;
+  const duration = Math.max(project?.captions.at(-1)?.end || 0, editRegions.at(-1)?.end || 0, 1);
   const visibleStart = Math.max(0, (scroll - TRACK_HEADER_WIDTH) / zoom);
   const viewportWidth = timelineRef.current?.clientWidth || 900;
   const visibleEnd = visibleStart + viewportWidth / zoom;
@@ -89,6 +90,7 @@ function AppShell() {
     if (nextRun === run && project) return;
     setRun(nextRun);
     setProject(null);
+    setEditRegions([]);
     setMedia(null);
     setMediaOffset(0);
     setSelected('');
@@ -122,6 +124,7 @@ function AppShell() {
     api.project(run)
       .then(result => {
         setProject(result.project);
+        setEditRegions(result.edit_regions || []);
         setMedia(result.media_url);
         setMediaOffset(0);
         setMediaError('');
@@ -168,6 +171,20 @@ function AppShell() {
   useEffect(() => {
     if (selectedCaption) setDraftText(selectedCaption.display_text);
   }, [selectedCaption?.id]);
+
+  const toggleEditRegion = async (region: EditRegion) => {
+    if (!run) return;
+    const nextRegions = editRegions.map(item => item.id === region.id
+      ? { ...item, mode: (item.mode === 'keep' ? 'delete' : 'keep') as 'keep' | 'delete' }
+      : item);
+    try {
+      const result = await api.editRegions(run, nextRegions);
+      setEditRegions(result.regions);
+      setStatus(region.mode === 'keep' ? 'Region marked for deletion' : 'Region restored to keep');
+    } catch (exception) {
+      setError((exception as Error).message);
+    }
+  };
 
   const applyCommand = async (body: Record<string, unknown>) => {
     if (!project) return;
@@ -517,7 +534,11 @@ function AppShell() {
         </aside>
       </div>
 
-      <section className={`timeline-panel ${isResizing ? 'is-resizing' : ''}`}>
+      <section className={`timeline-panel ${isResizing ? 'is-resizing' : ''}`} style={{ gridTemplateRows: 'auto 42px minmax(0, 1fr) 24px' }}>
+        <div className="edit-region-panel" style={{ padding: '8px 12px', borderBottom: '1px solid #343b47', background: '#171b22' }}>
+          <div className="edit-region-heading" style={{ display: 'flex', gap: 12, alignItems: 'baseline', marginBottom: 6 }}><strong>Cut candidates</strong><span style={{ color: '#8995a6', fontSize: 11 }}>Highlighted ranges are kept. Other ranges start as delete areas.</span></div>
+          <div className="edit-region-list" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>{editRegions.map(region => <button key={region.id} type="button" className={`edit-region-chip ${region.mode}`} onClick={() => void toggleEditRegion(region)} style={{ display: 'grid', gap: 2, minWidth: 150, textAlign: 'left', borderColor: region.mode === 'keep' ? '#3c855e' : '#9a4a4d', background: region.mode === 'keep' ? '#1c3828' : '#321e24' }}><strong>{region.mode === 'keep' ? 'KEEP' : 'DELETE'}</strong><span>{formatTime(region.start)} – {formatTime(region.end)}</span><small>{region.mode === 'keep' ? 'Click to mark for deletion' : 'Click to keep this range'}</small></button>)}</div>
+        </div>
         <div className="timeline-toolbar"><div className="tool-cluster"><button className={`tool ${timelineTool === 'select' ? 'active' : ''}`} aria-pressed={timelineTool === 'select'} onClick={() => chooseTool('select')}>↖ Select</button><button className={`tool ${timelineTool === 'razor' ? 'active' : ''}`} aria-pressed={timelineTool === 'razor'} onClick={() => chooseTool('razor')}>✂ Razor</button><button className={`tool ${timelineTool === 'type' ? 'active' : ''}`} aria-pressed={timelineTool === 'type'} onClick={() => chooseTool('type')}>T Type</button><label className="snap-toggle"><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /> Snap</label></div><div className="sequence-name"><span className="sequence-dot" />{run || 'No sequence'} <small>· {project?.captions.length || 0} caption clips</small></div><div className="timeline-actions"><button onClick={() => setZoom(value => Math.max(24, value - 16))}>−</button><input aria-label="Timeline zoom" type="range" min="24" max="260" value={zoom} onChange={event => setZoom(+event.target.value)} /><button onClick={() => setZoom(value => Math.min(260, value + 16))}>＋</button><button onClick={() => { setZoom(Math.max(24, (timelineRef.current?.clientWidth || 900) / duration)); setScroll(0); }}>Fit</button></div></div>
         <div ref={timelineRef} className="timeline-scroll" onScroll={event => setScroll(event.currentTarget.scrollLeft)}>
           <div className="timeline-canvas" style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}>

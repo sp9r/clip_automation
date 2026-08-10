@@ -1,5 +1,7 @@
 export type Caption={id:string;start_word_id:number;end_word_id:number;start:number;end:number;source_text:string;display_text:string;text_status:string;template_id:string}
 export type Project={revision:number;captions:Caption[];output?:{width?:number;height?:number}}
+export type Highlight={start:number;end:number;reason?:string}
+export type EditRegion={id:string;start:number;end:number;mode:'keep'|'delete';default_keep?:boolean}
 export type Run={run_id:string;state:'uploading'|'queued'|'not_ready'|'preparing'|'ready'|'needs_review'|'invalid'|'locked'|'failed';timeline_ready:boolean;proxy_ready:boolean}
 export type ProjectPreset={id:string;name:string;output_width:number;output_height:number;output_fps:number;max_chars:number;segmentation_mode:'llm'|'heuristic';caption_model:string;default_template_id:string;video_encoder:string}
 export type CreationStatus={run_id?:string;state:string;stage?:string;progress?:number;message?:string;error?:string;project_name?:string;source_name?:string}
@@ -11,7 +13,8 @@ export const api={
   createProject:(file:File,projectName:string,presetId:string,useLlm:boolean)=>call<{run_id:string;state:string;bytes:number}>('/api/projects',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Project-Name':encodeURIComponent(projectName),'X-Preset-Id':presetId,'X-Use-Llm':String(useLlm)},body:file}),
   creationStatus:(id:string)=>call<CreationStatus>(`/api/runs/${id}/creation-status`),
   prepare:(id:string)=>call<{state:string;word_count:number;caption_count:number;first_mismatch?:unknown}>(`/api/runs/${id}/prepare-timeline`,{method:'POST'}),
-  project:(id:string)=>call<{project:Project;word_count:number;media_url:string|null}>(`/api/projects/${id}`),
+  project:(id:string)=>call<{project:Project;word_count:number;media_url:string|null;highlights:Highlight[];edit_regions:EditRegion[]}>(`/api/projects/${id}`),
+  editRegions:(id:string,regions:EditRegion[])=>call<{regions:EditRegion[]}>(`/api/projects/${id}/edit-regions`,{method:'POST',body:JSON.stringify({regions})}),
   timeline:(id:string,start:number,end:number)=>call<{captions:Caption[]}>(`/api/projects/${id}/timeline?start=${start}&end=${end}`),
   command:(id:string,body:Record<string,unknown>)=>call<Project>(`/api/projects/${id}/commands`,{method:'POST',body:JSON.stringify(body)}),
   undo:(id:string)=>call<Project>(`/api/projects/${id}/undo`,{method:'POST'}),
