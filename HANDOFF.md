@@ -907,3 +907,35 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - `Prepare` は、選択した既存の未準備 run に対して timeline を準備する機能であり、新規動画プロジェクトを作る機能ではない。
 - 新規動画を編集対象にする現在の手順は、pipeline で新しい run を作成し、動画・Whisper transcript・字幕・proxy 等を生成し、`prepare-timeline` を実行してから Editor の run 一覧を再読込する流れになる。
 - 今後は、動画選択、run 作成、解析・proxy 生成、v2 project 生成、run 一覧更新をまとめた「New Project」導線を Editor に追加する必要がある。
+
+## 2026-08-10 新規プロジェクト作成機能を実装
+
+- Editor右上に `＋ New Project` を追加した。
+- ダイアログからノートPC上の動画を選択し、プロジェクト名、出力プリセット、Ollama/LLM字幕区切りの利用可否を指定できる。
+- 動画はgalleria APIへアップロードされ、`data/runs/<run_id>` に保存される。
+- pipelineをバックグラウンドで実行し、Whisper、jumpcut、字幕、proxy、v2 timeline、完成動画まで生成する。
+- 進捗は2秒間隔でポーリングし、完了時は自動的に新runをEditorへ選択する。失敗時はダイアログとエラーバナーに理由を表示する。
+- API追加: `GET /api/project-presets`, `POST /api/projects`, `GET /api/runs/{run_id}/creation-status`。
+- 対応動画拡張子: mp4 / mov / mkv / webm / avi / m4v。アップロード上限は8GB。
+- プロジェクト作成はWhisperを含むため、動画の長さとGPU状態により完了まで時間がかかる。短時間の試験時は `Use Ollama/LLM caption segmentation` をオフにできる。
+- 状態JSONのWindowsファイルロック競合を、書き込みロック・一意な一時ファイル・replace再試行で修正した。
+
+### 起動・接続
+
+galleria側のAPIを8766で起動後、ノートPC側で次を実行する。
+
+```powershell
+ssh -N -L 8766:127.0.0.1:8766 galleria
+```
+
+ブラウザで `http://127.0.0.1:8766/` を開き、右上の `＋ New Project` を押す。
+
+### 検証
+
+- `npm run build`: 成功
+- `python -m py_compile editor_api.py project_creation.py`: 成功
+- ブラウザでNew Projectダイアログ、ローカルファイル選択、アップロード、進捗表示を確認
+- 無音テスト素材ではWhisperが「発話を検出できない」と正しく失敗し、失敗理由表示まで確認
+- APIのhealth、プリセット、run一覧、不正拡張子422を確認
+
+実装コミット: `63bd59e add-new-project-workflow`
