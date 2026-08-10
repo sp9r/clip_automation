@@ -38,6 +38,7 @@ function AppShell() {
   const [isExporting, setIsExporting] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [runLoadNonce, setRunLoadNonce] = useState(0);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('Editing');
   const [panelView, setPanelView] = useState<PanelView>('Project');
   const [inspectorView, setInspectorView] = useState<InspectorView>('Inspector');
@@ -47,6 +48,7 @@ function AppShell() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const draftTimer = useRef<number | null>(null);
+  const saveInFlight = useRef(false);
   const resizeRef = useRef<ResizeSession | null>(null);
 
   const selectedRun = runs.find(item => item.run_id === run);
@@ -74,12 +76,14 @@ function AppShell() {
   }, [duration, tickStep]);
 
   const selectRun = (nextRun: string) => {
+    if (nextRun === run && project) return;
     setRun(nextRun);
     setProject(null);
     setMedia(null);
     setSelected('');
     setError('');
     setMediaError('');
+    if (nextRun === run) setRunLoadNonce(value => value + 1);
   };
 
   const chooseWorkspace = (view: WorkspaceView) => { setWorkspaceView(view); setStatus(`${view} workspace selected`); };
@@ -114,7 +118,7 @@ function AppShell() {
         setStatus(`Saved · revision ${result.project.revision}`);
       })
       .catch((exception: Error) => setError(exception.message));
-  }, [run]);
+  }, [run, runLoadNonce]);
 
   useEffect(() => {
     if (selectedCaption) setDraftText(selectedCaption.display_text);
@@ -221,16 +225,22 @@ function AppShell() {
     setDraftText(text);
     if (draftTimer.current) window.clearTimeout(draftTimer.current);
     draftTimer.current = window.setTimeout(() => {
-      if (selectedCaption && text !== selectedCaption.display_text) {
-        applyCommand({ type: 'UpdateCaptionText', caption_id: selectedCaption.id, display_text: text });
+      draftTimer.current = null;
+      if (selectedCaption && text !== selectedCaption.display_text && !saveInFlight.current) {
+        saveInFlight.current = true;
+        void applyCommand({ type: 'UpdateCaptionText', caption_id: selectedCaption.id, display_text: text })
+          .finally(() => { saveInFlight.current = false; });
       }
     }, 800);
   };
 
   const saveTextImmediate = () => {
     if (draftTimer.current) window.clearTimeout(draftTimer.current);
-    if (selectedCaption && draftText !== selectedCaption.display_text) {
-      applyCommand({ type: 'UpdateCaptionText', caption_id: selectedCaption.id, display_text: draftText });
+    draftTimer.current = null;
+    if (selectedCaption && draftText !== selectedCaption.display_text && !saveInFlight.current) {
+      saveInFlight.current = true;
+      void applyCommand({ type: 'UpdateCaptionText', caption_id: selectedCaption.id, display_text: draftText })
+        .finally(() => { saveInFlight.current = false; });
     }
   };
 
