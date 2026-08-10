@@ -887,3 +887,15 @@ http://127.0.0.1:8766/
 - アプリコミット: `2ac8265 fix-editor-reload-and-save-race`
 - ノートPCの実ブラウザでrun選択、字幕編集、Undo/Redo、Razor、Preview、Exportを確認済み。
 - 最終確認時のブラウザconsole error/warningは0件。
+
+## 2026-08-10 8766番ポート競合時
+
+`[Errno 10048]`は、galleria側でAPIがすでに起動している状態で、2本目の`editor_api.py`を起動したときに出る。確認時はPID `47000`の`python editor_api.py`が`127.0.0.1:8766`をLISTENINGしていた。
+
+この場合はエラーではなく既存APIを再利用し、ノートPC側で次だけ実行する。
+
+```powershell
+ssh -N -L 8766:127.0.0.1:8766 galleria
+```
+
+その後、ブラウザで`http://127.0.0.1:8766/`を開く。APIを再起動したい場合だけ、既存APIのPowerShellで`Ctrl+C`を押してから起動し直す。
