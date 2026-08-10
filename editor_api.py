@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -65,6 +66,7 @@ class ExportRequest(BaseModel):
     revision: int
     output: ExportOutput = ExportOutput()
     encoder: str = "auto"
+    filename: str = "clip_automation_export.mp4"
 
 def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     root = Path(runs_dir or Path(__file__).parent / "data" / "runs").resolve()
@@ -227,7 +229,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             highlights = []
         regions_path = directory / "edit_regions.json"
         regions = _json(regions_path) if regions_path.is_file() else []
-        return {"project": data, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None, "highlights": highlights, "edit_regions": regions}
+        return {"project": data, "words": words, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None, "highlights": highlights, "edit_regions": regions}
 
     @app.post("/api/projects/{run_id}/edit-regions")
     def edit_regions(run_id: str, request: EditRegionsRequest):
@@ -340,9 +342,12 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption.get("template_id", "")}
             for caption in data["captions"]
         ]
-        ass_path = directory / "captions.export.ass"
-        partial = directory / "editor_exported.partial.mp4"
-        output = directory / "editor_exported.mp4"
+        requested_name = Path(request.filename or "clip_automation_export.mp4").name
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(requested_name).stem).strip("._") or "clip_automation_export"
+        output_name = f"export_{stem}.mp4"
+        output = directory / output_name
+        ass_path = directory / f"{output_name}.ass"
+        partial = directory / f"{output_name}.partial.mp4"
         write_ass_subtitles(export_project, ass_path)
         escaped = str(ass_path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
         
@@ -359,18 +364,32 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         return {
             "status": "success",
             "revision": request.revision,
-            "media_url": f"/api/runs/{run_id}/media/editor_exported.mp4",
+            "media_url": f"/api/runs/{run_id}/media/{output_name}",
+            "download_url": f"/api/runs/{run_id}/download/{output_name}?name={requested_name}",
+            "filename": requested_name,
             "output_path": str(output),
         }
 
     @app.get("/api/runs/{run_id}/media/{filename}")
     def media(run_id: str, filename: str):
-        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4", "editor_exported.mp4"}:
+        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4", "editor_exported.mp4"} and not filename.startswith("export_"):
             raise HTTPException(403, "配信を許可されていないファイルです。")
         target = run_dir(run_id) / filename
         if not target.is_file():
             raise HTTPException(404, "動画が見つかりません。")
         return FileResponse(target, media_type="video/mp4")
+
+    @app.get("/api/runs/{run_id}/download/{filename}")
+    def download(run_id: str, filename: str, name: str = ""):
+        if not filename.startswith("export_") or not filename.endswith(".mp4"):
+            raise HTTPException(403, "ダウンロードを許可されていないファイルです。")
+        target = run_dir(run_id) / filename
+        if not target.is_file():
+            raise HTTPException(404, "書き出し動画が見つかりません。")
+        download_name = Path(name).name if name else filename
+        if not download_name.lower().endswith(".mp4"):
+            download_name += ".mp4"
+        return FileResponse(target, media_type="video/mp4", filename=download_name)
 
     dist_dir = Path(__file__).parent / "editor_frontend" / "dist"
     if dist_dir.is_dir():

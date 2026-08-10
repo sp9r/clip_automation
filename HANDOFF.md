@@ -981,3 +981,11 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - 字幕テンプレート一覧/保存APIとInspectorのTemplate選択を追加。ApplyCaptionStyleで保存し、ASSレンダーへ反映。
 - 検証: py_compile PASS、npm run build PASS、実ブラウザ実動画20260806_204906で元動画再生・テンプレート変更・Preview 30秒・rendered media readyState 4・1920/1080表示・DOM字幕0件・console error 0件。
 - 未完了: sequence.jsonによるV1/A1/C1トラック分離、実波形、Trim/Ripple/Slip/Slide、DELETE領域のExport反映、エフェクト/キーフレーム、手動timing override。
++## 2026-08-10 Whisper単位字幕編集・Previewズーム・最終Export
+
+- InspectorとタイムラインへWhisper word unit（word_id、文字、timeline_start/end）を表示。字幕ブロック境界はW1トラックの境界線で確認でき、単語クリックで該当字幕選択・シーク可能。
+- 字幕を任意のWhisper単位でSplit。境界側（start/end）を選び、前後の字幕境界を±1 unit移動可能。Split→Undoを実ブラウザで確認。
+- Monitorは動画高さを再生領域へ合わせるFit heightを追加し、25〜200%の拡大縮小を追加。
+- Export finalはダイアログを開くだけではレンダーせず、最終確定時のRender final exportでのみFFmpegを実行。ファイル名を指定し、ノートPCへDownloadできるURLを生成。
+- Preview確認: 実動画20260806_204906、レンダー30秒、DOM字幕0件、console error 0件、ズーム100→130→Fit heightを確認。
+- 未完了: 自由な手動timing override、実音声波形、標準Trim/Ripple/Slip/Slide、DELETE領域Export反映。

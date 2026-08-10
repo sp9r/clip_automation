@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, Caption, CaptionTemplate, CreationStatus, EditRegion, Project, ProjectPreset, Run } from './api';
+import { api, Caption, CaptionTemplate, CreationStatus, EditRegion, Project, ProjectPreset, Run, TranscriptWord } from './api';
 import './style.css';
 
 const uid = () => crypto.randomUUID();
@@ -40,6 +40,7 @@ function AppShell() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [run, setRun] = useState('');
   const [project, setProject] = useState<Project | null>(null);
+  const [words, setWords] = useState<TranscriptWord[]>([]);
   const [editRegions, setEditRegions] = useState<EditRegion[]>([]);
   const [media, setMedia] = useState<string | null>(null);
   const [mediaOffset, setMediaOffset] = useState(0);
@@ -61,6 +62,13 @@ function AppShell() {
   const [inspectorView, setInspectorView] = useState<InspectorView>('Inspector');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
   const [monitorScale, setMonitorScale] = useState<'fit' | '100%'>('fit');
+  const [monitorZoom, setMonitorZoom] = useState(100);
+  const [splitAfterWordId, setSplitAfterWordId] = useState<number | null>(null);
+  const [boundarySide, setBoundarySide] = useState<'start' | 'end'>('end');
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [exportFilename, setExportFilename] = useState('clip_automation_export.mp4');
+  const [exportUrl, setExportUrl] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [creationFile, setCreationFile] = useState<File | null>(null);
   const [creationName, setCreationName] = useState('');
@@ -99,6 +107,10 @@ function AppShell() {
     : '16 / 9';
   const selectedTemplateId = selectedCaption?.template_id || project?.default_template_id || 'standard';
   const selectedTemplate = templates.find(template => template.id === selectedTemplateId) || templates[0] || null;
+  const selectedWords = selectedCaption
+    ? words.filter(word => word.word_id >= selectedCaption.start_word_id && word.word_id <= selectedCaption.end_word_id)
+    : [];
+  const splitCandidates = selectedWords.filter(word => word.word_id < (selectedCaption?.end_word_id ?? -1));
 
   const visibleCaptions = useMemo(
     () => project?.captions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2) || [],
@@ -115,12 +127,14 @@ function AppShell() {
     if (nextRun === run && project) return;
     setRun(nextRun);
     setProject(null);
+    setWords([]);
     setEditRegions([]);
     setMedia(null);
     setMediaOffset(0);
     setSelected('');
     setError('');
     setMediaError('');
+    setExportUrl(null);
     if (nextRun === run) setRunLoadNonce(value => value + 1);
   };
 
@@ -190,6 +204,7 @@ function AppShell() {
     api.project(run)
       .then(result => {
         setProject(result.project);
+        setWords(result.words || []);
         setEditRegions(result.edit_regions || []);
         setMedia(result.media_url);
         setSourceMedia(result.media_url);
@@ -197,6 +212,8 @@ function AppShell() {
         setMediaOffset(0);
         setMediaError('');
         setSelected(result.project.captions[0]?.id || '');
+        const first = result.project.captions[0];
+        setSplitAfterWordId(first && first.end_word_id > first.start_word_id ? first.start_word_id : null);
         setDraftText(result.project.captions[0]?.display_text || '');
         setPlayhead(0);
         setStatus(`Saved · revision ${result.project.revision}`);
@@ -238,6 +255,7 @@ function AppShell() {
 
   useEffect(() => {
     if (selectedCaption) setDraftText(selectedCaption.display_text);
+    if (selectedCaption) setSplitAfterWordId(selectedCaption.end_word_id > selectedCaption.start_word_id ? selectedCaption.start_word_id : null);
   }, [selectedCaption?.id]);
 
   const toggleEditRegion = async (region: EditRegion) => {
@@ -379,6 +397,26 @@ function AppShell() {
     void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: [selectedCaption.id], template_id: templateId });
   };
 
+  const moveCaptionBoundary = (delta: number) => {
+    if (!selectedCaption) return;
+    if (boundarySide === 'end' && rightCaption) {
+      const boundary = clamp(selectedCaption.end_word_id + delta, selectedCaption.start_word_id, rightCaption.end_word_id - 1);
+      if (boundary !== selectedCaption.end_word_id) {
+        void applyCommand({ type: 'MoveBoundary', left_id: selectedCaption.id, right_id: rightCaption.id, boundary_word_id: boundary });
+      }
+    } else if (boundarySide === 'start' && leftCaption) {
+      const boundary = clamp(selectedCaption.start_word_id - 1 + delta, leftCaption.start_word_id, selectedCaption.end_word_id - 1);
+      if (boundary !== selectedCaption.start_word_id - 1) {
+        void applyCommand({ type: 'MoveBoundary', left_id: leftCaption.id, right_id: selectedCaption.id, boundary_word_id: boundary });
+      }
+    }
+  };
+
+  const splitSelectedCaption = () => {
+    if (!selectedCaption || splitAfterWordId === null) return;
+    void applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: splitAfterWordId });
+  };
+
   const renderPreview = async () => {
     if (!run) return;
     setStatus('Rendering 30-second preview…');
@@ -403,23 +441,28 @@ function AppShell() {
     }
   };
 
+  const openExportDialog = () => {
+    if (!project) return;
+    setExportUrl(null);
+    setIsExportDialogOpen(true);
+  };
+
   const exportFullVideo = async () => {
     if (!run || !project) return;
+    const filename = exportFilename.trim().replace(/[\\/:*?"<>|]/g, '_') || 'clip_automation_export.mp4';
+    setExportBusy(true);
     setIsExporting(true);
     setStatus('Exporting full video…');
     setError('');
     try {
-      const result = await api.export(run, project.revision);
-      setMediaOffset(0);
-      setMedia(result.media_url);
-      setMonitorMode('rendered');
-      setPlayhead(0);
-      setMediaError('');
-      setStatus(`Export ready · revision ${result.revision}`);
+      const result = await api.export(run, project.revision, filename);
+      setExportUrl(api.media(result.download_url || result.media_url));
+      setStatus(`Final export ready · ${result.filename || filename}`);
     } catch (exception) {
       setError((exception as Error).message);
       setStatus('Export failed');
     } finally {
+      setExportBusy(false);
       setIsExporting(false);
     }
   };
@@ -435,6 +478,7 @@ function AppShell() {
       if (report.state === 'ready') {
         const loaded = await api.project(run);
         setProject(loaded.project);
+        setWords(loaded.words || []);
         setMedia(loaded.media_url);
         setSourceMedia(loaded.media_url);
         setMonitorMode('source');
@@ -537,7 +581,7 @@ function AppShell() {
           <button disabled={!project} onClick={() => handleHistory('undo')}>↶</button>
           <button disabled={!project} onClick={() => handleHistory('redo')}>↷</button>
           <button className="secondary" disabled={!media || !project} onClick={renderPreview}>Preview</button>
-          <button className="accent" disabled={!project || isExporting} onClick={exportFullVideo}>{isExporting ? 'Exporting…' : 'Export'}</button>
+          <button className="accent" disabled={!project || isExporting} onClick={openExportDialog}>{isExporting ? 'Exporting…' : 'Export final'}</button>
         </div>
       </header>
 
@@ -561,6 +605,8 @@ function AppShell() {
         </form>
       </div>}
 
+      {isExportDialogOpen && <div className="modal-backdrop" role="presentation"><div className="create-modal export-modal"><div className="modal-header"><div><span className="eyebrow">FINAL DELIVERY</span><h2>Export final video</h2></div><button type="button" className="icon-button" onClick={() => setIsExportDialogOpen(false)} disabled={exportBusy}>×</button></div><p className="export-note">この操作で初めて最終動画をレンダーします。編集中のPreviewでは最終Exportは行いません。</p><label className="modal-field">ファイル名<input value={exportFilename} onChange={event => setExportFilename(event.target.value)} disabled={exportBusy} /></label>{exportUrl && <div className="export-ready"><strong>書き出し完了</strong><span>ノートPCへ保存するには下のボタンを押してください。ブラウザの保存先設定が使われます。</span><a className="accent download-button" href={exportUrl} download={exportFilename}>Download to notebook</a></div>}<div className="modal-actions"><button type="button" className="secondary" onClick={() => setIsExportDialogOpen(false)} disabled={exportBusy}>{exportUrl ? 'Close' : 'Cancel'}</button>{!exportUrl && <button type="button" className="accent" onClick={() => void exportFullVideo()} disabled={exportBusy}>{exportBusy ? 'Rendering final…' : 'Render final export'}</button>}</div></div></div>}
+
       <div className="editor-workspace">
         <aside className="media-panel">
           <div className="panel-tabs">{(['Project', 'Effects', 'History'] as PanelView[]).map(view => <button key={view} className={panelView === view ? 'active' : ''} aria-pressed={panelView === view} onClick={() => choosePanel(view)}>{view}</button>)}</div>
@@ -583,8 +629,9 @@ function AppShell() {
         <section className="monitor-panel">
           <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR <small className="monitor-mode">{monitorMode === 'rendered' ? 'RENDERED COMPOSITION' : 'SOURCE MEDIA'}</small></div><div className="monitor-toolbar-actions"><button className={monitorScale === 'fit' ? 'active' : ''} aria-pressed={monitorScale === 'fit'} onClick={() => { setMonitorScale('fit'); setStatus('Monitor fit selected'); }}>Fit</button><button className={monitorScale === '100%' ? 'active' : ''} aria-pressed={monitorScale === '100%'} onClick={() => { setMonitorScale('100%'); setStatus('Monitor 100% selected'); }}>100%</button>{monitorMode === 'rendered' && <button onClick={() => { setMedia(sourceMedia); setMediaOffset(0); setMonitorMode('source'); setStatus('Source media selected'); }}>Source</button>}<span className="timecode">{formatTime(playhead)}</span></div></div>
           <div className="monitor-stage" style={{ ['--monitor-aspect' as string]: monitorAspect }}>
+            <div className="monitor-zoom-strip"><button aria-label="Zoom out" onClick={() => setMonitorZoom(value => Math.max(25, value - 10))}>−</button><input aria-label="Monitor zoom" type="range" min="25" max="200" value={monitorZoom} onChange={event => setMonitorZoom(+event.target.value)} /><button aria-label="Zoom in" onClick={() => setMonitorZoom(value => Math.min(200, value + 10))}>＋</button><span>{monitorZoom}%</span><button onClick={() => setMonitorZoom(100)}>Fit height</button></div>
             <div className="safe-frame" />
-            {media ? <video ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
+            {media ? <video className="monitor-video" style={{ transform: `scale(${monitorZoom / 100})` }} ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
               setMediaError('This video cannot be decoded. Check the source media or choose another run.');
               setStatus('Media failed to load');
             }} onTimeUpdate={event => {
@@ -600,6 +647,7 @@ function AppShell() {
         <div className="workspace-resizer vertical-resizer" role="separator" aria-label="Resize inspector panel" onPointerDown={event => beginLayoutResize(event, 'right')} />
 
         <aside className="inspector-panel">
+          {selectedCaption && <div className="inspector-section word-edit-section"><div className="section-title">Whisper unit editing</div><div className="word-chip-list">{selectedWords.map(word => <button key={word.word_id} type="button" className={splitAfterWordId === word.word_id ? 'active' : ''} disabled={word.word_id === selectedCaption.end_word_id} onClick={() => setSplitAfterWordId(word.word_id)} title={`${word.timeline_start.toFixed(2)}s – ${word.timeline_end.toFixed(2)}s`}>{word.text}<small>{word.word_id}</small></button>)}</div><label className="compact-field">Split after<select aria-label="Split after transcript unit" value={splitAfterWordId ?? ''} onChange={event => setSplitAfterWordId(event.target.value === '' ? null : Number(event.target.value))}><option value="">Select a unit</option>{splitCandidates.map(word => <option key={word.word_id} value={word.word_id}>{word.word_id}: {word.text}</option>)}</select></label><button className="action-wide" disabled={splitAfterWordId === null} onClick={splitSelectedCaption}>Split at this Whisper unit</button><div className="boundary-controls"><label className="compact-field">Boundary<select aria-label="Boundary side" value={boundarySide} onChange={event => setBoundarySide(event.target.value as 'start' | 'end')}><option value="end">End / next caption</option><option value="start">Start / previous caption</option></select></label><div className="boundary-buttons"><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(-1)}>−1 unit</button><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(1)}>+1 unit</button></div></div></div>}
           {selectedCaption && <div className="inspector-section caption-style-section"><div className="section-title">Caption style</div><label className="compact-field">Template<select value={selectedTemplateId} onChange={event => applyCaptionTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{selectedTemplate && <div className="style-summary"><span className="style-swatch" style={{ background: selectedTemplate.primary_color }} /><span>{selectedTemplate.font_name} {selectedTemplate.font_size}px</span><span>{selectedTemplate.bold ? 'Bold' : 'Regular'}{selectedTemplate.italic ? ' Italic' : ''}</span></div>}<small className="inspector-note">Applied to the rendered composition. Source media stays unmodified.</small></div>}
           <div className="inspector-tabs">{(['Inspector', 'Metadata'] as InspectorView[]).map(view => <button key={view} className={inspectorView === view ? 'active' : ''} aria-pressed={inspectorView === view} onClick={() => setInspectorView(view)}>{view}</button>)}</div>
           {selectedCaption && inspectorView === 'Inspector' ? <>
@@ -624,6 +672,7 @@ function AppShell() {
           <div className="timeline-canvas" style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}>
             <div className="timeline-ruler" style={{ left: TRACK_HEADER_WIDTH, width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{ticks.map(time => <div key={time} className="ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time).slice(0, 5)}</span></div>)}</div>
             <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playhead * zoom }}><span className="playhead-handle" /></div>
+            <div className="track-row word-track"><div className="track-header"><strong>W1</strong><span>WHISPER UNITS</span><small>word</small></div><div className="track-lane word-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{words.filter(word => word.timeline_end >= visibleStart - 2 && word.timeline_start <= visibleEnd + 2).map(word => { const wordCaption = project?.captions.find(caption => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id); const isBoundary = project?.captions.some(caption => caption.start_word_id === word.word_id) || false; return <button key={word.word_id} type="button" className={`word-unit ${wordCaption?.id === selected ? 'in-caption' : ''} ${isBoundary ? 'caption-boundary' : ''}`} style={{ left: word.timeline_start * zoom, width: Math.max(14, (word.timeline_end - word.timeline_start) * zoom) }} onClick={event => { event.stopPropagation(); if (wordCaption) { setSelected(wordCaption.id); setDraftText(wordCaption.display_text); } seekVideo(word.timeline_start); }} title={`${word.word_id}: ${word.text} ${word.timeline_start.toFixed(2)}s–${word.timeline_end.toFixed(2)}s`}>{word.text}<i /></button>; })}</div></div>
             <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => { event.stopPropagation(); if (timelineTool === 'razor' && caption.start_word_id < caption.end_word_id) applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: Math.floor((caption.start_word_id + caption.end_word_id) / 2) }); else seekToCaption(caption); }} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
             <div className="track-row audio-track"><div className="track-header"><strong>A1</strong><span>AUDIO</span><small>🔊</small></div><div className="track-lane audio-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}><div className="audio-label">SOURCE AUDIO</div><div className="waveform">{Array.from({ length: Math.ceil(timelineWidth / 18) }).map((_, index) => <i key={index} style={{ height: `${14 + ((index * 17) % 35)}%` }} />)}</div></div></div>
           </div>
