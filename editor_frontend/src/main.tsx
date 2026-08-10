@@ -311,7 +311,15 @@ function AppShell() {
     setStatus('Saving…');
     setError('');
     try {
-      const next = await api.command(run, { command_id: uid(), base_revision: project.revision, ...body });
+      let commandBody = body;
+      if (body.type === 'SplitCaption' && typeof body.caption_id === 'string') {
+        const splitCaption = project.captions.find(caption => caption.id === body.caption_id);
+        const afterWordId = Number(body.after_word_id);
+        if (splitCaption && Number.isFinite(afterWordId)) {
+          commandBody = { ...body, ...splitTextForCaption(splitCaption, afterWordId) };
+        }
+      }
+      const next = await api.command(run, { command_id: uid(), base_revision: project.revision, ...commandBody });
       setProject(next);
       setSelected(current => next.captions.some(caption => caption.id === current) ? current : next.captions[0]?.id || '');
       setStatus(`Saved · revision ${next.revision}`);
@@ -508,7 +516,7 @@ function AppShell() {
 
   const splitSelectedCaption = () => {
     if (!selectedCaption || splitAfterWordId === null) return;
-    void applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: splitAfterWordId });
+    applySplitCaption(selectedCaption, splitAfterWordId);
   };
 
   const splitAtPlayhead = (caption: Caption | null = selectedCaption) => {
@@ -516,7 +524,7 @@ function AppShell() {
     const boundary = wordBoundaryForTime(playhead, caption);
     if (!boundary || boundary.afterWordId < caption.start_word_id || boundary.afterWordId >= caption.end_word_id) return;
     setSplitAfterWordId(boundary.afterWordId);
-    void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+    applySplitCaption(caption, boundary.afterWordId);
   };
 
   const mergeSelectedCaption = () => {
@@ -531,6 +539,26 @@ function AppShell() {
 
   const wordsForCaption = (caption: Caption) => orderedWords.filter(word => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id);
 
+  const splitTextForCaption = (caption: Caption, afterWordId: number) => {
+    const captionWords = wordsForCaption(caption);
+    const splitIndex = captionWords.filter(word => word.word_id <= afterWordId).length;
+    const text = caption.display_text || '';
+    const characterIndex = clamp(Math.round(text.length * splitIndex / Math.max(1, captionWords.length)), 1, Math.max(1, text.length - 1));
+    return {
+      left_display_text: text.slice(0, characterIndex).trim() || text.slice(0, characterIndex),
+      right_display_text: text.slice(characterIndex).trim() || text.slice(characterIndex),
+    };
+  };
+
+  const applySplitCaption = (caption: Caption, afterWordId: number) => {
+    void applyCommand({
+      type: 'SplitCaption',
+      caption_id: caption.id,
+      after_word_id: afterWordId,
+      ...splitTextForCaption(caption, afterWordId),
+    });
+  };
+
   const handleCaptionClipClick = (event: React.MouseEvent<HTMLDivElement>, caption: Caption) => {
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
@@ -544,7 +572,7 @@ function AppShell() {
       setPlayhead(boundary.time);
       if (boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id) {
         setSplitAfterWordId(boundary.afterWordId);
-        void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+        applySplitCaption(caption, boundary.afterWordId);
         return;
       }
     }
@@ -775,7 +803,7 @@ function AppShell() {
           setSelected(caption.id);
           setSplitAfterWordId(boundary.afterWordId);
           setPlayhead(boundary.time);
-          void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+          applySplitCaption(caption, boundary.afterWordId);
         }
       };
       node.addEventListener('click', handleClick, true);
@@ -920,6 +948,7 @@ function AppShell() {
           </div>}<small className="inspector-note">Changes update this monitor immediately. Save style to use the same decoration at final render.</small></div>}
           <div className="inspector-tabs">{(['Inspector', 'Metadata'] as InspectorView[]).map(view => <button key={view} className={inspectorView === view ? 'active' : ''} aria-pressed={inspectorView === view} onClick={() => setInspectorView(view)}>{view}</button>)}</div>
           {selectedCaption && inspectorView === 'Inspector' ? <>
+            {selectedCaption.text_status !== 'as_transcribed' && <button className="save-button edited-split-button" onClick={() => applySplitCaption(selectedCaption, Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2))}>Split edited caption</button>}
             <div className="inspector-header"><div><span className="eyebrow">CAPTION CLIP</span><h2>{selectedCaption.id}</h2></div><span className="status-chip">{selectedCaption.text_status}</span></div>
             <label className="field-label">Display text<textarea value={draftText} onChange={event => handleTextChange(event.target.value)} onBlur={saveTextImmediate} onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); saveTextImmediate(); } if (event.key === 'Escape') setDraftText(selectedCaption.display_text); }} /></label>
             <button className="save-button" onClick={saveTextImmediate}>Save caption <kbd>Ctrl ↵</kbd></button>

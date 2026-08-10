@@ -1008,3 +1008,11 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - Verification: galleria `py_compile` PASS; frontend `npm run build` PASS; browser on `20260806_204906` showed 38 clips, one visible caption lane, safe-frame 0, video controls false, media readyState 4/duration 107.883s; playback, live text, click split+Undo, edge drag+Undo, and template API GET passed. Existing unrelated untracked files were not staged.
 - 2026-08-11 subtitle timeline fix: the word-overlay enhancement was overriding `.timeline-clip` from `position:absolute` to `relative`, so clips stacked vertically and cutting was unreliable. It now preserves absolute positioning in the single V1 lane. V1 row height/clip label/word-unit sizes were increased for readability, and a numeric font-size input (12–180px) was added beside the range slider.
 - Browser verification on `20260806_204906`: first three clips all had `position:absolute` and identical `top` 535px; only `video-track` and `audio-track` were visible. Font size input changed 64→80px and monitor CSS variable changed to `80px`. Razor click split 7→8 clips, then UI Undo restored 7 clips (revision 19). Frontend `npm run build` PASS.
+
+## 2026-08-11 GUI総合チェックと字幕分割エラー修正
+
+- 実ブラウザGUIで`20260806_204906`を再選択し、再生/停止、Fit height、Monitor Zoom、Metadata/Inspector切替、字幕本文のライブ編集・保存・復元、Whisper単位Split、Merge、境界±1 unit、Razor分割、Undoを確認。各操作でエラーなし。
+- 編集済み字幕だけSplitが失敗する不具合を再現。フロントエンドは`left_display_text`/`right_display_text`を送っていたが、FastAPIの`CommandRequest`が2項目を定義していないためPydanticが捨てていた。`editor_api.py`へ両フィールドを追加し、編集済み字幕のSplit→8クリップ→Undo→7クリップをGUIで再確認。
+- 装飾のSave style、Apply to all captions→Undoも再確認。最初のAPI再起動直後に`Internal Server Error`を一度観測したが、再試行では80pxの保存を含めエラーなし。テストで作成した一時テンプレートは削除し、既存テンプレートを保全。
+- Previewを実行し、`Preview ready · revision 34`、RENDERED COMPOSITION、エラーなしを確認。Export finalはダイアログ、ファイル名入力、Cancelまで確認し、重い最終レンダーはテストで不要なため実行していない。
+- galleriaでfrontend `npm run build` PASS。既存の未追跡ファイルは今回もステージ/削除していない。

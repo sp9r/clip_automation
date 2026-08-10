@@ -33,6 +33,8 @@ class CommandRequest(BaseModel):
     base_revision: int
     caption_id: str | None = None
     display_text: str | None = None
+    left_display_text: str | None = None
+    right_display_text: str | None = None
     left_id: str | None = None
     right_id: str | None = None
     boundary_word_id: int | None = None
