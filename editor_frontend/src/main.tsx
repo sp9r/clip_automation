@@ -716,7 +716,10 @@ function AppShell() {
     clips.forEach((node, index) => {
       const caption = visibleCaptions[index];
       if (!caption) return;
-      node.style.position = 'relative';
+      // Keep the timeline clip absolutely positioned in the single V1 lane.
+      // The word-unit overlays are absolute children and do not require the
+      // clip itself to become a normal-flow element.
+      node.style.position = 'absolute';
       node.querySelectorAll('.dom-word-unit, .dom-drag-boundary').forEach(child => child.remove());
       const captionDuration = Math.max(0.001, caption.end - caption.start);
       wordsForCaption(caption).forEach(word => {
@@ -732,8 +735,8 @@ function AppShell() {
           overflow: 'hidden',
           borderLeft: '1px solid rgba(255,255,255,.28)',
           color: 'rgba(255,255,255,.66)',
-          fontSize: '9px',
-          lineHeight: '12px',
+          fontSize: '11px',
+          lineHeight: '14px',
           paddingLeft: '2px',
           pointerEvents: 'none',
           zIndex: '1',
@@ -898,7 +901,7 @@ function AppShell() {
           {selectedCaption && <div className="inspector-section word-edit-section"><div className="section-title">Whisper unit editing</div><div className="word-chip-list">{selectedWords.map(word => <button key={word.word_id} type="button" className={splitAfterWordId === word.word_id ? 'active' : ''} disabled={word.word_id === selectedCaption.end_word_id} onClick={() => setSplitAfterWordId(word.word_id)} title={`${word.timeline_start.toFixed(2)}s – ${word.timeline_end.toFixed(2)}s`}>{word.text}<small>{word.word_id}</small></button>)}</div><label className="compact-field">Split after<select aria-label="Split after transcript unit" value={splitAfterWordId ?? ''} onChange={event => setSplitAfterWordId(event.target.value === '' ? null : Number(event.target.value))}><option value="">Select a unit</option>{splitCandidates.map(word => <option key={word.word_id} value={word.word_id}>{word.word_id}: {word.text}</option>)}</select></label><button className="action-wide" disabled={splitAfterWordId === null} onClick={splitSelectedCaption}>Split at this Whisper unit</button><div className="boundary-controls"><label className="compact-field">Boundary<select aria-label="Boundary side" value={boundarySide} onChange={event => setBoundarySide(event.target.value as 'start' | 'end')}><option value="end">End / next caption</option><option value="start">Start / previous caption</option></select></label><div className="boundary-buttons"><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(-1)}>−1 unit</button><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(1)}>+1 unit</button></div></div></div>}
           {selectedCaption && <div className="inspector-section caption-style-section"><div className="section-title">Caption style</div><label className="compact-field">Template<select value={selectedTemplateId} onChange={event => applyCaptionTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{templateDraft && <div className="caption-style-controls">
             <label><span>Font</span><input value={templateDraft.font_name} onChange={event => updateTemplateDraft('font_name', event.target.value)} /></label>
-            <label><span>Size</span><input type="range" min="12" max="180" value={templateDraft.font_size} onChange={event => updateTemplateDraft('font_size', Number(event.target.value))} /><output>{templateDraft.font_size}px</output></label>
+            <label><span>Size</span><input type="range" min="12" max="180" value={templateDraft.font_size} onChange={event => updateTemplateDraft('font_size', Number(event.target.value))} /><input className="caption-number-input" aria-label="Font size in pixels" type="number" min="12" max="180" value={templateDraft.font_size} onChange={event => updateTemplateDraft('font_size', clamp(Number(event.target.value) || 12, 12, 180))} /><output>{templateDraft.font_size}px</output></label>
             <label><span>Text color</span><input type="color" value={templateDraft.primary_color} onChange={event => updateTemplateDraft('primary_color', event.target.value)} /></label>
             <label><span>Outline</span><input type="range" min="0" max="24" value={templateDraft.outline} onChange={event => updateTemplateDraft('outline', Number(event.target.value))} /><output>{templateDraft.outline}px</output></label>
             <label><span>Outline color</span><input type="color" value={templateDraft.outline_color} onChange={event => updateTemplateDraft('outline_color', event.target.value)} /></label>
