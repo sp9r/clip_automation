@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from caption_commands import CaptionCommandService
 from timeline_project import load_timeline_project, validate_timeline_project, validate_transcript_words
-from subtitle_project import write_ass_subtitles
+from subtitle_project import delete_user_template, load_templates, save_user_template, validate_template, write_ass_subtitles
 from timeline_preparation import TimelinePreparationService
 from project_creation import (
     create_project_run,
@@ -126,6 +126,27 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/project-presets")
     def project_presets():
         return list(load_project_settings_presets().values())
+
+    @app.get("/api/subtitle-templates")
+    def subtitle_templates():
+        return list(load_templates().values())
+
+    @app.post("/api/subtitle-templates")
+    async def save_subtitle_template(request: Request):
+        try:
+            template = validate_template(await request.json())
+            return save_user_template(template)
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.delete("/api/subtitle-templates/{template_id}")
+    def delete_subtitle_template(template_id: str):
+        try:
+            if not delete_user_template(template_id):
+                raise HTTPException(404, "Subtitle template not found.")
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return {"deleted": template_id}
 
     @app.post("/api/projects")
     async def create_project(request: Request, background_tasks: BackgroundTasks):

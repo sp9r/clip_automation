@@ -1,5 +1,6 @@
 export type Caption={id:string;start_word_id:number;end_word_id:number;start:number;end:number;source_text:string;display_text:string;text_status:string;template_id:string}
-export type Project={revision:number;captions:Caption[];output?:{width?:number;height?:number}}
+export type Project={revision:number;captions:Caption[];output?:{width?:number;height?:number};default_template_id?:string}
+export type CaptionTemplate={id:string;name:string;font_name:string;font_size:number;primary_color:string;outline_color:string;bold:boolean;italic:boolean;outline:number;shadow:number;alignment:number;margin_v:number;position_x?:number|null;position_y?:number|null;user_defined?:boolean}
 export type Highlight={start:number;end:number;reason?:string}
 export type EditRegion={id:string;start:number;end:number;mode:'keep'|'delete';default_keep?:boolean}
 export type Run={run_id:string;state:'uploading'|'queued'|'not_ready'|'preparing'|'ready'|'needs_review'|'invalid'|'locked'|'failed';timeline_ready:boolean;proxy_ready:boolean}
@@ -14,6 +15,8 @@ export const api={
   creationStatus:(id:string)=>call<CreationStatus>(`/api/runs/${id}/creation-status`),
   prepare:(id:string)=>call<{state:string;word_count:number;caption_count:number;first_mismatch?:unknown}>(`/api/runs/${id}/prepare-timeline`,{method:'POST'}),
   project:(id:string)=>call<{project:Project;word_count:number;media_url:string|null;highlights:Highlight[];edit_regions:EditRegion[]}>(`/api/projects/${id}`),
+  captionTemplates:()=>call<CaptionTemplate[]>('/api/subtitle-templates'),
+  saveCaptionTemplate:(template:Partial<CaptionTemplate>)=>call<CaptionTemplate>('/api/subtitle-templates',{method:'POST',body:JSON.stringify(template)}),
   editRegions:(id:string,regions:EditRegion[])=>call<{regions:EditRegion[]}>(`/api/projects/${id}/edit-regions`,{method:'POST',body:JSON.stringify({regions})}),
   timeline:(id:string,start:number,end:number)=>call<{captions:Caption[]}>(`/api/projects/${id}/timeline?start=${start}&end=${end}`),
   command:(id:string,body:Record<string,unknown>)=>call<Project>(`/api/projects/${id}/commands`,{method:'POST',body:JSON.stringify(body)}),

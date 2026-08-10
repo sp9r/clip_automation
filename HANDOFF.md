@@ -973,3 +973,11 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - 長尺では候補数を動画長から最大50件まで要求し、文字起こし全体を均等サンプリングしてOllamaへ渡すよう変更。
 - 実runの再解析結果: 候補 `41.1–101.1秒`、領域 `0–41.1 DELETE / 41.1–101.1 KEEP / 101.1–104.23 DELETE`。ブラウザで先頭DELETEをKEEPへ変更し、再選択後も保存状態を確認。
 - 検証: `py_compile` PASS、`npm run build` PASS、実ブラウザでCut candidates表示・DELETE→KEEP操作・再読込後の保持を確認。pytestはgalleria環境にpytest未導入のため未実行。
++## 2026-08-10 NLE機能監査とP0改善
+
+- 必要機能の監査を実施し、標準編集、シーケンス/トラック、プレビュー/合成、字幕、音声、エフェクト、書き出し、レイアウトをP0〜P3へ整理した。詳細はObsidianの[[clip_automation_nle_function_audit_20260810]]。
+- プレビューのDOM字幕を廃止し、通常時はSOURCE MEDIA、Preview/Export後はFFmpegのRENDERED COMPOSITIONだけを表示する方式へ変更。
+- 出力アスペクト比を監視画面へ反映。左右パネルとタイムライン上端をドラッグリサイズでき、サイズはlocalStorageへ保存。
+- 字幕テンプレート一覧/保存APIとInspectorのTemplate選択を追加。ApplyCaptionStyleで保存し、ASSレンダーへ反映。
+- 検証: py_compile PASS、npm run build PASS、実ブラウザ実動画20260806_204906で元動画再生・テンプレート変更・Preview 30秒・rendered media readyState 4・1920/1080表示・DOM字幕0件・console error 0件。
+- 未完了: sequence.jsonによるV1/A1/C1トラック分離、実波形、Trim/Ripple/Slip/Slide、DELETE領域のExport反映、エフェクト/キーフレーム、手動timing override。

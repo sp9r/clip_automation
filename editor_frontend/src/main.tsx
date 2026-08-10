@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, Caption, CreationStatus, EditRegion, Project, ProjectPreset, Run } from './api';
+import { api, Caption, CaptionTemplate, CreationStatus, EditRegion, Project, ProjectPreset, Run } from './api';
 import './style.css';
 
 const uid = () => crypto.randomUUID();
@@ -20,6 +20,21 @@ type WorkspaceView = 'Editing' | 'Audio' | 'Captions';
 type PanelView = 'Project' | 'Effects' | 'History';
 type InspectorView = 'Inspector' | 'Metadata';
 type TimelineTool = 'select' | 'razor' | 'type';
+type Layout = { left: number; right: number; timeline: number };
+type LayoutResize = { edge: 'left' | 'right' | 'timeline'; startX: number; startY: number; layout: Layout };
+const DEFAULT_LAYOUT: Layout = { left: 252, right: 284, timeline: 306 };
+const loadLayout = (): Layout => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem('clip-automation-editor-layout') || '{}');
+    return {
+      left: clamp(Number(saved.left) || DEFAULT_LAYOUT.left, 190, 420),
+      right: clamp(Number(saved.right) || DEFAULT_LAYOUT.right, 220, 460),
+      timeline: clamp(Number(saved.timeline) || DEFAULT_LAYOUT.timeline, 220, 620),
+    };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+};
 
 function AppShell() {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -55,12 +70,17 @@ function AppShell() {
   const [creationStatus, setCreationStatus] = useState<CreationStatus | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [presets, setPresets] = useState<ProjectPreset[]>([]);
+  const [templates, setTemplates] = useState<CaptionTemplate[]>([]);
+  const [monitorMode, setMonitorMode] = useState<'source' | 'rendered'>('source');
+  const [sourceMedia, setSourceMedia] = useState<string | null>(null);
+  const [layout, setLayout] = useState<Layout>(loadLayout);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
   const draftTimer = useRef<number | null>(null);
   const saveInFlight = useRef(false);
   const resizeRef = useRef<ResizeSession | null>(null);
+  const layoutResizeRef = useRef<LayoutResize | null>(null);
 
   const selectedRun = runs.find(item => item.run_id === run);
   const selectedCaption = project?.captions.find(caption => caption.id === selected) || null;
@@ -74,6 +94,11 @@ function AppShell() {
   const viewportWidth = timelineRef.current?.clientWidth || 900;
   const visibleEnd = visibleStart + viewportWidth / zoom;
   const timelineWidth = Math.max(1100, duration * zoom + 180);
+  const monitorAspect = project?.output?.width && project.output.height
+    ? `${project.output.width} / ${project.output.height}`
+    : '16 / 9';
+  const selectedTemplateId = selectedCaption?.template_id || project?.default_template_id || 'standard';
+  const selectedTemplate = templates.find(template => template.id === selectedTemplateId) || templates[0] || null;
 
   const visibleCaptions = useMemo(
     () => project?.captions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2) || [],
@@ -106,6 +131,42 @@ function AppShell() {
     setStatus(`${tool === 'select' ? 'Select' : tool === 'razor' ? 'Razor' : 'Type'} tool selected`);
   };
 
+  const beginLayoutResize = (event: React.PointerEvent, edge: LayoutResize['edge']) => {
+    event.preventDefault();
+    layoutResizeRef.current = { edge, startX: event.clientX, startY: event.clientY, layout };
+    document.body.classList.add('layout-resizing');
+  };
+
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      const session = layoutResizeRef.current;
+      if (!session) return;
+      const deltaX = event.clientX - session.startX;
+      const deltaY = session.startY - event.clientY;
+      setLayout(current => {
+        if (session.edge === 'left') return { ...current, left: clamp(session.layout.left + deltaX, 190, 420) };
+        if (session.edge === 'right') return { ...current, right: clamp(session.layout.right - deltaX, 220, 460) };
+        return { ...current, timeline: clamp(session.layout.timeline + deltaY, 220, 620) };
+      });
+    };
+    const up = () => {
+      if (!layoutResizeRef.current) return;
+      layoutResizeRef.current = null;
+      document.body.classList.remove('layout-resizing');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+  }, []);
+
+  const resetLayout = () => {
+    setLayout(DEFAULT_LAYOUT);
+    setStatus('Editor layout reset');
+  };
+
   useEffect(() => {
     api.runs()
       .then(nextRuns => {
@@ -117,7 +178,12 @@ function AppShell() {
       })
       .catch((exception: Error) => setError(exception.message));
     api.presets().then(setPresets).catch(() => setPresets([]));
+    api.captionTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem('clip-automation-editor-layout', JSON.stringify(layout));
+  }, [layout]);
 
   useEffect(() => {
     if (!run) return;
@@ -126,6 +192,8 @@ function AppShell() {
         setProject(result.project);
         setEditRegions(result.edit_regions || []);
         setMedia(result.media_url);
+        setSourceMedia(result.media_url);
+        setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
         setSelected(result.project.captions[0]?.id || '');
@@ -306,6 +374,11 @@ function AppShell() {
     }
   };
 
+  const applyCaptionTemplate = (templateId: string) => {
+    if (!selectedCaption) return;
+    void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: [selectedCaption.id], template_id: templateId });
+  };
+
   const renderPreview = async () => {
     if (!run) return;
     setStatus('Rendering 30-second preview…');
@@ -320,6 +393,7 @@ function AppShell() {
       const result = await api.render(run, start, end);
       setMediaOffset(start);
       setMedia(result.media_url);
+      setMonitorMode('rendered');
       setPlayhead(start);
       setMediaError('');
       setStatus(`Preview ready · revision ${result.revision}`);
@@ -338,6 +412,7 @@ function AppShell() {
       const result = await api.export(run, project.revision);
       setMediaOffset(0);
       setMedia(result.media_url);
+      setMonitorMode('rendered');
       setPlayhead(0);
       setMediaError('');
       setStatus(`Export ready · revision ${result.revision}`);
@@ -361,6 +436,8 @@ function AppShell() {
         const loaded = await api.project(run);
         setProject(loaded.project);
         setMedia(loaded.media_url);
+        setSourceMedia(loaded.media_url);
+        setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
         setSelected(loaded.project.captions[0]?.id || '');
@@ -438,7 +515,7 @@ function AppShell() {
   });
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" style={{ ['--left-panel-width' as string]: `${layout.left}px`, ['--right-panel-width' as string]: `${layout.right}px`, ['--timeline-height' as string]: `${layout.timeline}px` }}>
       <header className="appbar">
         <div className="brandmark">CA</div>
         <div className="brand-copy"><strong>Clip Automation</strong><span>Unified Editor</span></div>
@@ -501,10 +578,11 @@ function AppShell() {
           <div className="bin-section muted-bin"><div className="bin-title"><span>▸</span><strong>Needs preparation</strong><small>{runs.filter(item => !item.timeline_ready).length}</small></div></div>
           <div className="media-footer"><span>LOCAL PROJECT</span><span>•</span><span>{runs.length} runs</span></div>
         </aside>
+        <div className="workspace-resizer vertical-resizer" role="separator" aria-label="Resize media panel" onPointerDown={event => beginLayoutResize(event, 'left')} />
 
         <section className="monitor-panel">
-          <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR</div><div className="monitor-toolbar-actions"><button className={monitorScale === 'fit' ? 'active' : ''} aria-pressed={monitorScale === 'fit'} onClick={() => { setMonitorScale('fit'); setStatus('Monitor fit selected'); }}>Fit</button><button className={monitorScale === '100%' ? 'active' : ''} aria-pressed={monitorScale === '100%'} onClick={() => { setMonitorScale('100%'); setStatus('Monitor 100% selected'); }}>100%</button><span className="timecode">{formatTime(playhead)}</span></div></div>
-          <div className="monitor-stage">
+          <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR <small className="monitor-mode">{monitorMode === 'rendered' ? 'RENDERED COMPOSITION' : 'SOURCE MEDIA'}</small></div><div className="monitor-toolbar-actions"><button className={monitorScale === 'fit' ? 'active' : ''} aria-pressed={monitorScale === 'fit'} onClick={() => { setMonitorScale('fit'); setStatus('Monitor fit selected'); }}>Fit</button><button className={monitorScale === '100%' ? 'active' : ''} aria-pressed={monitorScale === '100%'} onClick={() => { setMonitorScale('100%'); setStatus('Monitor 100% selected'); }}>100%</button>{monitorMode === 'rendered' && <button onClick={() => { setMedia(sourceMedia); setMediaOffset(0); setMonitorMode('source'); setStatus('Source media selected'); }}>Source</button>}<span className="timecode">{formatTime(playhead)}</span></div></div>
+          <div className="monitor-stage" style={{ ['--monitor-aspect' as string]: monitorAspect }}>
             <div className="safe-frame" />
             {media ? <video ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
               setMediaError('This video cannot be decoded. Check the source media or choose another run.');
@@ -516,12 +594,13 @@ function AppShell() {
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
             }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No proxy loaded</strong><small>Caption editing is available without media.</small></div>}
             {mediaError && <div className="media-error"><strong>Media error</strong><span>{mediaError}</span></div>}
-            <div className="caption-overlay">{project?.captions.find(caption => playhead >= caption.start && playhead < caption.end)?.display_text}</div>
           </div>
           <div className="transport-bar"><button onClick={() => nudgeVideo(-1)}>−1s</button><button className="play-button" aria-label={isPlaying ? 'Pause' : 'Play'} onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) void videoRef.current.play(); else videoRef.current.pause(); }}>{isPlaying ? 'Ⅱ' : '▶'}</button><button onClick={() => nudgeVideo(1)}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
         </section>
+        <div className="workspace-resizer vertical-resizer" role="separator" aria-label="Resize inspector panel" onPointerDown={event => beginLayoutResize(event, 'right')} />
 
         <aside className="inspector-panel">
+          {selectedCaption && <div className="inspector-section caption-style-section"><div className="section-title">Caption style</div><label className="compact-field">Template<select value={selectedTemplateId} onChange={event => applyCaptionTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{selectedTemplate && <div className="style-summary"><span className="style-swatch" style={{ background: selectedTemplate.primary_color }} /><span>{selectedTemplate.font_name} {selectedTemplate.font_size}px</span><span>{selectedTemplate.bold ? 'Bold' : 'Regular'}{selectedTemplate.italic ? ' Italic' : ''}</span></div>}<small className="inspector-note">Applied to the rendered composition. Source media stays unmodified.</small></div>}
           <div className="inspector-tabs">{(['Inspector', 'Metadata'] as InspectorView[]).map(view => <button key={view} className={inspectorView === view ? 'active' : ''} aria-pressed={inspectorView === view} onClick={() => setInspectorView(view)}>{view}</button>)}</div>
           {selectedCaption && inspectorView === 'Inspector' ? <>
             <div className="inspector-header"><div><span className="eyebrow">CAPTION CLIP</span><h2>{selectedCaption.id}</h2></div><span className="status-chip">{selectedCaption.text_status}</span></div>
@@ -535,6 +614,7 @@ function AppShell() {
       </div>
 
       <section className={`timeline-panel ${isResizing ? 'is-resizing' : ''}`} style={{ gridTemplateRows: 'auto 42px minmax(0, 1fr) 24px' }}>
+        <div className="timeline-resizer" role="separator" aria-label="Resize timeline" onPointerDown={event => beginLayoutResize(event, 'timeline')} />
         <div className="edit-region-panel" style={{ padding: '8px 12px', borderBottom: '1px solid #343b47', background: '#171b22' }}>
           <div className="edit-region-heading" style={{ display: 'flex', gap: 12, alignItems: 'baseline', marginBottom: 6 }}><strong>Cut candidates</strong><span style={{ color: '#8995a6', fontSize: 11 }}>Highlighted ranges are kept. Other ranges start as delete areas.</span></div>
           <div className="edit-region-list" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>{editRegions.map(region => <button key={region.id} type="button" className={`edit-region-chip ${region.mode}`} onClick={() => void toggleEditRegion(region)} style={{ display: 'grid', gap: 2, minWidth: 150, textAlign: 'left', borderColor: region.mode === 'keep' ? '#3c855e' : '#9a4a4d', background: region.mode === 'keep' ? '#1c3828' : '#321e24' }}><strong>{region.mode === 'keep' ? 'KEEP' : 'DELETE'}</strong><span>{formatTime(region.start)} – {formatTime(region.end)}</span><small>{region.mode === 'keep' ? 'Click to mark for deletion' : 'Click to keep this range'}</small></button>)}</div>
