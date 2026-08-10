@@ -899,3 +899,11 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 ```
 
 その後、ブラウザで`http://127.0.0.1:8766/`を開く。APIを再起動したい場合だけ、既存APIのPowerShellで`Ctrl+C`を押してから起動し直す。
+
+## 2026-08-10 新規プロジェクト作成導線の現状
+
+- Unified Editor の `PROJECT` セレクターと左側の Project パネルは、既存 run の選択専用である。
+- 現在の画面には「新規プロジェクト」「新規 run」ボタンはなく、バックエンドにも新規作成用 endpoint はない。
+- `Prepare` は、選択した既存の未準備 run に対して timeline を準備する機能であり、新規動画プロジェクトを作る機能ではない。
+- 新規動画を編集対象にする現在の手順は、pipeline で新しい run を作成し、動画・Whisper transcript・字幕・proxy 等を生成し、`prepare-timeline` を実行してから Editor の run 一覧を再読込する流れになる。
+- 今後は、動画選択、run 作成、解析・proxy 生成、v2 project 生成、run 一覧更新をまとめた「New Project」導線を Editor に追加する必要がある。
