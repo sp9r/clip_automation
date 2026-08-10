@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -14,6 +15,13 @@ from caption_commands import CaptionCommandService
 from timeline_project import load_timeline_project, validate_timeline_project, validate_transcript_words
 from subtitle_project import write_ass_subtitles
 from timeline_preparation import TimelinePreparationService
+from project_creation import (
+    create_project_run,
+    load_creation_status,
+    run_project_pipeline,
+    save_creation_status,
+)
+from project_settings import load_project_settings_presets
 
 
 class CommandRequest(BaseModel):
@@ -33,6 +41,9 @@ class CommandRequest(BaseModel):
 class RenderRequest(BaseModel):
     start: float
     end: float
+
+
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024
 
 
 def _json(path: Path):
@@ -58,7 +69,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8766", "http://localhost:8766"],
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-File-Name", "X-Project-Name", "X-Preset-Id", "X-Use-Llm"],
     )
 
     def run_dir(run_id: str) -> Path:
@@ -94,8 +105,12 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
                 continue
             report_path = directory / "migration_report.json"
             report = _json(report_path) if report_path.is_file() else None
+            creation = load_creation_status(directory) or {}
             ready_files = (directory / "caption_project.v2.json").is_file() and (directory / "transcript_words.json").is_file()
-            state = "ready" if ready_files and (not report or report.get("state") == "ready") else (report or {}).get("state", "not_ready")
+            if creation.get("state") in {"uploading", "queued", "preparing", "failed"}:
+                state = creation["state"]
+            else:
+                state = "ready" if ready_files and (not report or report.get("state") == "ready") else (report or {}).get("state", "not_ready")
             result.append({
                 "run_id": directory.name,
                 "state": state,
@@ -103,6 +118,61 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
                 "proxy_ready": (directory / "preview_proxy.mp4").is_file(),
             })
         return result
+
+    @app.get("/api/project-presets")
+    def project_presets():
+        return list(load_project_settings_presets().values())
+
+    @app.post("/api/projects")
+    async def create_project(request: Request, background_tasks: BackgroundTasks):
+        filename = request.headers.get("x-file-name", "source.mp4")
+        project_name = request.headers.get("x-project-name", "New Project")
+        preset_id = request.headers.get("x-preset-id", "fhd_landscape")
+        use_llm = request.headers.get("x-use-llm", "true").lower() != "false"
+        try:
+            run_id, run_directory, source_path, settings = create_project_run(
+                root,
+                filename=filename,
+                project_name=project_name,
+                preset_id=preset_id,
+                use_llm=use_llm,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+        size = 0
+        try:
+            with source_path.open("wb") as output:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise ValueError("Video files must be 8GB or smaller.")
+                    output.write(chunk)
+        except ValueError as error:
+            source_path.unlink(missing_ok=True)
+            save_creation_status(run_directory, {"state": "failed", "error": str(error)})
+            raise HTTPException(413, str(error)) from error
+        except OSError as error:
+            source_path.unlink(missing_ok=True)
+            save_creation_status(run_directory, {"state": "failed", "error": "Failed to save the video."})
+            raise HTTPException(500, "Failed to save the video.") from error
+
+        if size == 0:
+            source_path.unlink(missing_ok=True)
+            save_creation_status(run_directory, {"state": "failed", "error": "The video file is empty."})
+            raise HTTPException(422, "The video file is empty.")
+
+        save_creation_status(run_directory, {"state": "queued", "bytes": size, "stage": "upload", "message": "Video received."})
+        background_tasks.add_task(run_project_pipeline, run_directory, source_path, settings)
+        return {"run_id": run_id, "state": "queued", "bytes": size}
+
+    @app.get("/api/runs/{run_id}/creation-status")
+    def creation_status(run_id: str):
+        directory = run_dir(run_id)
+        status = load_creation_status(directory)
+        if status is None:
+            raise HTTPException(404, "Creation status not found.")
+        return status
 
     @app.post("/api/runs/{run_id}/prepare-timeline")
     def prepare_timeline(run_id: str):

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, Caption, Project, Run } from './api';
+import { api, Caption, CreationStatus, Project, ProjectPreset, Run } from './api';
 import './style.css';
 
 const uid = () => crypto.randomUUID();
@@ -44,6 +44,15 @@ function AppShell() {
   const [inspectorView, setInspectorView] = useState<InspectorView>('Inspector');
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
   const [monitorScale, setMonitorScale] = useState<'fit' | '100%'>('fit');
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [creationFile, setCreationFile] = useState<File | null>(null);
+  const [creationName, setCreationName] = useState('');
+  const [creationPreset, setCreationPreset] = useState('fhd_landscape');
+  const [creationUseLlm, setCreationUseLlm] = useState(true);
+  const [creationRunId, setCreationRunId] = useState('');
+  const [creationStatus, setCreationStatus] = useState<CreationStatus | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [presets, setPresets] = useState<ProjectPreset[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -103,6 +112,7 @@ function AppShell() {
         setStatus(preferred ? 'Ready to edit' : 'Select a timeline-ready run');
       })
       .catch((exception: Error) => setError(exception.message));
+    api.presets().then(setPresets).catch(() => setPresets([]));
   }, []);
 
   useEffect(() => {
@@ -119,6 +129,38 @@ function AppShell() {
       })
       .catch((exception: Error) => setError(exception.message));
   }, [run, runLoadNonce]);
+
+  useEffect(() => {
+    if (!creationRunId) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const nextStatus = await api.creationStatus(creationRunId);
+        if (!active) return;
+        setCreationStatus(nextStatus);
+        if (nextStatus.state === 'ready') {
+          const nextRuns = await api.runs();
+          if (!active) return;
+          setRuns(nextRuns);
+          setIsCreating(false);
+          setCreationRunId('');
+          setIsCreateOpen(false);
+          selectRun(creationRunId);
+          setStatus('New project ready to edit');
+        } else if (nextStatus.state === 'failed') {
+          setIsCreating(false);
+          setCreationRunId('');
+          setStatus('New project failed');
+          setError(nextStatus.error || nextStatus.message || '新規プロジェクトの作成に失敗しました。');
+        }
+      } catch (exception) {
+        if (active) setError((exception as Error).message);
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [creationRunId]);
 
   useEffect(() => {
     if (selectedCaption) setDraftText(selectedCaption.display_text);
@@ -305,6 +347,32 @@ function AppShell() {
     }
   };
 
+  const submitNewProject = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!creationFile || isCreating) return;
+    setIsCreating(true);
+    setError('');
+    setStatus('Uploading new project…');
+    try {
+      const name = creationName.trim() || creationFile.name.replace(/.[^.]+$/, '');
+      const result = await api.createProject(creationFile, name, creationPreset, creationUseLlm);
+      setCreationRunId(result.run_id);
+      setCreationStatus({ state: result.state, stage: 'upload', progress: 0, message: 'Video received.' });
+    } catch (exception) {
+      setIsCreating(false);
+      setStatus('New project failed');
+      setError((exception as Error).message);
+    }
+  };
+
+  const closeCreateProject = () => {
+    if (isCreating) return;
+    setIsCreateOpen(false);
+    setCreationFile(null);
+    setCreationName('');
+    setCreationStatus(null);
+  };
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const active = document.activeElement?.tagName;
@@ -358,6 +426,7 @@ function AppShell() {
         <div className="appbar-spacer" />
         <div className="status-line"><span className="status-dot" />{status}</div>
         <div className="header-actions">
+          <button className="new-project-button" onClick={() => setIsCreateOpen(true)}>＋ New Project</button>
           {selectedRun && !selectedRun.timeline_ready && <button className="accent" onClick={prepareTimeline}>Prepare</button>}
           <button disabled={!project} onClick={() => handleHistory('undo')}>↶</button>
           <button disabled={!project} onClick={() => handleHistory('redo')}>↷</button>
@@ -367,6 +436,24 @@ function AppShell() {
       </header>
 
       {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError('')}>Dismiss</button></div>}
+
+      {isCreateOpen && <div className="modal-backdrop" role="presentation">
+        <form className="create-modal" onSubmit={submitNewProject}>
+          <div className="modal-header"><div><span className="eyebrow">PROJECT SETUP</span><h2>New Project</h2></div><button type="button" className="icon-button" onClick={closeCreateProject} disabled={isCreating}>×</button></div>
+          <label className="modal-field">Video file<input type="file" accept="video/*,.mkv,.webm" onChange={event => {
+            const file = event.target.files?.[0] || null;
+            setCreationFile(file);
+            if (file && !creationName) setCreationName(file.name.replace(/.[^.]+$/, ''));
+          }} /></label>
+          <label className="modal-field">Project name<input value={creationName} onChange={event => setCreationName(event.target.value)} placeholder="New Project" /></label>
+          <label className="modal-field">Format<select value={creationPreset} onChange={event => setCreationPreset(event.target.value)}>
+            {presets.length ? presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>) : <option value="fhd_landscape">Standard Landscape FHD (1920x1080)</option>}
+          </select></label>
+          <label className="modal-checkbox"><input type="checkbox" checked={creationUseLlm} onChange={event => setCreationUseLlm(event.target.checked)} /> Use Ollama/LLM caption segmentation</label>
+          {creationStatus && <div className={`creation-progress ${creationStatus.state === 'failed' ? 'failed' : ''}`}><div className="creation-progress-heading"><strong>{creationStatus.message || 'Preparing…'}</strong><span>{creationStatus.stage || 'upload'}</span></div><div className="progress-track"><i style={{ width: `${Math.round((creationStatus.progress || 0) * 100)}%` }} /></div><small>{creationStatus.state === 'failed' ? (creationStatus.error || 'Check the error banner above.') : (creationStatus.progress ? `${Math.round(creationStatus.progress * 100)}%` : 'Starting processing…')} · Editor will switch automatically when ready</small></div>}
+          <div className="modal-actions"><button type="button" className="secondary" onClick={closeCreateProject} disabled={isCreating}>Cancel</button><button type="submit" className="accent" disabled={!creationFile || isCreating}>{isCreating ? 'Creating…' : 'Create project'}</button></div>
+        </form>
+      </div>}
 
       <div className="editor-workspace">
         <aside className="media-panel">
