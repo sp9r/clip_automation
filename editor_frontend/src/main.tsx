@@ -16,6 +16,10 @@ const formatTime = (seconds: number) => {
 
 type ResizeEdge = 'start' | 'end';
 type ResizeSession = { captionId: string; edge: ResizeEdge; startX: number };
+type WorkspaceView = 'Editing' | 'Audio' | 'Captions';
+type PanelView = 'Project' | 'Effects' | 'History';
+type InspectorView = 'Inspector' | 'Metadata';
+type TimelineTool = 'select' | 'razor' | 'type';
 
 function AppShell() {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -33,6 +37,12 @@ function AppShell() {
   const [draftText, setDraftText] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('Editing');
+  const [panelView, setPanelView] = useState<PanelView>('Project');
+  const [inspectorView, setInspectorView] = useState<InspectorView>('Inspector');
+  const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
+  const [monitorScale, setMonitorScale] = useState<'fit' | '100%'>('fit');
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -70,6 +80,13 @@ function AppShell() {
     setSelected('');
     setError('');
     setMediaError('');
+  };
+
+  const chooseWorkspace = (view: WorkspaceView) => { setWorkspaceView(view); setStatus(`${view} workspace selected`); };
+  const choosePanel = (view: PanelView) => { setPanelView(view); setStatus(`${view} panel selected`); };
+  const chooseTool = (tool: TimelineTool) => {
+    setTimelineTool(tool);
+    setStatus(`${tool === 'select' ? 'Select' : tool === 'razor' ? 'Razor' : 'Type'} tool selected`);
   };
 
   useEffect(() => {
@@ -132,20 +149,36 @@ function AppShell() {
     }
   };
 
+  const seekVideo = (requestedTime: number) => {
+    const mediaDuration = videoRef.current?.duration;
+    const usableMediaDuration = typeof mediaDuration === 'number' && Number.isFinite(mediaDuration) && mediaDuration > 0
+      ? mediaDuration
+      : null;
+    const maxTime = usableMediaDuration !== null
+      ? Math.min(duration, usableMediaDuration)
+      : duration;
+    const nextTime = clamp(requestedTime, 0, maxTime);
+    setPlayhead(nextTime);
+    if (videoRef.current) videoRef.current.currentTime = nextTime;
+  };
+
+  const nudgeVideo = (delta: number) => {
+    const currentTime = videoRef.current?.currentTime ?? playhead;
+    seekVideo(currentTime + delta);
+  };
+
   const setPlayheadAt = (clientX: number) => {
     if (!timelineRef.current) return;
     const rect = timelineRef.current.getBoundingClientRect();
     const x = clientX - rect.left + timelineRef.current.scrollLeft - TRACK_HEADER_WIDTH;
     const nextTime = clamp(x / zoom, 0, duration);
-    setPlayhead(snap ? Math.round(nextTime * 10) / 10 : nextTime);
-    if (videoRef.current) videoRef.current.currentTime = nextTime;
+    seekVideo(snap ? Math.round(nextTime * 10) / 10 : nextTime);
   };
 
   const seekToCaption = (caption: Caption) => {
     setSelected(caption.id);
     setDraftText(caption.display_text);
-    setPlayhead(caption.start);
-    if (videoRef.current) videoRef.current.currentTime = caption.start;
+    seekVideo(caption.start);
   };
 
   const beginResize = (event: React.PointerEvent, caption: Caption, edge: ResizeEdge) => {
@@ -310,7 +343,7 @@ function AppShell() {
           </select>
         </label>
         <div className="workspace-tabs">
-          <button className="active">Editing</button><button>Audio</button><button>Captions</button>
+          {(['Editing', 'Audio', 'Captions'] as WorkspaceView[]).map(view => <button key={view} className={workspaceView === view ? 'active' : ''} aria-pressed={workspaceView === view} onClick={() => chooseWorkspace(view)}>{view}</button>)}
         </div>
         <div className="appbar-spacer" />
         <div className="status-line"><span className="status-dot" />{status}</div>
@@ -327,7 +360,7 @@ function AppShell() {
 
       <div className="editor-workspace">
         <aside className="media-panel">
-          <div className="panel-tabs"><button className="active">Project</button><button>Effects</button><button>History</button></div>
+          <div className="panel-tabs">{(['Project', 'Effects', 'History'] as PanelView[]).map(view => <button key={view} className={panelView === view ? 'active' : ''} aria-pressed={panelView === view} onClick={() => choosePanel(view)}>{view}</button>)}</div>
           <div className="panel-heading"><div><span className="eyebrow">BROWSER</span><h2>Media</h2></div><button className="icon-button">•••</button></div>
           <div className="search-field"><span>⌕</span><input placeholder="Search runs" /></div>
           <div className="bin-section"><div className="bin-title"><span>▾</span><strong>Timeline-ready</strong><small>{runs.filter(item => item.timeline_ready).length}</small></div>
@@ -344,10 +377,10 @@ function AppShell() {
         </aside>
 
         <section className="monitor-panel">
-          <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR</div><div className="monitor-toolbar-actions"><button>Fit</button><button>100%</button><span className="timecode">{formatTime(playhead)}</span></div></div>
+          <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR</div><div className="monitor-toolbar-actions"><button className={monitorScale === 'fit' ? 'active' : ''} aria-pressed={monitorScale === 'fit'} onClick={() => { setMonitorScale('fit'); setStatus('Monitor fit selected'); }}>Fit</button><button className={monitorScale === '100%' ? 'active' : ''} aria-pressed={monitorScale === '100%'} onClick={() => { setMonitorScale('100%'); setStatus('Monitor 100% selected'); }}>100%</button><span className="timecode">{formatTime(playhead)}</span></div></div>
           <div className="monitor-stage">
             <div className="safe-frame" />
-            {media ? <video ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onError={() => {
+            {media ? <video ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
               setMediaError('This video cannot be decoded. Check the source media or choose another run.');
               setStatus('Media failed to load');
             }} onTimeUpdate={event => {
@@ -359,29 +392,29 @@ function AppShell() {
             {mediaError && <div className="media-error"><strong>Media error</strong><span>{mediaError}</span></div>}
             <div className="caption-overlay">{project?.captions.find(caption => playhead >= caption.start && playhead < caption.end)?.display_text}</div>
           </div>
-          <div className="transport-bar"><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.max(0, playhead - 1); }}>−1s</button><button className="play-button" onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) videoRef.current.play(); else videoRef.current.pause(); }}>▶</button><button onClick={() => { if (videoRef.current) videoRef.current.currentTime = Math.min(duration, playhead + 1); }}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
+          <div className="transport-bar"><button onClick={() => nudgeVideo(-1)}>−1s</button><button className="play-button" aria-label={isPlaying ? 'Pause' : 'Play'} onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) void videoRef.current.play(); else videoRef.current.pause(); }}>{isPlaying ? 'Ⅱ' : '▶'}</button><button onClick={() => nudgeVideo(1)}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
         </section>
 
         <aside className="inspector-panel">
-          <div className="inspector-tabs"><button className="active">Inspector</button><button>Metadata</button></div>
-          {selectedCaption ? <>
+          <div className="inspector-tabs">{(['Inspector', 'Metadata'] as InspectorView[]).map(view => <button key={view} className={inspectorView === view ? 'active' : ''} aria-pressed={inspectorView === view} onClick={() => setInspectorView(view)}>{view}</button>)}</div>
+          {selectedCaption && inspectorView === 'Inspector' ? <>
             <div className="inspector-header"><div><span className="eyebrow">CAPTION CLIP</span><h2>{selectedCaption.id}</h2></div><span className="status-chip">{selectedCaption.text_status}</span></div>
             <label className="field-label">Display text<textarea value={draftText} onChange={event => handleTextChange(event.target.value)} onBlur={saveTextImmediate} onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); saveTextImmediate(); } if (event.key === 'Escape') setDraftText(selectedCaption.display_text); }} /></label>
             <button className="save-button" onClick={saveTextImmediate}>Save caption <kbd>Ctrl ↵</kbd></button>
             <div className="inspector-section"><div className="section-title">Timing</div><div className="property-grid"><span>Start</span><strong>{selectedCaption.start.toFixed(2)}s</strong><span>End</span><strong>{selectedCaption.end.toFixed(2)}s</strong><span>Duration</span><strong>{(selectedCaption.end - selectedCaption.start).toFixed(2)}s</strong><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div>
             <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id || selectedCaption.text_status !== 'as_transcribed'} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button></div></div>
             <div className="inspector-nav"><button disabled={!leftCaption} onClick={() => leftCaption && seekToCaption(leftCaption)}>← Previous</button><button disabled={!rightCaption} onClick={() => rightCaption && seekToCaption(rightCaption)}>Next →</button></div>
-          </> : <div className="empty-inspector"><span>◎</span><p>Select a caption clip to inspect and edit it.</p></div>}
+          </> : selectedCaption && inspectorView === 'Metadata' ? <div className="metadata-panel"><div><span>Caption ID</span><strong>{selectedCaption.id}</strong></div><div><span>Source text</span><strong>{selectedCaption.source_text}</strong></div><div><span>Text status</span><strong>{selectedCaption.text_status}</strong></div><div><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div> : <div className="empty-inspector"><span>◎</span><p>Select a caption clip to inspect and edit it.</p></div>}
         </aside>
       </div>
 
       <section className={`timeline-panel ${isResizing ? 'is-resizing' : ''}`}>
-        <div className="timeline-toolbar"><div className="tool-cluster"><button className="tool active">↖ Select</button><button className="tool">✂ Razor</button><button className="tool">T Type</button><label className="snap-toggle"><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /> Snap</label></div><div className="sequence-name"><span className="sequence-dot" />{run || 'No sequence'} <small>· {project?.captions.length || 0} caption clips</small></div><div className="timeline-actions"><button onClick={() => setZoom(value => Math.max(24, value - 16))}>−</button><input aria-label="Timeline zoom" type="range" min="24" max="260" value={zoom} onChange={event => setZoom(+event.target.value)} /><button onClick={() => setZoom(value => Math.min(260, value + 16))}>＋</button><button onClick={() => { setZoom(Math.max(24, (timelineRef.current?.clientWidth || 900) / duration)); setScroll(0); }}>Fit</button></div></div>
+        <div className="timeline-toolbar"><div className="tool-cluster"><button className={`tool ${timelineTool === 'select' ? 'active' : ''}`} aria-pressed={timelineTool === 'select'} onClick={() => chooseTool('select')}>↖ Select</button><button className={`tool ${timelineTool === 'razor' ? 'active' : ''}`} aria-pressed={timelineTool === 'razor'} onClick={() => chooseTool('razor')}>✂ Razor</button><button className={`tool ${timelineTool === 'type' ? 'active' : ''}`} aria-pressed={timelineTool === 'type'} onClick={() => chooseTool('type')}>T Type</button><label className="snap-toggle"><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)} /> Snap</label></div><div className="sequence-name"><span className="sequence-dot" />{run || 'No sequence'} <small>· {project?.captions.length || 0} caption clips</small></div><div className="timeline-actions"><button onClick={() => setZoom(value => Math.max(24, value - 16))}>−</button><input aria-label="Timeline zoom" type="range" min="24" max="260" value={zoom} onChange={event => setZoom(+event.target.value)} /><button onClick={() => setZoom(value => Math.min(260, value + 16))}>＋</button><button onClick={() => { setZoom(Math.max(24, (timelineRef.current?.clientWidth || 900) / duration)); setScroll(0); }}>Fit</button></div></div>
         <div ref={timelineRef} className="timeline-scroll" onScroll={event => setScroll(event.currentTarget.scrollLeft)}>
           <div className="timeline-canvas" style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}>
             <div className="timeline-ruler" style={{ left: TRACK_HEADER_WIDTH, width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{ticks.map(time => <div key={time} className="ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time).slice(0, 5)}</span></div>)}</div>
             <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playhead * zoom }}><span className="playhead-handle" /></div>
-            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => { event.stopPropagation(); seekToCaption(caption); }} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
+            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => { event.stopPropagation(); if (timelineTool === 'razor' && caption.start_word_id < caption.end_word_id) applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: Math.floor((caption.start_word_id + caption.end_word_id) / 2) }); else seekToCaption(caption); }} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
             <div className="track-row audio-track"><div className="track-header"><strong>A1</strong><span>AUDIO</span><small>🔊</small></div><div className="track-lane audio-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}><div className="audio-label">SOURCE AUDIO</div><div className="waveform">{Array.from({ length: Math.ceil(timelineWidth / 18) }).map((_, index) => <i key={index} style={{ height: `${14 + ((index * 17) % 35)}%` }} />)}</div></div></div>
           </div>
         </div>

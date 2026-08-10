@@ -14,7 +14,9 @@ HARD_MAX_CHARS = 22
 
 HARD_MAX_DURATION_SECONDS = 5.0
 PAUSE_THRESHOLD_SECONDS = 0.35
-MAX_WORDS_PER_LLM_BATCH = 600
+# 文字単位のWhisper語列をそのままモデルへ渡すため、長すぎる一括入力では
+# JSON応答が崩れやすい。180語程度で分割し、各バッチの文脈を保つ。
+MAX_WORDS_PER_LLM_BATCH = 180
 
 
 BREAK_CHARS = ("。", "！", "？", "!", "?")
@@ -75,17 +77,54 @@ def format_srt_time(seconds: float) -> str:
 def _flatten_words(segments: list[dict]) -> list[dict]:
     words = []
     for segment in segments:
+        segment_words = []
         for word in segment.get("words", []):
             text = str(word.get("word", ""))
             if not text:
                 continue
-            words.append(
+            segment_words.append(
                 {
                     "word": text,
                     "start": float(word["start"]),
                     "end": float(word["end"]),
                 }
             )
+        if not segment_words:
+            continue
+
+        # Whisperのword配列から句読点が落ちても、segment.textに残る
+        # 文末記号を対応する最後の語へ戻して、強い境界シグナルにする。
+        segment_text = str(segment.get("text", ""))
+        normalized_text = "".join(
+            character for character in segment_text if character not in BREAK_CHARS
+        )
+        word_text = "".join(item["word"] for item in segment_words)
+        normalized_word_text = "".join(
+            character for character in word_text if character not in BREAK_CHARS
+        )
+        sentence_end_indices = set()
+        if normalized_text == normalized_word_text:
+            character_count = 0
+            for character in segment_text:
+                if character in BREAK_CHARS:
+                    if character_count:
+                        consumed = 0
+                        for index, item in enumerate(segment_words):
+                            consumed += sum(
+                                1
+                                for character in item["word"]
+                                if character not in BREAK_CHARS
+                            )
+                            if consumed >= character_count:
+                                sentence_end_indices.add(index)
+                                break
+                else:
+                    character_count += 1
+
+        for index, item in enumerate(segment_words):
+            item["segment_end"] = index == len(segment_words) - 1
+            item["sentence_end"] = index in sentence_end_indices
+            words.append(item)
     if not words:
         raise ValueError("字幕に使用できる発話語がありません。")
     return words
@@ -184,9 +223,14 @@ def _build_llm_prompt(
     if previous_error:
         retry_note = f"\n前回の出力エラー: {previous_error}\nこの問題を修正してください。\n"
 
+    indexed_words = [
+        {"i": index, "text": word["word"]}
+        for index, word in enumerate(words)
+    ]
+
     return f"""
 あなたは日本語YouTube切り抜き動画のプロ字幕編集者です。
-以下の原文を、視聴者がストレスなく読める「自然な話し言葉のテンポ・文節・息継ぎ」で字幕分割してください。
+以下のWhisper単語列を、視聴者がストレスなく読める「自然な話し言葉のテンポ・文節・息継ぎ」で字幕分割してください。
 
 【ユーザー指定の理想の切り分け手本パターン】:
 ・「俺もうさ」「〜かと思ってさ」「〜と思ったらさ」「〜だけどね」「〜みたいなね」「おいガキ」「いや」「うん」「あでも」などの終助詞・話し言葉の相槌・語尾・ポーズで美しく区切る。
@@ -194,15 +238,19 @@ def _build_llm_prompt(
 ・「なんで○○くんのこと」「フォローしたんですか」「フォロバしたんですか」のように、質問・ツッコミの呼応単位で分ける。
 
 【最重要・必須ルール】:
-1. 出力は {{"captions":["字幕1","字幕2",...]}} のJSON形式のみ。
-2. captionsを順番に連結した文字列は、原文と1文字単位で完全一致させること（文字の変更・追加・削除は1文字たりとも禁止）。
-3. 単語や形態素を途中で切ることは厳禁:
+1. 出力は {{"break_after":[単語番号,...]}} のJSON形式のみ。番号は0始まりで、その番号の単語を字幕の末尾にする。
+2. 最後の単語番号 {len(words) - 1} を必ず含めること。番号は昇順・重複なしにすること。
+3. 各字幕は原則6〜16文字、最大{max_chars}文字、最大{HARD_MAX_DURATION_SECONDS}秒。短い感動詞（「おい」「いや」「うん」「無理」）は単独可。
+4. 単語や形態素を途中で切ることは厳禁:
    - 「フォロバ」「フォロー」「モッスー」等の単語を途中で切らない（✕「フォロ」「バしたって」 → ○「フォロバしたって」）。
    - 数値＋述語（「100いない」等）を途中で切らない（✕「100い」「ないんだよ」 → ○「100いないんだよ」）。
    - 述語・補助動詞（「〜と思っている」「〜してねえんだよ」「〜やってくださいよ」）の途中で切らない（✕「〜いけ」「ねえんだよ」 → ○「〜いけねえんだよ」）。
-4. 1字幕の長さは 6〜14 文字程度を基本とし、最大でも 20 文字以内（画面いっぱいに文字を詰め込まない）。
+5. 「俺もうさ」「〜かと思ってさ」「〜だけどね」「〜みたいなね」「おいガキ」「いや」「うん」など、意味が完結する話し言葉の単位は優先して区切る。
 {retry_note}
-原文(JSON文字列):
+Whisper単語列(JSON):
+{json.dumps(indexed_words, ensure_ascii=False)}
+
+参考原文（変更して出力してはいけない）:
 {json.dumps(source_text, ensure_ascii=False)}
 """.strip()
 
@@ -265,11 +313,22 @@ def _build_subtitles_from_caption_texts(
 
 
 UNNATURAL_SPLIT_PREFIXES = (
-    "と思", "っていう", "というの", "なんで", "ので", "か取り", "バした", "ないんだよ", "ねえんだよ", "行って", "てるか", "バ"
+    "と思", "っていう", "というの", "ので", "か取り", "バした", "ないんだよ", "ねえんだよ", "行って", "てるか", "バ"
 )
 
 FORBIDDEN_SPLIT_PAIRS = [
     ("フォロ", "バ"),
+    ("フォ", "ロー"),
+    ("ロ", "バ"),
+    ("超", "えて"),
+    ("無", "理"),
+    ("じゃ", "ん"),
+    ("みたい", "な"),
+    ("さ", "せ"),
+    ("いい加減し", "ろよ"),
+    ("別に私", "が"),
+    ("そんな", "細かい"),
+    ("湧", "いて"),
     ("100い", "ない"),
     ("100", "い"),
     ("いけ", "ねえ"),
@@ -331,7 +390,11 @@ def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24) -> li
         combined_text = prev["text"] + text
         combined_len = len(combined_text)
 
-        is_too_short = duration < 0.55 and len(text) <= 4
+        is_too_short = (
+            duration < 0.55
+            and len(text) <= 4
+            and text not in {"おい", "いや", "うん", "無理", "当然", "なんで", "ガキ"}
+        )
         starts_unnatural = any(text.startswith(prefix) for prefix in UNNATURAL_SPLIT_PREFIXES)
         ends_unnatural = any(prev["text"].endswith(suffix) for suffix in ("100い", "フォロ", "いけ", "100", "あ", "なきゃ"))
 
@@ -342,6 +405,38 @@ def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24) -> li
             cleaned.append(dict(current))
 
     return _force_merge_broken_phrases(cleaned, max_chars=max_chars)
+
+
+def _split_obvious_topic_boundaries(captions: list[str]) -> list[str]:
+    """意味の転換が明確な接続を、LLMの長い提案から再分割する。"""
+    markers = (
+        ("けどねなん", "けどね"),
+        ("んですか別", "んですか"),
+        ("フォロバしたら皆", "フォロバしたら"),
+        ("しろよお前ら", "しろよ"),
+        ("しろよ?お前ら", "しろよ?"),
+        ("しろよ？お前ら", "しろよ？"),
+        ("しろよそんな", "しろよ"),
+        ("しろよ?そんな", "しろよ?"),
+        ("しろよ？そんな", "しろよ？"),
+    )
+    result = []
+    for caption in captions:
+        remainder = caption
+        while remainder:
+            match = None
+            for needle, left in markers:
+                position = remainder.find(needle)
+                if position >= 0 and (match is None or position < match[0]):
+                    match = (position, left)
+            if match is None:
+                result.append(remainder)
+                break
+            position, left = match
+            split_at = position + len(left)
+            result.append(remainder[:split_at])
+            remainder = remainder[split_at:]
+    return result
 
 
 
@@ -539,6 +634,27 @@ def _parse_llm_captions(
     if not match:
         raise ValueError("LLM応答にJSONがありません。")
     data = json.loads(match.group(0))
+    if "break_after" in data:
+        proposed = data.get("break_after")
+        if (
+            not isinstance(proposed, list)
+            or not proposed
+            or any(isinstance(index, bool) or not isinstance(index, int) for index in proposed)
+            or proposed != sorted(set(proposed))
+            or proposed[0] < 0
+            or proposed[-1] != len(words) - 1
+            or any(index >= len(words) for index in proposed)
+        ):
+            raise ValueError("break_afterが単語番号の昇順配列ではありません。")
+        breaks = optimize_boundaries(
+            words,
+            max_chars=max_chars,
+            max_duration=HARD_MAX_DURATION_SECONDS,
+            preferred_breaks=proposed,
+        )
+        breaks = _validate_break_indices(breaks, words, max_chars=max_chars)
+        return _build_subtitles(words, breaks)
+    # 旧形式も受け付ける。既存の外部fixture・過去のOllama応答を壊さない。
     return _validate_caption_texts(data.get("captions"), words, max_chars=max_chars)
 
 
@@ -646,6 +762,12 @@ def generate_subtitles(
         breaks = _heuristic_break_indices(words, max_chars=int(max_chars))
         subtitles = _build_subtitles(words, breaks)
         method = "heuristic"
+
+    # LLM経路・ヒューリスティック経路の両方に同じ後処理を適用する。
+    # これにより、モデルが提案した境界とルール境界で品質差が出ない。
+    subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars)
+    captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
+    subtitles = _build_subtitles_from_caption_texts(words, captions)
 
     # 字幕から無駄な記号（句読点、感嘆符、疑問符、中黒、三点リーダー、波ダッシュなど）を取り除く
     for subtitle in subtitles:

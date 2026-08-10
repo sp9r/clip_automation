@@ -186,7 +186,11 @@ class CaptionCommandService:
             raise ValueError("Undoできる操作がありません。")
         history = deepcopy(self._history)
         history["cursor"] -= 1
-        project = history["entries"][history["cursor"]]["before"]
+        project = deepcopy(history["entries"][history["cursor"]]["before"])
+        # Undo/Redoも新しいsnapshotとして扱い、revisionを単調増加させる。
+        # 過去snapshotのrevisionをそのまま戻すと、直後の編集が409競合になる。
+        current = self._load_project()
+        project["revision"] = int(current.get("revision", 0)) + 1
         self._save_state(project, history)
         return deepcopy(project)
 
@@ -194,7 +198,9 @@ class CaptionCommandService:
         if self._history["cursor"] >= len(self._history["entries"]):
             raise ValueError("Redoできる操作がありません。")
         history = deepcopy(self._history)
-        project = history["entries"][history["cursor"]]["after"]
+        project = deepcopy(history["entries"][history["cursor"]]["after"])
+        current = self._load_project()
+        project["revision"] = int(current.get("revision", 0)) + 1
         history["cursor"] += 1
         self._save_state(project, history)
         return deepcopy(project)

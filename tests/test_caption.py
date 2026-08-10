@@ -72,6 +72,19 @@ class CaptionTests(unittest.TestCase):
         self.assertTrue(output_exists)
         self.assertEqual(ollama_generate.call_count, 2)
 
+    @patch("caption._ollama_generate")
+    def test_llm_word_indices_are_accepted_without_text_rewriting(self, ollama_generate):
+        ollama_generate.return_value = '{"break_after":[6,10]}'
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+            output = srt.read_text(encoding="utf-8")
+
+        self.assertEqual(result["method"], "llm")
+        self.assertEqual(result["blocks"], 2)
+        self.assertIn("ちょっと今日は新聞のニュースネタでも", output)
+        self.assertIn("拾ってみようと思いました", output)
+
 
 if __name__ == "__main__":
     unittest.main()

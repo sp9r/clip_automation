@@ -24,6 +24,29 @@ class CaptionBoundaryV2Tests(unittest.TestCase):
         self.assertNotIn(3, breaks)
         self.assertEqual(breaks[-1], len(words) - 1)
 
+    def test_keeps_japanese_inflections_and_compound_words_together(self):
+        words = [
+            {"word": "俺", "start": 0, "end": .2},
+            {"word": "もう", "start": .2, "end": .4},
+            {"word": "さ", "start": .4, "end": .6},
+            {"word": "全然", "start": .6, "end": .9},
+            {"word": "100", "start": .9, "end": 1.1},
+            {"word": "超", "start": 1.1, "end": 1.3},
+            {"word": "えて", "start": 1.3, "end": 1.5},
+            {"word": "る", "start": 1.5, "end": 1.6},
+            {"word": "か", "start": 1.6, "end": 1.7},
+            {"word": "と思", "start": 1.7, "end": 1.9},
+            {"word": "って", "start": 1.9, "end": 2.1},
+            {"word": "さ", "start": 2.1, "end": 2.3},
+            {"word": "フォロ", "start": 2.3, "end": 2.6},
+            {"word": "バ", "start": 2.6, "end": 2.8},
+            {"word": "した", "start": 2.8, "end": 3.1},
+        ]
+        breaks = optimize_boundaries(words, max_chars=18)
+        self.assertNotIn(5, breaks)  # 超｜えて
+        self.assertNotIn(12, breaks)  # フォロ｜バ
+        self.assertEqual(breaks[-1], len(words) - 1)
+
 
 if __name__ == "__main__":
     unittest.main()
