@@ -5,6 +5,7 @@ word 正本を参照し、caption は連続した word ID 範囲だけを所有�
 """
 
 import json
+import math
 import os
 import time
 from copy import deepcopy
@@ -43,6 +44,25 @@ def _word_text(word: dict) -> str:
 
 def _normalize_text(value: str) -> str:
     return "".join(str(value).split())
+
+
+def _iter_timing_overrides(caption: dict):
+    """Yield normalized ``(word_id, start, end)`` timing overrides."""
+    raw_overrides = caption.get("word_timing_overrides") or []
+    if isinstance(raw_overrides, dict):
+        for word_id, timing in raw_overrides.items():
+            yield int(word_id), float(timing["start"]), float(timing["end"])
+        return
+    for override in raw_overrides:
+        yield int(override["word_id"]), float(override["start"]), float(override["end"])
+
+
+def _effective_word_timing(caption: dict, word_id: int, words: list[dict]) -> tuple[float, float]:
+    for override_word_id, start, end in _iter_timing_overrides(caption):
+        if override_word_id == word_id:
+            return start, end
+    word = words[word_id]
+    return float(word["timeline_start"]), float(word["timeline_end"])
 
 
 def build_transcript_words(raw_segments: list[dict]) -> list[dict]:
@@ -109,6 +129,7 @@ def _caption_from_word_range(v1_caption: dict, caption_number: int, start_id: in
         "display_text": display_text,
         "text_status": "as_transcribed",
         "timing_mode": "word_bound",
+        "word_timing_overrides": [],
         "template_id": str(v1_caption.get("template_id") or ""),
     }
 
@@ -170,6 +191,8 @@ def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
 
     expected_word_id = 0
     seen_ids = set()
+    effective_starts = [float(word["timeline_start"]) for word in words]
+    effective_ends = [float(word["timeline_end"]) for word in words]
     for index, caption in enumerate(captions, 1):
         caption_id = caption.get("id")
         if not isinstance(caption_id, str) or not caption_id or caption_id in seen_ids:
@@ -194,10 +217,32 @@ def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
             issues.append(f"字幕{index}のsource_textがword正本と一致しません")
         if not str(caption.get("display_text", "")).strip():
             issues.append(f"字幕{index}のdisplay_textが空です")
-        if caption.get("timing_mode") != "word_bound":
+        try:
+            overrides = list(_iter_timing_overrides(caption))
+        except (KeyError, TypeError, ValueError):
+            overrides = []
+            issues.append(f"caption {index} has invalid word_timing_overrides")
+        seen_override_ids = set()
+        for override_word_id, override_start, override_end in overrides:
+            if override_word_id in seen_override_ids:
+                issues.append(f"caption {index} has duplicate timing override for word {override_word_id}")
+            seen_override_ids.add(override_word_id)
+            if override_word_id < start_id or override_word_id > end_id:
+                issues.append(f"caption {index} timing override is outside its word range")
+            if not all(math.isfinite(value) for value in (override_start, override_end)) or override_end < override_start:
+                issues.append(f"caption {index} has invalid timing override bounds")
+            elif 0 <= override_word_id < len(words):
+                effective_starts[override_word_id] = override_start
+                effective_ends[override_word_id] = override_end
+        if caption.get("timing_mode") != ("word_override" if overrides else "word_bound"):
             issues.append(f"字幕{index}のtiming_modeが未対応です")
-        if caption.get("start") != words[start_id]["timeline_start"] or caption.get("end") != words[end_id]["timeline_end"]:
+        if caption.get("start") != effective_starts[start_id] or caption.get("end") != effective_ends[end_id]:
             issues.append(f"字幕{index}の時刻がword正本から導出されていません")
+    previous_end = -1.0
+    for word_id, (start, end) in enumerate(zip(effective_starts, effective_ends)):
+        if start < previous_end:
+            issues.append(f"word {word_id} timing overlaps the preceding word")
+        previous_end = max(previous_end, end)
     if expected_word_id != len(words):
         issues.append("末尾に未割当wordがあります")
     return issues

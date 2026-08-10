@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from urllib.parse import quote
 import subprocess
 from pathlib import Path
 
@@ -291,7 +292,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         # 34.06 - 4.06 are evaluated in Python as 30.000000000000004.
         if request.start < 0 or request.end <= request.start or request.end - request.start > 30.000001:
             raise HTTPException(422, "preview renderは0秒以上、最大30秒の範囲で指定してください。")
-        media_name = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        media_name = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4") if (directory / name).is_file()), None)
         if not media_name:
             raise HTTPException(409, "render元のproxyまたは完成動画がありません。")
         export_project = dict(data)
@@ -343,6 +344,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             for caption in data["captions"]
         ]
         requested_name = Path(request.filename or "clip_automation_export.mp4").name
+        if not requested_name.lower().endswith(".mp4"):
+            requested_name += ".mp4"
         stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(requested_name).stem).strip("._") or "clip_automation_export"
         output_name = f"export_{stem}.mp4"
         output = directory / output_name
@@ -365,9 +368,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             "status": "success",
             "revision": request.revision,
             "media_url": f"/api/runs/{run_id}/media/{output_name}",
-            "download_url": f"/api/runs/{run_id}/download/{output_name}?name={requested_name}",
+            "download_url": f"/api/runs/{run_id}/download/{output_name}?name={quote(requested_name, safe='')}",
             "filename": requested_name,
-            "output_path": str(output),
         }
 
     @app.get("/api/runs/{run_id}/media/{filename}")

@@ -69,6 +69,7 @@ function AppShell() {
   const [exportFilename, setExportFilename] = useState('clip_automation_export.mp4');
   const [exportUrl, setExportUrl] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [creationFile, setCreationFile] = useState<File | null>(null);
   const [creationName, setCreationName] = useState('');
@@ -419,6 +420,7 @@ function AppShell() {
 
   const renderPreview = async () => {
     if (!run) return;
+    setIsPreviewing(true);
     setStatus('Rendering 30-second preview…');
     setError('');
     try {
@@ -438,6 +440,8 @@ function AppShell() {
     } catch (exception) {
       setError((exception as Error).message);
       setStatus('Preview failed');
+    } finally {
+      setIsPreviewing(false);
     }
   };
 
@@ -456,6 +460,7 @@ function AppShell() {
     setError('');
     try {
       const result = await api.export(run, project.revision, filename);
+      setExportFilename(result.filename || filename);
       setExportUrl(api.media(result.download_url || result.media_url));
       setStatus(`Final export ready · ${result.filename || filename}`);
     } catch (exception) {
@@ -580,7 +585,7 @@ function AppShell() {
           {selectedRun && !selectedRun.timeline_ready && <button className="accent" onClick={prepareTimeline}>Prepare</button>}
           <button disabled={!project} onClick={() => handleHistory('undo')}>↶</button>
           <button disabled={!project} onClick={() => handleHistory('redo')}>↷</button>
-          <button className="secondary" disabled={!media || !project} onClick={renderPreview}>Preview</button>
+          <button className="secondary" disabled={!media || !project || isPreviewing} onClick={renderPreview}>{isPreviewing ? 'Rendering…' : 'Preview'}</button>
           <button className="accent" disabled={!project || isExporting} onClick={openExportDialog}>{isExporting ? 'Exporting…' : 'Export final'}</button>
         </div>
       </header>

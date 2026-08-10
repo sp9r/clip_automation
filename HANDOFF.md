@@ -989,3 +989,10 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - Export finalはダイアログを開くだけではレンダーせず、最終確定時のRender final exportでのみFFmpegを実行。ファイル名を指定し、ノートPCへDownloadできるURLを生成。
 - Preview確認: 実動画20260806_204906、レンダー30秒、DOM字幕0件、console error 0件、ズーム100→130→Fit heightを確認。
 - 未完了: 自由な手動timing override、実音声波形、標準Trim/Ripple/Slip/Slide、DELETE領域Export反映。
+## 2026-08-10 サブエージェント監査反映
+
+- `caption_commands.py` / `timeline_project.py` にWhisper word単位のタイミング上書き、編集済み字幕の分割・結合、境界移動時のoverride保持を統合。
+- 最終書き出しは `final_jumpcut_video.mp4` を優先し、ファイル名を `.mp4` に正規化、download URLをURLエンコード。Previewは最終Exportを実行しない。
+- 実ブラウザで `20260806_204906` を確認：W1/WHISPER UNITS、word_id 4でSplit→Undo、Monitor 100%→130%→Fit、30秒Preview完了、Export finalダイアログ。
+- galleria検証：Python compile PASS、`test_caption_commands_t1.py` 7件PASS、frontend `npm run build` PASS。
+- 未完了：手動timing overrideの数値入力UI、Ripple/Slip/Slide、高度なDELETE領域のExport適用。

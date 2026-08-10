@@ -1,12 +1,18 @@
-"""Timeline Editor v1 のUI非依存command適用・永続履歴。"""
+"""Apply and persist caption editing commands for the v2 timeline project."""
 
 import json
+import math
 import os
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
-from timeline_project import _atomic_json_write, atomic_replace, validate_timeline_project
+from timeline_project import (
+    _atomic_json_write,
+    _effective_word_timing,
+    atomic_replace,
+    validate_timeline_project,
+)
 
 
 COMMAND_TYPES = {
@@ -15,33 +21,59 @@ COMMAND_TYPES = {
     "SplitCaption": ("caption_id", "after_word_id"),
     "MergeCaptions": ("left_id", "right_id"),
     "ApplyCaptionStyle": ("caption_ids", "template_id"),
-    "SetTimingOverride": ("caption_id", "start", "end"),
+    "SetTimingOverride": ("caption_id", "word_id", "start", "end"),
 }
 
 
 def validate_command_envelope(command: dict) -> dict:
     if not isinstance(command, dict):
-        raise ValueError("編集commandはJSON objectで指定してください。")
+        raise ValueError("command must be a JSON object")
     command_type = command.get("type")
     if command_type not in COMMAND_TYPES:
-        raise ValueError("未対応の編集commandです。")
+        raise ValueError(f"unsupported command: {command_type}")
     if not isinstance(command.get("command_id"), str) or not command["command_id"].strip():
-        raise ValueError("command_idを指定してください。")
-    if not isinstance(command.get("base_revision"), int) or command["base_revision"] < 0:
-        raise ValueError("base_revisionは0以上の整数で指定してください。")
+        raise ValueError("command_id is required")
+    if (
+        isinstance(command.get("base_revision"), bool)
+        or not isinstance(command.get("base_revision"), int)
+        or command["base_revision"] < 0
+    ):
+        raise ValueError("base_revision must be a non-negative integer")
     for field in COMMAND_TYPES[command_type]:
         value = command.get(field)
         if value is None or (isinstance(value, str) and not value.strip()):
-            raise ValueError(f"{command_type}には{field}が必要です。")
+            raise ValueError(f"{command_type} requires {field}")
     if command_type == "ApplyCaptionStyle" and (
         not isinstance(command["caption_ids"], list) or not command["caption_ids"]
     ):
-        raise ValueError("ApplyCaptionStyleのcaption_idsは空でない配列で指定してください。")
-    for field in ("boundary_word_id", "after_word_id"):
-        if field in command and (not isinstance(command[field], int) or command[field] < 0):
-            raise ValueError(f"{field}は0以上の整数で指定してください。")
-    if command_type == "SetTimingOverride":
-        raise ValueError("manual timingはT1では未対応です。")
+        raise ValueError("ApplyCaptionStyle caption_ids must be a non-empty list")
+    for field in ("boundary_word_id", "after_word_id", "word_id"):
+        if field in command and (
+            isinstance(command[field], bool)
+            or not isinstance(command[field], int)
+            or command[field] < 0
+        ):
+            raise ValueError(f"{field} must be a non-negative integer")
+    for field in ("start", "end"):
+        if field in command:
+            try:
+                value = float(command[field])
+            except (TypeError, ValueError):
+                raise ValueError(f"{field} must be a finite number") from None
+            if not math.isfinite(value):
+                raise ValueError(f"{field} must be a finite number")
+    if command_type == "SetTimingOverride" and float(command["end"]) < float(command["start"]):
+        raise ValueError("timing override end must be greater than or equal to start")
+    if command_type == "SplitCaption":
+        supplied = {field for field in ("left_display_text", "right_display_text") if field in command}
+        if supplied and supplied != {"left_display_text", "right_display_text"}:
+            raise ValueError("SplitCaption requires both left_display_text and right_display_text")
+        for field in supplied:
+            if not isinstance(command[field], str) or not command[field].strip():
+                raise ValueError(f"{field} must be a non-empty string")
+    if command_type == "MergeCaptions" and "display_text" in command:
+        if not isinstance(command["display_text"], str) or not command["display_text"].strip():
+            raise ValueError("MergeCaptions display_text must be a non-empty string")
     return dict(command)
 
 
@@ -49,19 +81,48 @@ def _caption(project: dict, caption_id: str) -> tuple[int, dict]:
     for index, caption in enumerate(project["captions"]):
         if caption["id"] == caption_id:
             return index, caption
-    raise ValueError(f"字幕が見つかりません: {caption_id}")
+    raise ValueError(f"caption not found: {caption_id}")
 
 
 def _refresh_word_bound(caption: dict, words: list[dict]) -> None:
     start_id = caption["start_word_id"]
     end_id = caption["end_word_id"]
-    caption["source_text"] = "".join(str(word.get("text", word.get("word", ""))) for word in words[start_id : end_id + 1])
-    caption["start"] = words[start_id]["timeline_start"]
-    caption["end"] = words[end_id]["timeline_end"]
+    caption["source_text"] = "".join(
+        str(word.get("text", word.get("word", "")))
+        for word in words[start_id : end_id + 1]
+    )
+    start_time, _ = _effective_word_timing(caption, start_id, words)
+    _, end_time = _effective_word_timing(caption, end_id, words)
+    caption["start"] = start_time
+    caption["end"] = end_time
+    caption["timing_mode"] = "word_override" if caption.get("word_timing_overrides") else "word_bound"
+
+
+def _timing_overrides(caption: dict) -> list[dict]:
+    return [deepcopy(override) for override in (caption.get("word_timing_overrides") or [])]
+
+
+def _overrides_in_range(caption: dict, start_id: int, end_id: int) -> list[dict]:
+    return [
+        override
+        for override in _timing_overrides(caption)
+        if start_id <= int(override["word_id"]) <= end_id
+    ]
+
+
+def _combined_overrides(left: dict, right: dict) -> list[dict]:
+    overrides = _timing_overrides(left) + _timing_overrides(right)
+    return sorted(overrides, key=lambda override: int(override["word_id"]))
+
+
+def _set_display_text(caption: dict, display_text: str) -> None:
+    caption["display_text"] = display_text
+    caption["text_status"] = (
+        "as_transcribed" if display_text == caption["source_text"] else "manually_corrected"
+    )
 
 
 def apply_command(project: dict, words: list[dict], command: dict) -> dict:
-    """1 commandをコピーへ適用し、全体検証に成功したprojectだけを返す。"""
     command = validate_command_envelope(command)
     if command["base_revision"] != project.get("revision"):
         raise ValueError("revision競合です。projectを再読込してください。")
@@ -80,51 +141,97 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
         left_index, left = _caption(result, command["left_id"])
         right_index, right = _caption(result, command["right_id"])
         if right_index != left_index + 1:
-            raise ValueError("境界移動は隣接字幕だけに適用できます。")
+            raise ValueError("MoveBoundary applies only to adjacent captions")
         boundary = command["boundary_word_id"]
         if boundary < left["start_word_id"] or boundary >= right["end_word_id"]:
             raise ValueError("境界移動で空字幕、word欠落、または重複が発生します。")
+        combined_overrides = _combined_overrides(left, right)
         left["end_word_id"] = boundary
         right["start_word_id"] = boundary + 1
+        left["word_timing_overrides"] = [
+            override for override in combined_overrides if override["word_id"] <= boundary
+        ]
+        right["word_timing_overrides"] = [
+            override for override in combined_overrides if override["word_id"] > boundary
+        ]
         _refresh_word_bound(left, words)
         _refresh_word_bound(right, words)
     elif command_type == "SplitCaption":
         index, caption = _caption(result, command["caption_id"])
         after = command["after_word_id"]
         if after < caption["start_word_id"] or after >= caption["end_word_id"]:
-            raise ValueError("split位置は字幕内の最終wordより前に指定してください。")
-        if caption.get("text_status") != "as_transcribed" or caption.get("display_text") != caption.get("source_text"):
-            raise ValueError("手動修正済み字幕のsplitにはword対応の明示が必要です。")
+            raise ValueError("SplitCaption must be before the caption's last word")
+        supplied_text = "left_display_text" in command or "right_display_text" in command
+        is_edited = (
+            caption.get("text_status") != "as_transcribed"
+            or caption.get("display_text") != caption.get("source_text")
+        )
+        if is_edited and not supplied_text:
+            raise ValueError("edited captions require both display text parts for SplitCaption")
+        if supplied_text and command["left_display_text"] + command["right_display_text"] != caption["display_text"]:
+            raise ValueError("SplitCaption display text must be preserved exactly across both parts")
         left = deepcopy(caption)
         right = deepcopy(caption)
         left["end_word_id"] = after
         right["start_word_id"] = after + 1
         right["id"] = f"{caption['id']}_split_r{project['revision'] + 1}"
+        existing_ids = {item["id"] for item in result["captions"]}
+        suffix = 2
+        while right["id"] in existing_ids:
+            right["id"] = f"{caption['id']}_split_r{project['revision'] + 1}_{suffix}"
+            suffix += 1
+        left["word_timing_overrides"] = _overrides_in_range(left, left["start_word_id"], left["end_word_id"])
+        right["word_timing_overrides"] = _overrides_in_range(right, right["start_word_id"], right["end_word_id"])
         _refresh_word_bound(left, words)
         _refresh_word_bound(right, words)
-        left["display_text"] = left["source_text"]
-        right["display_text"] = right["source_text"]
+        if supplied_text:
+            _set_display_text(left, command["left_display_text"])
+            _set_display_text(right, command["right_display_text"])
+        else:
+            _set_display_text(left, left["source_text"])
+            _set_display_text(right, right["source_text"])
         result["captions"][index : index + 1] = [left, right]
     elif command_type == "MergeCaptions":
         left_index, left = _caption(result, command["left_id"])
         right_index, right = _caption(result, command["right_id"])
         if right_index != left_index + 1 or left["end_word_id"] + 1 != right["start_word_id"]:
-            raise ValueError("mergeはword範囲が連続する隣接字幕だけに適用できます。")
+            raise ValueError("MergeCaptions applies only to adjacent word ranges")
+        merged_display_text = command.get(
+            "display_text", str(left["display_text"]) + str(right["display_text"])
+        )
         left["end_word_id"] = right["end_word_id"]
+        left["word_timing_overrides"] = _combined_overrides(left, right)
         _refresh_word_bound(left, words)
-        left["display_text"] = str(left["display_text"]) + str(right["display_text"])
-        left["text_status"] = "as_transcribed" if left["display_text"] == left["source_text"] else "manually_corrected"
+        _set_display_text(left, merged_display_text)
         result["captions"].pop(right_index)
+    elif command_type == "SetTimingOverride":
+        _, caption = _caption(result, command["caption_id"])
+        word_id = command["word_id"]
+        if word_id < caption["start_word_id"] or word_id > caption["end_word_id"]:
+            raise ValueError("timing override word_id must belong to the caption")
+        replacement = {
+            "word_id": word_id,
+            "start": round(float(command["start"]), 6),
+            "end": round(float(command["end"]), 6),
+        }
+        overrides = [
+            override
+            for override in _timing_overrides(caption)
+            if int(override["word_id"]) != word_id
+        ]
+        overrides.append(replacement)
+        caption["word_timing_overrides"] = sorted(overrides, key=lambda item: int(item["word_id"]))
+        _refresh_word_bound(caption, words)
 
     result["revision"] += 1
     issues = validate_timeline_project(result, words)
     if issues:
-        raise ValueError("command適用結果が不正です: " + "; ".join(issues))
+        raise ValueError("invalid command result: " + "; ".join(issues))
     return result
 
 
 class CaptionCommandService:
-    """project snapshotとUndo/Redo可能な履歴をatomicに永続化する。"""
+    """Persist project snapshots and command history with undo/redo support."""
 
     def __init__(self, project_path, words, history_path=None, history_limit=100):
         self.project_path = Path(project_path)
@@ -139,13 +246,17 @@ class CaptionCommandService:
     def _load_history(self):
         if not self.history_path.exists():
             return {"cursor": 0, "entries": []}
-        records = [json.loads(line) for line in self.history_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        records = [
+            json.loads(line)
+            for line in self.history_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         if not records or records[-1].get("record_type") != "state":
-            raise ValueError("caption historyのstate recordがありません。")
+            raise ValueError("caption history has no state record")
         entries = [record["entry"] for record in records[:-1] if record.get("record_type") == "command"]
         history = {"cursor": records[-1].get("cursor"), "entries": entries}
         if not isinstance(history.get("entries"), list) or not isinstance(history.get("cursor"), int):
-            raise ValueError("caption historyが不正です。")
+            raise ValueError("invalid caption history")
         return history
 
     def _write_history(self, history):
@@ -160,7 +271,6 @@ class CaptionCommandService:
         atomic_replace(temporary, self.history_path)
 
     def _save_state(self, project, history):
-        # projectを先に確定する。history保存失敗時も正常project snapshotは壊れない。
         _atomic_json_write(self.project_path, project)
         self._write_history(history)
         self._history = history
@@ -183,12 +293,10 @@ class CaptionCommandService:
 
     def undo(self):
         if self._history["cursor"] == 0:
-            raise ValueError("Undoできる操作がありません。")
+            raise ValueError("no operation to undo")
         history = deepcopy(self._history)
         history["cursor"] -= 1
         project = deepcopy(history["entries"][history["cursor"]]["before"])
-        # Undo/Redoも新しいsnapshotとして扱い、revisionを単調増加させる。
-        # 過去snapshotのrevisionをそのまま戻すと、直後の編集が409競合になる。
         current = self._load_project()
         project["revision"] = int(current.get("revision", 0)) + 1
         self._save_state(project, history)
@@ -196,7 +304,7 @@ class CaptionCommandService:
 
     def redo(self):
         if self._history["cursor"] >= len(self._history["entries"]):
-            raise ValueError("Redoできる操作がありません。")
+            raise ValueError("no operation to redo")
         history = deepcopy(self._history)
         project = deepcopy(history["entries"][history["cursor"]]["after"])
         current = self._load_project()
