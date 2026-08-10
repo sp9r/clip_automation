@@ -939,3 +939,13 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - APIのhealth、プリセット、run一覧、不正拡張子422を確認
 
 実装コミット: `63bd59e add-new-project-workflow`
+
+## 2026-08-10 Git管理状態の確認
+
+- リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
+- ブランチ: `dev`
+- 最新コミット: `169946c document-new-project-usage`
+- tracked file の変更は確認時点でなし。ただし、字幕境界分析、Ollama出力、デバッグ・テスト用スクリプト、`scratch/` などの未追跡ファイルが存在する。
+- これらの未追跡ファイルは既存の作業成果として、今回の確認ではステージ・削除していない。
+- `git remote -v` の出力は空。現在はgalleria内のローカルGit管理のみで、push先は未設定。
+
