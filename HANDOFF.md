@@ -996,3 +996,7 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - 実ブラウザで `20260806_204906` を確認：W1/WHISPER UNITS、word_id 4でSplit→Undo、Monitor 100%→130%→Fit、30秒Preview完了、Export finalダイアログ。
 - galleria検証：Python compile PASS、`test_caption_commands_t1.py` 7件PASS、frontend `npm run build` PASS。
 - 未完了：手動timing overrideの数値入力UI、Ripple/Slip/Slide、高度なDELETE領域のExport適用。
+## 2026-08-10 最終Export実レンダー確認
+
+- 実ブラウザの `Export final` → ファイル名 `qa_subagent_export.mp4` → `Render final export` を実行。
+- galleriaに `data/runs/20260806_204906/export_qa_subagent_export.mp4` を生成（18,644,958 bytes）。
