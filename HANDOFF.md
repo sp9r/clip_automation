@@ -837,3 +837,53 @@ UIからcaption JSON全体を上書きせず、commandを送る。
 - `start_app.bat` から同一 origin での全画面操作・書き出しが完了可能な構成を確認。
 
 
+
+## 2026-08-10 ノートPCからUnified Editorを使う手順
+
+### 構成
+
+- 重い処理とFastAPIはgalleriaで実行する。
+- ブラウザUIはノートPCで開く。
+- ノートPCからgalleriaの`127.0.0.1:8766`へSSHポートフォワードする。
+- 5173/5174のVite開発サーバーではなく、FastAPIが配信するproduction UI（8766）を使う。
+
+### 起動手順（ノートPCのPowerShellを2枚使用）
+
+1. PowerShell 1でgalleria上のAPIを起動し、この画面を閉じずに保持する。
+
+```powershell
+ssh galleria "cd /d C:\Storage\30_Software\90_Self_Made\Apps\clip_automation && .venv\Scripts\python.exe editor_api.py"
+```
+
+2. PowerShell 2でSSHトンネルを張り、この画面も閉じずに保持する。
+
+```powershell
+ssh -N -L 8766:127.0.0.1:8766 galleria
+```
+
+3. ノートPCのブラウザで次を開く。
+
+```text
+http://127.0.0.1:8766/
+```
+
+4. `Clip Automation / Unified Editor`が表示されたら、`timeline_editor_fixture`などの`READY` runを選ぶ。Preview、Export、字幕編集はブラウザの画面から操作する。
+
+### 終了手順
+
+- API側PowerShellで`Ctrl+C`。
+- トンネル側PowerShellで`Ctrl+C`。
+- `start_app.bat`をgalleria上で使う場合もproduction APIは8766で起動するが、ノートPCのブラウザは自動では開かないため、上記トンネルとURLを別途実行する。
+
+### 確認・トラブルシューティング
+
+- `ssh galleria "echo connected"`でSSH aliasを確認する。
+- ブラウザに接続できない場合は、API側PowerShellにFastAPI起動ログがあるか確認する。
+- ノートPCの8766が使用中なら、トンネルだけ`ssh -N -L 18766:127.0.0.1:8766 galleria`へ変更し、ブラウザで`http://127.0.0.1:18766/`を開く。同一origin配信なのでAPI URLの変更は不要。
+- `http://127.0.0.1:5173/`と`5174`は開発用で、通常のノートPC利用では使わない。
+
+### 検証済み状態
+
+- アプリコミット: `2ac8265 fix-editor-reload-and-save-race`
+- ノートPCの実ブラウザでrun選択、字幕編集、Undo/Redo、Razor、Preview、Exportを確認済み。
+- 最終確認時のブラウザconsole error/warningは0件。
