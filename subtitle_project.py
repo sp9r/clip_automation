@@ -22,6 +22,16 @@ BUILTIN_TEMPLATES = {
         "italic": False,
         "outline": 3.0,
         "shadow": 1.0,
+        "shadow_color": "#000000",
+        "background_color": "#000000",
+        "background_opacity": 50,
+        "border_style": 1,
+        "underline": False,
+        "strikeout": False,
+        "scale_x": 100.0,
+        "scale_y": 100.0,
+        "letter_spacing": 0.0,
+        "angle": 0.0,
         "alignment": 2,
         "margin_v": 80,
         "position_x": None,
@@ -38,6 +48,16 @@ BUILTIN_TEMPLATES = {
         "italic": False,
         "outline": 4.0,
         "shadow": 2.0,
+        "shadow_color": "#7A0000",
+        "background_color": "#4A0000",
+        "background_opacity": 35,
+        "border_style": 1,
+        "underline": False,
+        "strikeout": False,
+        "scale_x": 100.0,
+        "scale_y": 100.0,
+        "letter_spacing": 0.0,
+        "angle": 0.0,
         "alignment": 2,
         "margin_v": 90,
         "position_x": None,
@@ -54,6 +74,16 @@ BUILTIN_TEMPLATES = {
         "italic": False,
         "outline": 3.0,
         "shadow": 1.0,
+        "shadow_color": "#000000",
+        "background_color": "#000000",
+        "background_opacity": 50,
+        "border_style": 1,
+        "underline": False,
+        "strikeout": False,
+        "scale_x": 100.0,
+        "scale_y": 100.0,
+        "letter_spacing": 0.0,
+        "angle": 0.0,
         "alignment": 8,
         "margin_v": 70,
         "position_x": None,
@@ -91,6 +121,16 @@ def validate_template(template: dict) -> dict:
         "italic": bool(template.get("italic", False)),
         "outline": float(template.get("outline", 3.0)),
         "shadow": float(template.get("shadow", 1.0)),
+        "shadow_color": _validate_color(template.get("shadow_color", "#000000")),
+        "background_color": _validate_color(template.get("background_color", "#000000")),
+        "background_opacity": int(template.get("background_opacity", 50)),
+        "border_style": int(template.get("border_style", 1)),
+        "underline": bool(template.get("underline", False)),
+        "strikeout": bool(template.get("strikeout", False)),
+        "scale_x": float(template.get("scale_x", 100.0)),
+        "scale_y": float(template.get("scale_y", 100.0)),
+        "letter_spacing": float(template.get("letter_spacing", 0.0)),
+        "angle": float(template.get("angle", 0.0)),
         "alignment": int(template.get("alignment", 2)),
         "margin_v": int(template.get("margin_v", 80)),
         "position_x": template.get("position_x"),
@@ -104,6 +144,16 @@ def validate_template(template: dict) -> dict:
         raise ValueError("配置はASSの1〜9で指定してください。")
     if normalized["margin_v"] < 0:
         raise ValueError("上下余白は0以上で指定してください。")
+    if not 0 <= normalized["background_opacity"] <= 100:
+        raise ValueError("背景不透明度は0〜100で指定してください。")
+    if normalized["border_style"] not in {1, 3}:
+        raise ValueError("背景スタイルは1（通常）または3（ボックス）で指定してください。")
+    if not 50 <= normalized["scale_x"] <= 200 or not 50 <= normalized["scale_y"] <= 200:
+        raise ValueError("文字の横幅・縦幅は50〜200で指定してください。")
+    if not -20 <= normalized["letter_spacing"] <= 50:
+        raise ValueError("文字間隔は-20〜50で指定してください。")
+    if not -180 <= normalized["angle"] <= 180:
+        raise ValueError("回転角度は-180〜180で指定してください。")
     for key in ("position_x", "position_y"):
         if normalized[key] in ("", None):
             normalized[key] = None
@@ -360,16 +410,16 @@ def write_ass_subtitles(
                     _ass_color(template["primary_color"]),
                     _ass_color(template["primary_color"]),
                     _ass_color(template["outline_color"]),
-                    "&H80000000",
+                    _ass_color(template["background_color"], f"{round(255 - template['background_opacity'] * 2.55):02X}"),
                     "-1" if template["bold"] else "0",
                     "-1" if template["italic"] else "0",
-                    "0",
-                    "0",
-                    "100",
-                    "100",
-                    "0",
-                    "0",
-                    "1",
+                    "-1" if template["underline"] else "0",
+                    "-1" if template["strikeout"] else "0",
+                    str(template["scale_x"]),
+                    str(template["scale_y"]),
+                    str(template["letter_spacing"]),
+                    str(template["angle"]),
+                    str(template["border_style"]),
                     str(template["outline"]),
                     str(template["shadow"]),
                     str(template["alignment"]),
@@ -394,6 +444,9 @@ def write_ass_subtitles(
             template_id = default_id
         template = templates[template_id]
         override = ""
+        # Per-template shadow color is supported by ASS override tags.
+        if template.get("shadow_color"):
+            override = f"{{\\4c{_ass_color(template['shadow_color'])}}}"
         if template.get("position_x") is not None and template.get("position_y") is not None:
             override = f"{{\\pos({template['position_x']},{template['position_y']})}}"
         weight_tag = f"{{\\b{template.get('_parsed_weight', 700 if template.get('bold') else 400)}}}"
@@ -467,4 +520,3 @@ def realign_caption_project_texts(project: dict, new_texts: list[str], raw_segme
 
     project["captions"] = updated_captions
     return project
-

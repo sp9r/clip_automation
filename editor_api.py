@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from caption_commands import CaptionCommandService
 from timeline_project import load_timeline_project, validate_timeline_project, validate_transcript_words
+import subtitle_project
 from subtitle_project import delete_user_template, load_templates, save_user_template, validate_template, write_ass_subtitles
 from timeline_preparation import TimelinePreparationService
 from project_creation import (
@@ -54,6 +55,91 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024
 
 def _json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+# Keep the editor/API contract extensible.  subtitle_project.validate_template
+# intentionally normalizes the fields understood by the ASS renderer, so the
+# API preserves additional Inspector fields alongside that canonical payload.
+_TEMPLATE_CANONICAL_KEYS = {
+    "id", "name", "font_name", "font_size", "primary_color", "outline_color",
+    "bold", "italic", "outline", "shadow", "shadow_color", "background_color",
+    "background_opacity", "border_style", "underline", "strikeout", "scale_x",
+    "scale_y", "letter_spacing", "angle", "alignment", "margin_v", "position_x",
+    "position_y",
+}
+_TEMPLATE_ALIASES = {
+    "font_family": "font_name",
+    "fontColor": "primary_color",
+    "color": "primary_color",
+    "outline_width": "outline",
+    "shadow_blur": "shadow",
+}
+
+
+def _normalize_template_payload(raw: dict) -> tuple[dict, dict]:
+    if not isinstance(raw, dict):
+        raise TypeError("Subtitle template payload must be an object.")
+    payload = dict(raw)
+    for alias, canonical in _TEMPLATE_ALIASES.items():
+        if canonical not in payload and alias in payload:
+            value = payload[alias]
+            if alias == "position" and isinstance(value, str):
+                value = {"left": 1, "center": 2, "right": 3, "top-left": 7, "top-center": 8, "top-right": 9}.get(value, value)
+            payload[canonical] = value
+    if "position" in payload:
+        position = payload["position"]
+        if isinstance(position, dict):
+            if "position_x" not in payload and position.get("x") is not None:
+                payload["position_x"] = position["x"]
+            if "position_y" not in payload and position.get("y") is not None:
+                payload["position_y"] = position["y"]
+        elif isinstance(position, str):
+            payload.setdefault(
+                "alignment",
+                {"left": 1, "center": 2, "right": 3, "top-left": 7, "top-center": 8, "top-right": 9}.get(position, position),
+            )
+    normalized = validate_template(payload)
+    extras = {key: value for key, value in raw.items() if key not in _TEMPLATE_CANONICAL_KEYS}
+    return normalized, extras
+
+
+def _template_store_path() -> Path:
+    return Path(subtitle_project.DEFAULT_USER_TEMPLATE_PATH)
+
+
+def _raw_template_store() -> dict:
+    path = _template_store_path()
+    if not path.is_file() or path.stat().st_size == 0:
+        return {"schema_version": 1, "templates": []}
+    data = _json(path)
+    if not isinstance(data, dict) or not isinstance(data.get("templates"), list):
+        raise ValueError("Subtitle template store must contain a templates array.")
+    return data
+
+
+def _merge_stored_template_extras(templates: list[dict]) -> list[dict]:
+    raw_templates = _raw_template_store()["templates"]
+    extras_by_id = {
+        str(item.get("id")): {key: value for key, value in item.items() if key not in _TEMPLATE_CANONICAL_KEYS}
+        for item in raw_templates
+        if isinstance(item, dict) and item.get("id")
+    }
+    return [dict(template, **extras_by_id.get(str(template.get("id")), {})) for template in templates]
+
+
+def _persist_template_extras(template_id: str, extras: dict) -> None:
+    if not extras:
+        return
+    path = _template_store_path()
+    data = _raw_template_store()
+    for item in data["templates"]:
+        if isinstance(item, dict) and str(item.get("id")) == str(template_id):
+            item.update(extras)
+            temp_path = path.with_suffix(path.suffix + ".tmp")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(temp_path, path)
+            return
 
 
 from fastapi.staticfiles import StaticFiles
@@ -132,13 +218,30 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/subtitle-templates")
     def subtitle_templates():
-        return list(load_templates().values())
+        return _merge_stored_template_extras(list(load_templates().values()))
 
     @app.post("/api/subtitle-templates")
     async def save_subtitle_template(request: Request):
         try:
-            template = validate_template(await request.json())
-            return save_user_template(template)
+            raw = await request.json()
+            template, extras = _normalize_template_payload(raw)
+            # Updating a template with only canonical fields must not erase
+            # previously saved Inspector-only fields.
+            previous_extras = {}
+            for item in _raw_template_store()["templates"]:
+                if not isinstance(item, dict):
+                    continue
+                if (raw.get("id") and str(item.get("id")) == str(raw.get("id"))) or (
+                    raw.get("name") and item.get("name") == raw.get("name")
+                ):
+                    previous_extras = {key: value for key, value in item.items() if key not in _TEMPLATE_CANONICAL_KEYS}
+                    break
+            extras = dict(previous_extras, **extras)
+            saved = save_user_template(template)
+            # save_user_template keeps the ASS-compatible canonical schema;
+            # restore Inspector-only fields after it has assigned the final id.
+            _persist_template_extras(saved["id"], extras)
+            return dict(saved, **extras)
         except (ValueError, TypeError, json.JSONDecodeError) as error:
             raise HTTPException(422, str(error)) from error
 
@@ -334,7 +437,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         directory, _, _, data = context(run_id)
         if request.revision != data["revision"]:
             raise HTTPException(409, f"書き出し開始revision（{request.revision}）が現在（{data['revision']}）と一致しません。")
-        media_name = next((name for name in ("preview_proxy.mp4", "final_jumpcut_video.mp4") if (directory / name).is_file()), None)
+        media_name = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4") if (directory / name).is_file()), None)
         if not media_name:
             raise HTTPException(409, "書き出し元の動画が見つかりません。")
 
@@ -353,7 +456,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         partial = directory / f"{output_name}.partial.mp4"
         write_ass_subtitles(export_project, ass_path)
         escaped = str(ass_path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
-        
+
         command = [
             "ffmpeg", "-y", "-i", str(directory / media_name),
             "-vf", f"subtitles='{escaped}'",
@@ -409,10 +512,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
 
 app = create_app()
 
-
 if __name__ == "__main__":
     import uvicorn
     host = os.environ.get("CLIP_AUTOMATION_HOST", "127.0.0.1")
     port = int(os.environ.get("CLIP_AUTOMATION_PORT", "8766"))
     uvicorn.run("editor_api:app", host=host, port=port, reload=False)
-

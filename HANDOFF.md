@@ -1000,3 +1000,9 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 
 - 実ブラウザの `Export final` → ファイル名 `qa_subagent_export.mp4` → `Render final export` を実行。
 - galleriaに `data/runs/20260806_204906/export_qa_subagent_export.mp4` を生成（18,644,958 bytes）。
+- 2026-08-10 editor preview/timeline refinement: subagents integrated into `editor_frontend/src/main.tsx`, `style.css`, `editor_api.py`.
+- Removed React safe-frame residue and `<video controls>`; native player chrome is suppressed, monitor uses the composition overlay, and small-height Fit was verified at 1280x520.
+- Whisper units are now overlaid inside the single visible V1 caption lane; click/razor splits at the nearest word boundary, clip edges drag boundaries, `M` merges, `S` splits, `R` razor, `V` select, Space/J/K/L control playback, Delete toggles the edit region.
+- Inspector now supports live caption text/style preview, font/color/outline/shadow/background/opacity/spacing/scale/rotation/underline/strikeout/alignment, Save style, Apply to all captions, and Save as template. ASS/API preserve the additional fields.
+- Fixed stale project-load race: selecting runs quickly no longer leaves an older run's media in the preview. Export input order is `final_jumpcut_video.mp4` then proxy fallback.
+- Verification: galleria `py_compile` PASS; frontend `npm run build` PASS; browser on `20260806_204906` showed 38 clips, one visible caption lane, safe-frame 0, video controls false, media readyState 4/duration 107.883s; playback, live text, click split+Undo, edge drag+Undo, and template API GET passed. Existing unrelated untracked files were not staged.

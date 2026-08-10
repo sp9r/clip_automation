@@ -15,7 +15,7 @@ const formatTime = (seconds: number) => {
 };
 
 type ResizeEdge = 'start' | 'end';
-type ResizeSession = { captionId: string; edge: ResizeEdge; startX: number };
+type ResizeSession = { captionId: string; edge: ResizeEdge; startX: number; startBoundary: number };
 type WorkspaceView = 'Editing' | 'Audio' | 'Captions';
 type PanelView = 'Project' | 'Effects' | 'History';
 type InspectorView = 'Inspector' | 'Metadata';
@@ -70,6 +70,7 @@ function AppShell() {
   const [exportUrl, setExportUrl] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [dragBoundary, setDragBoundary] = useState<{ captionId: string; edge: ResizeEdge; wordId: number } | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [creationFile, setCreationFile] = useState<File | null>(null);
   const [creationName, setCreationName] = useState('');
@@ -80,6 +81,9 @@ function AppShell() {
   const [isCreating, setIsCreating] = useState(false);
   const [presets, setPresets] = useState<ProjectPreset[]>([]);
   const [templates, setTemplates] = useState<CaptionTemplate[]>([]);
+  const [templateOverrides, setTemplateOverrides] = useState<Record<string, string>>({});
+  const [templateDraft, setTemplateDraft] = useState<CaptionTemplate | null>(null);
+  const [templateName, setTemplateName] = useState('');
   const [monitorMode, setMonitorMode] = useState<'source' | 'rendered'>('source');
   const [sourceMedia, setSourceMedia] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(loadLayout);
@@ -106,12 +110,34 @@ function AppShell() {
   const monitorAspect = project?.output?.width && project.output.height
     ? `${project.output.width} / ${project.output.height}`
     : '16 / 9';
-  const selectedTemplateId = selectedCaption?.template_id || project?.default_template_id || 'standard';
-  const selectedTemplate = templates.find(template => template.id === selectedTemplateId) || templates[0] || null;
+  const selectedTemplateId = (selectedCaption && templateOverrides[selectedCaption.id]) || selectedCaption?.template_id || project?.default_template_id || 'standard';
+  const selectedTemplateRecord = templates.find(template => template.id === selectedTemplateId) || templates[0] || null;
+  const selectedTemplate = templateDraft?.id === selectedTemplateId ? templateDraft : selectedTemplateRecord;
+  const monitorCaption = project?.captions.find(caption => playhead >= caption.start && playhead < caption.end) || selectedCaption;
+  const monitorTemplateId = (monitorCaption && templateOverrides[monitorCaption.id]) || monitorCaption?.template_id || project?.default_template_id || 'standard';
+  const monitorTemplateRecord = templates.find(template => template.id === monitorTemplateId) || selectedTemplateRecord;
+  const monitorTemplate = monitorCaption?.id === selectedCaption?.id && templateDraft
+    ? templateDraft
+    : monitorTemplateRecord;
   const selectedWords = selectedCaption
     ? words.filter(word => word.word_id >= selectedCaption.start_word_id && word.word_id <= selectedCaption.end_word_id)
     : [];
   const splitCandidates = selectedWords.filter(word => word.word_id < (selectedCaption?.end_word_id ?? -1));
+
+  const orderedWords = useMemo(() => [...words].sort((a, b) => a.word_id - b.word_id), [words]);
+  const wordBoundaryForTime = (time: number, caption?: Caption | null) => {
+    const candidates = orderedWords.flatMap((word, index) => {
+      const previous = orderedWords[index - 1];
+      return [
+        { time: word.timeline_start, afterWordId: previous?.word_id ?? word.word_id - 1 },
+        { time: word.timeline_end, afterWordId: word.word_id },
+      ];
+    }).filter(boundary => !caption || (boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id));
+    return candidates.reduce<{ time: number; afterWordId: number } | null>((best, boundary) => {
+      if (!best || Math.abs(boundary.time - time) < Math.abs(best.time - time)) return boundary;
+      return best;
+    }, null);
+  };
 
   const visibleCaptions = useMemo(
     () => project?.captions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2) || [],
@@ -202,8 +228,10 @@ function AppShell() {
 
   useEffect(() => {
     if (!run) return;
+    let active = true;
     api.project(run)
       .then(result => {
+        if (!active) return;
         setProject(result.project);
         setWords(result.words || []);
         setEditRegions(result.edit_regions || []);
@@ -219,7 +247,8 @@ function AppShell() {
         setPlayhead(0);
         setStatus(`Saved · revision ${result.project.revision}`);
       })
-      .catch((exception: Error) => setError(exception.message));
+      .catch((exception: Error) => { if (active) setError(exception.message); });
+    return () => { active = false; };
   }, [run, runLoadNonce]);
 
   useEffect(() => {
@@ -258,6 +287,10 @@ function AppShell() {
     if (selectedCaption) setDraftText(selectedCaption.display_text);
     if (selectedCaption) setSplitAfterWordId(selectedCaption.end_word_id > selectedCaption.start_word_id ? selectedCaption.start_word_id : null);
   }, [selectedCaption?.id]);
+
+  useEffect(() => {
+    setTemplateDraft(selectedTemplateRecord ? { ...selectedTemplateRecord } : null);
+  }, [selectedTemplateId, selectedTemplateRecord?.id]);
 
   const toggleEditRegion = async (region: EditRegion) => {
     if (!run) return;
@@ -325,7 +358,9 @@ function AppShell() {
     const rect = timelineRef.current.getBoundingClientRect();
     const x = clientX - rect.left + timelineRef.current.scrollLeft - TRACK_HEADER_WIDTH;
     const nextTime = clamp(x / zoom, 0, duration);
-    seekVideo(snap ? Math.round(nextTime * 10) / 10 : nextTime);
+    const boundary = snap ? wordBoundaryForTime(nextTime) : null;
+    seekVideo(boundary?.time ?? nextTime);
+    return boundary;
   };
 
   const seekToCaption = (caption: Caption) => {
@@ -337,12 +372,22 @@ function AppShell() {
   const beginResize = (event: React.PointerEvent, caption: Caption, edge: ResizeEdge) => {
     event.preventDefault();
     event.stopPropagation();
-    resizeRef.current = { captionId: caption.id, edge, startX: event.clientX };
+    resizeRef.current = { captionId: caption.id, edge, startX: event.clientX, startBoundary: edge === 'end' ? caption.end_word_id : caption.start_word_id - 1 };
+    setDragBoundary({ captionId: caption.id, edge, wordId: edge === 'end' ? caption.end_word_id : caption.start_word_id - 1 });
     setSelected(caption.id);
     setIsResizing(true);
   };
 
   useEffect(() => {
+    const previewResize = (event: PointerEvent) => {
+      const session = resizeRef.current;
+      if (!session || !timelineRef.current || !project) return;
+      const rect = timelineRef.current.getBoundingClientRect();
+      const rawTime = clamp((event.clientX - rect.left + timelineRef.current.scrollLeft - TRACK_HEADER_WIDTH) / zoom, 0, duration);
+      const caption = project.captions.find(item => item.id === session.captionId);
+      const boundary = caption ? wordBoundaryForTime(rawTime) : null;
+      if (boundary) setDragBoundary({ captionId: session.captionId, edge: session.edge, wordId: boundary.afterWordId });
+    };
     const finishResize = (event: PointerEvent) => {
       const session = resizeRef.current;
       if (!session || !project) return;
@@ -350,25 +395,35 @@ function AppShell() {
       setIsResizing(false);
       const caption = project.captions.find(item => item.id === session.captionId);
       if (!caption) return;
-      const deltaWords = Math.round((event.clientX - session.startX) / Math.max(24, zoom * 0.42));
-      if (deltaWords === 0) return;
+      const rect = timelineRef.current?.getBoundingClientRect();
+      const rawTime = rect ? clamp((event.clientX - rect.left + (timelineRef.current?.scrollLeft || 0) - TRACK_HEADER_WIDTH) / zoom, 0, duration) : caption.end;
+      const left = session.edge === 'end' ? caption : leftCaption;
+      const right = session.edge === 'end' ? rightCaption : caption;
+      const boundary = wordBoundaryForTime(rawTime, left && right ? undefined : caption);
+      const boundaryWord = boundary?.afterWordId ?? session.startBoundary;
+      setDragBoundary(null);
+      if (boundaryWord === session.startBoundary) return;
 
       if (session.edge === 'end' && rightCaption) {
-        const boundary = clamp(caption.end_word_id + deltaWords, caption.start_word_id, rightCaption.end_word_id - 1);
-        if (boundary !== caption.end_word_id) {
-          applyCommand({ type: 'MoveBoundary', left_id: caption.id, right_id: rightCaption.id, boundary_word_id: boundary });
+        const nextBoundary = clamp(boundaryWord, caption.start_word_id, rightCaption.end_word_id - 1);
+        if (nextBoundary !== caption.end_word_id) {
+          applyCommand({ type: 'MoveBoundary', left_id: caption.id, right_id: rightCaption.id, boundary_word_id: nextBoundary });
         }
       }
       if (session.edge === 'start' && leftCaption) {
-        const boundary = clamp(caption.start_word_id - 1 + deltaWords, leftCaption.start_word_id, caption.end_word_id - 1);
-        if (boundary !== caption.start_word_id - 1) {
-          applyCommand({ type: 'MoveBoundary', left_id: leftCaption.id, right_id: caption.id, boundary_word_id: boundary });
+        const nextBoundary = clamp(boundaryWord, leftCaption.start_word_id, caption.end_word_id - 1);
+        if (nextBoundary !== caption.start_word_id - 1) {
+          applyCommand({ type: 'MoveBoundary', left_id: leftCaption.id, right_id: caption.id, boundary_word_id: nextBoundary });
         }
       }
     };
+    window.addEventListener('pointermove', previewResize);
     window.addEventListener('pointerup', finishResize);
-    return () => window.removeEventListener('pointerup', finishResize);
-  }, [project, rightCaption, leftCaption, run, zoom]);
+    return () => {
+      window.removeEventListener('pointermove', previewResize);
+      window.removeEventListener('pointerup', finishResize);
+    };
+  }, [project, rightCaption, leftCaption, run, zoom, duration, orderedWords]);
 
   const handleTextChange = (text: string) => {
     setDraftText(text);
@@ -395,7 +450,45 @@ function AppShell() {
 
   const applyCaptionTemplate = (templateId: string) => {
     if (!selectedCaption) return;
+    setTemplateOverrides(current => ({ ...current, [selectedCaption.id]: templateId }));
     void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: [selectedCaption.id], template_id: templateId });
+  };
+
+  const updateTemplateDraft = (field: string, value: unknown) => {
+    setTemplateDraft(current => current ? { ...current, [field]: value } : current);
+  };
+
+  const saveTemplateDraft = async () => {
+    if (!templateDraft) return;
+    try {
+      const saved = await api.saveCaptionTemplate(templateDraft);
+      setTemplates(await api.captionTemplates());
+      setTemplateDraft(saved);
+      setStatus(`Saved template: ${saved.name}`);
+    } catch (exception) {
+      setError((exception as Error).message);
+    }
+  };
+
+  const saveTemplateAs = async () => {
+    if (!templateDraft) return;
+    const name = templateName.trim() || `${templateDraft.name} copy`;
+    try {
+      const saved = await api.saveCaptionTemplate({ ...templateDraft, id: '', name, user_defined: true });
+      setTemplates(await api.captionTemplates());
+      setTemplateName('');
+      setTemplateOverrides(current => selectedCaption ? { ...current, [selectedCaption.id]: saved.id } : current);
+      setTemplateDraft(saved);
+      setStatus(`Created template: ${saved.name}`);
+    } catch (exception) {
+      setError((exception as Error).message);
+    }
+  };
+
+  const applyTemplateToAll = () => {
+    if (!templateDraft || !project?.captions.length) return;
+    setTemplateOverrides(current => Object.fromEntries(project.captions.map(caption => [caption.id, templateDraft.id])));
+    void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: project.captions.map(caption => caption.id), template_id: templateDraft.id });
   };
 
   const moveCaptionBoundary = (delta: number) => {
@@ -416,6 +509,46 @@ function AppShell() {
   const splitSelectedCaption = () => {
     if (!selectedCaption || splitAfterWordId === null) return;
     void applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: splitAfterWordId });
+  };
+
+  const splitAtPlayhead = (caption: Caption | null = selectedCaption) => {
+    if (!caption || caption.start_word_id >= caption.end_word_id) return;
+    const boundary = wordBoundaryForTime(playhead, caption);
+    if (!boundary || boundary.afterWordId < caption.start_word_id || boundary.afterWordId >= caption.end_word_id) return;
+    setSplitAfterWordId(boundary.afterWordId);
+    void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+  };
+
+  const mergeSelectedCaption = () => {
+    if (!selectedCaption || !rightCaption) return;
+    void applyCommand({ type: 'MergeCaptions', left_id: selectedCaption.id, right_id: rightCaption.id });
+  };
+
+  const toggleEditRegionAtPlayhead = () => {
+    const region = editRegions.find(item => playhead >= item.start && playhead < item.end);
+    if (region) void toggleEditRegion(region);
+  };
+
+  const wordsForCaption = (caption: Caption) => orderedWords.filter(word => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id);
+
+  const handleCaptionClipClick = (event: React.MouseEvent<HTMLDivElement>, caption: Caption) => {
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const localRatio = rect.width > 0 ? clamp((event.clientX - rect.left) / rect.width, 0, 1) : 0;
+    const clickedTime = caption.start + (caption.end - caption.start) * localRatio;
+    const boundary = wordBoundaryForTime(clickedTime, caption);
+    const canSplit = timelineTool === 'razor' || (timelineTool === 'select' && caption.id === selected);
+    if (canSplit && boundary) {
+      setSelected(caption.id);
+      setDraftText(caption.display_text);
+      setPlayhead(boundary.time);
+      if (boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id) {
+        setSplitAfterWordId(boundary.afterWordId);
+        void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+        return;
+      }
+    }
+    seekToCaption(caption);
   };
 
   const renderPreview = async () => {
@@ -553,15 +686,124 @@ function AppShell() {
       }
       if (!editable && event.key.toLowerCase() === 's' && selectedCaption && selectedCaption.text_status === 'as_transcribed') {
         event.preventDefault();
-        const midpoint = Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2);
-        if (midpoint > selectedCaption.start_word_id) {
-          applyCommand({ type: 'SplitCaption', caption_id: selectedCaption.id, after_word_id: midpoint });
-        }
+        splitAtPlayhead();
+      }
+      if (!editable && event.key.toLowerCase() === 'm') {
+        event.preventDefault();
+        mergeSelectedCaption();
+      }
+      if (!editable && event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        chooseTool('razor');
+      }
+      if (!editable && event.key.toLowerCase() === 'v') {
+        event.preventDefault();
+        chooseTool('select');
+      }
+      if (!editable && (event.key === 'Delete' || event.key === 'Backspace')) {
+        event.preventDefault();
+        toggleEditRegionAtPlayhead();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   });
+
+  useEffect(() => {
+    document.querySelectorAll<HTMLElement>('.word-track').forEach(track => { track.hidden = true; });
+    const clips = Array.from(document.querySelectorAll<HTMLElement>('.timeline-clip'));
+    const cleanups: Array<() => void> = [];
+    clips.forEach((node, index) => {
+      const caption = visibleCaptions[index];
+      if (!caption) return;
+      node.style.position = 'relative';
+      node.querySelectorAll('.dom-word-unit, .dom-drag-boundary').forEach(child => child.remove());
+      const captionDuration = Math.max(0.001, caption.end - caption.start);
+      wordsForCaption(caption).forEach(word => {
+        const unit = document.createElement('span');
+        unit.className = 'dom-word-unit';
+        unit.textContent = word.text;
+        Object.assign(unit.style, {
+          position: 'absolute',
+          left: `${clamp((word.timeline_start - caption.start) / captionDuration * 100, 0, 100)}%`,
+          width: `${clamp((word.timeline_end - word.timeline_start) / captionDuration * 100, 0, 100)}%`,
+          top: '0',
+          bottom: '0',
+          overflow: 'hidden',
+          borderLeft: '1px solid rgba(255,255,255,.28)',
+          color: 'rgba(255,255,255,.66)',
+          fontSize: '9px',
+          lineHeight: '12px',
+          paddingLeft: '2px',
+          pointerEvents: 'none',
+          zIndex: '1',
+        });
+        node.appendChild(unit);
+      });
+      if (dragBoundary?.captionId === caption.id) {
+        const boundaryWord = orderedWords.find(word => word.word_id === dragBoundary.wordId);
+        if (boundaryWord) {
+          const marker = document.createElement('span');
+          marker.className = 'dom-drag-boundary';
+          Object.assign(marker.style, {
+            position: 'absolute',
+            left: `${clamp((boundaryWord.timeline_end - caption.start) / captionDuration * 100, 0, 100)}%`,
+            top: '-4px',
+            bottom: '-4px',
+            width: '2px',
+            background: '#f3c969',
+            zIndex: '4',
+            pointerEvents: 'none',
+          });
+          node.appendChild(marker);
+        }
+      }
+      const handleClick = (event: Event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest('.clip-handle')) return;
+        const mouse = event as MouseEvent;
+        const rect = node.getBoundingClientRect();
+        const ratio = rect.width > 0 ? clamp((mouse.clientX - rect.left) / rect.width, 0, 1) : 0;
+        const boundary = wordBoundaryForTime(caption.start + captionDuration * ratio, caption);
+        const canSplit = timelineTool === 'razor' || (timelineTool === 'select' && caption.id === selected);
+        if (canSplit && boundary && boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setSelected(caption.id);
+          setSplitAfterWordId(boundary.afterWordId);
+          setPlayhead(boundary.time);
+          void applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: boundary.afterWordId });
+        }
+      };
+      node.addEventListener('click', handleClick, true);
+      cleanups.push(() => node.removeEventListener('click', handleClick, true));
+    });
+    return () => cleanups.forEach(cleanup => cleanup());
+  }, [project, words, visibleCaptions, selected, timelineTool, playhead, zoom, dragBoundary]);
+
+  const monitorCaptionStyle = {
+    ['--caption-font-family' as string]: monitorTemplate?.font_name || 'Arial',
+    ['--caption-font-size' as string]: `${Math.max(12, monitorTemplate?.font_size || 42)}px`,
+    ['--caption-color' as string]: monitorTemplate?.primary_color || '#ffffff',
+    ['--caption-opacity' as string]: '1',
+    ['--caption-outline-width' as string]: `${Math.max(0, monitorTemplate?.outline || 0)}px`,
+    ['--caption-outline-color' as string]: monitorTemplate?.outline_color || '#000000',
+    ['--caption-shadow-x' as string]: `${Math.max(0, monitorTemplate?.shadow || 0) / 2}px`,
+    ['--caption-shadow-y' as string]: `${Math.max(0, monitorTemplate?.shadow || 0)}px`,
+    ['--caption-shadow-blur' as string]: `${Math.max(0, (monitorTemplate?.shadow || 0) * 2)}px`,
+    ['--caption-shadow-color' as string]: monitorTemplate?.shadow_color || '#000000',
+    ['--caption-background' as string]: monitorTemplate?.background_color || '#000000',
+    ['--caption-background-opacity' as string]: String((monitorTemplate?.background_opacity || 0) / 100),
+    ['--caption-position-x' as string]: `${monitorTemplate?.position_x ?? 50}%`,
+    ['--caption-position-y' as string]: `${100 - (monitorTemplate?.position_y ?? monitorTemplate?.margin_v ?? 8)}%`,
+    ['--caption-align' as string]: monitorTemplate?.alignment === 1 ? 'left' : monitorTemplate?.alignment === 3 ? 'right' : 'center',
+    ['--caption-scale-x' as string]: String((monitorTemplate?.scale_x || 100) / 100),
+    ['--caption-scale-y' as string]: String((monitorTemplate?.scale_y || 100) / 100),
+    ['--caption-rotation' as string]: `${monitorTemplate?.angle || 0}deg`,
+    ['--caption-letter-spacing' as string]: `${monitorTemplate?.letter_spacing || 0}px`,
+    ['--caption-font-weight' as string]: monitorTemplate?.bold ? '700' : '400',
+    ['--caption-font-style' as string]: monitorTemplate?.italic ? 'italic' : 'normal',
+  } as React.CSSProperties;
 
   return (
     <div className="app-shell" style={{ ['--left-panel-width' as string]: `${layout.left}px`, ['--right-panel-width' as string]: `${layout.right}px`, ['--timeline-height' as string]: `${layout.timeline}px` }}>
@@ -633,10 +875,10 @@ function AppShell() {
 
         <section className="monitor-panel">
           <div className="monitor-toolbar"><div className="monitor-title"><span className="live-dot" />PROGRAM MONITOR <small className="monitor-mode">{monitorMode === 'rendered' ? 'RENDERED COMPOSITION' : 'SOURCE MEDIA'}</small></div><div className="monitor-toolbar-actions"><button className={monitorScale === 'fit' ? 'active' : ''} aria-pressed={monitorScale === 'fit'} onClick={() => { setMonitorScale('fit'); setStatus('Monitor fit selected'); }}>Fit</button><button className={monitorScale === '100%' ? 'active' : ''} aria-pressed={monitorScale === '100%'} onClick={() => { setMonitorScale('100%'); setStatus('Monitor 100% selected'); }}>100%</button>{monitorMode === 'rendered' && <button onClick={() => { setMedia(sourceMedia); setMediaOffset(0); setMonitorMode('source'); setStatus('Source media selected'); }}>Source</button>}<span className="timecode">{formatTime(playhead)}</span></div></div>
-          <div className="monitor-stage" style={{ ['--monitor-aspect' as string]: monitorAspect }}>
+          <div className="monitor-stage" style={{ ['--monitor-aspect' as string]: monitorAspect, minHeight: 0, overflow: 'hidden' }}>
             <div className="monitor-zoom-strip"><button aria-label="Zoom out" onClick={() => setMonitorZoom(value => Math.max(25, value - 10))}>−</button><input aria-label="Monitor zoom" type="range" min="25" max="200" value={monitorZoom} onChange={event => setMonitorZoom(+event.target.value)} /><button aria-label="Zoom in" onClick={() => setMonitorZoom(value => Math.min(200, value + 10))}>＋</button><span>{monitorZoom}%</span><button onClick={() => setMonitorZoom(100)}>Fit height</button></div>
-            <div className="safe-frame" />
-            {media ? <video className="monitor-video" style={{ transform: `scale(${monitorZoom / 100})` }} ref={videoRef} src={api.media(media)} controls preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
+            
+            {media ? <video className="monitor-video" style={{ transform: `scale(${monitorZoom / 100})`, height: '100%', width: 'auto', maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} ref={videoRef} src={api.media(media)} preload="metadata" onLoadStart={() => setMediaError('')} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={() => setIsPlaying(false)} onError={() => {
               setMediaError('This video cannot be decoded. Check the source media or choose another run.');
               setStatus('Media failed to load');
             }} onTimeUpdate={event => {
@@ -645,6 +887,7 @@ function AppShell() {
               const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
             }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No proxy loaded</strong><small>Caption editing is available without media.</small></div>}
+            {monitorCaption && <div className="monitor-caption-preview caption-style-target" aria-live="polite" style={monitorCaptionStyle}>{monitorCaption.id === selected ? draftText : monitorCaption.display_text}</div>}
             {mediaError && <div className="media-error"><strong>Media error</strong><span>{mediaError}</span></div>}
           </div>
           <div className="transport-bar"><button onClick={() => nudgeVideo(-1)}>−1s</button><button className="play-button" aria-label={isPlaying ? 'Pause' : 'Play'} onClick={() => { if (!videoRef.current) return; if (videoRef.current.paused) void videoRef.current.play(); else videoRef.current.pause(); }}>{isPlaying ? 'Ⅱ' : '▶'}</button><button onClick={() => nudgeVideo(1)}>+1s</button><span className="transport-time">{formatTime(playhead)} / {formatTime(duration)}</span><span className="keyboard-hint">J / K / L · Space</span></div>
@@ -653,7 +896,25 @@ function AppShell() {
 
         <aside className="inspector-panel">
           {selectedCaption && <div className="inspector-section word-edit-section"><div className="section-title">Whisper unit editing</div><div className="word-chip-list">{selectedWords.map(word => <button key={word.word_id} type="button" className={splitAfterWordId === word.word_id ? 'active' : ''} disabled={word.word_id === selectedCaption.end_word_id} onClick={() => setSplitAfterWordId(word.word_id)} title={`${word.timeline_start.toFixed(2)}s – ${word.timeline_end.toFixed(2)}s`}>{word.text}<small>{word.word_id}</small></button>)}</div><label className="compact-field">Split after<select aria-label="Split after transcript unit" value={splitAfterWordId ?? ''} onChange={event => setSplitAfterWordId(event.target.value === '' ? null : Number(event.target.value))}><option value="">Select a unit</option>{splitCandidates.map(word => <option key={word.word_id} value={word.word_id}>{word.word_id}: {word.text}</option>)}</select></label><button className="action-wide" disabled={splitAfterWordId === null} onClick={splitSelectedCaption}>Split at this Whisper unit</button><div className="boundary-controls"><label className="compact-field">Boundary<select aria-label="Boundary side" value={boundarySide} onChange={event => setBoundarySide(event.target.value as 'start' | 'end')}><option value="end">End / next caption</option><option value="start">Start / previous caption</option></select></label><div className="boundary-buttons"><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(-1)}>−1 unit</button><button disabled={boundarySide === 'end' ? !rightCaption : !leftCaption} onClick={() => moveCaptionBoundary(1)}>+1 unit</button></div></div></div>}
-          {selectedCaption && <div className="inspector-section caption-style-section"><div className="section-title">Caption style</div><label className="compact-field">Template<select value={selectedTemplateId} onChange={event => applyCaptionTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{selectedTemplate && <div className="style-summary"><span className="style-swatch" style={{ background: selectedTemplate.primary_color }} /><span>{selectedTemplate.font_name} {selectedTemplate.font_size}px</span><span>{selectedTemplate.bold ? 'Bold' : 'Regular'}{selectedTemplate.italic ? ' Italic' : ''}</span></div>}<small className="inspector-note">Applied to the rendered composition. Source media stays unmodified.</small></div>}
+          {selectedCaption && <div className="inspector-section caption-style-section"><div className="section-title">Caption style</div><label className="compact-field">Template<select value={selectedTemplateId} onChange={event => applyCaptionTemplate(event.target.value)}>{templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}</select></label>{templateDraft && <div className="caption-style-controls">
+            <label><span>Font</span><input value={templateDraft.font_name} onChange={event => updateTemplateDraft('font_name', event.target.value)} /></label>
+            <label><span>Size</span><input type="range" min="12" max="180" value={templateDraft.font_size} onChange={event => updateTemplateDraft('font_size', Number(event.target.value))} /><output>{templateDraft.font_size}px</output></label>
+            <label><span>Text color</span><input type="color" value={templateDraft.primary_color} onChange={event => updateTemplateDraft('primary_color', event.target.value)} /></label>
+            <label><span>Outline</span><input type="range" min="0" max="24" value={templateDraft.outline} onChange={event => updateTemplateDraft('outline', Number(event.target.value))} /><output>{templateDraft.outline}px</output></label>
+            <label><span>Outline color</span><input type="color" value={templateDraft.outline_color} onChange={event => updateTemplateDraft('outline_color', event.target.value)} /></label>
+            <label><span>Shadow</span><input type="range" min="0" max="30" value={templateDraft.shadow} onChange={event => updateTemplateDraft('shadow', Number(event.target.value))} /><output>{templateDraft.shadow}px</output></label>
+            <label><span>Shadow color</span><input type="color" value={templateDraft.shadow_color || '#000000'} onChange={event => updateTemplateDraft('shadow_color', event.target.value)} /></label>
+            <label><span>Background</span><input type="color" value={templateDraft.background_color || '#000000'} onChange={event => updateTemplateDraft('background_color', event.target.value)} /></label>
+            <label><span>Box opacity</span><input type="range" min="0" max="100" value={templateDraft.background_opacity ?? 0} onChange={event => updateTemplateDraft('background_opacity', Number(event.target.value))} /><output>{templateDraft.background_opacity ?? 0}%</output></label>
+            <label><span>Letter spacing</span><input type="range" min="-20" max="50" value={templateDraft.letter_spacing ?? 0} onChange={event => updateTemplateDraft('letter_spacing', Number(event.target.value))} /><output>{templateDraft.letter_spacing ?? 0}px</output></label>
+            <label><span>Scale X / Y</span><input type="range" min="50" max="200" value={templateDraft.scale_x ?? 100} onChange={event => updateTemplateDraft('scale_x', Number(event.target.value))} /><output>{templateDraft.scale_x ?? 100}%</output></label>
+            <label><span>Rotation</span><input type="range" min="-180" max="180" value={templateDraft.angle ?? 0} onChange={event => updateTemplateDraft('angle', Number(event.target.value))} /><output>{templateDraft.angle ?? 0}°</output></label>
+            <div className="checkbox-row"><label><input type="checkbox" checked={Boolean(templateDraft.bold)} onChange={event => updateTemplateDraft('bold', event.target.checked)} /> Bold</label><label><input type="checkbox" checked={Boolean(templateDraft.italic)} onChange={event => updateTemplateDraft('italic', event.target.checked)} /> Italic</label><label><input type="checkbox" checked={Boolean(templateDraft.underline)} onChange={event => updateTemplateDraft('underline', event.target.checked)} /> Underline</label><label><input type="checkbox" checked={Boolean(templateDraft.strikeout)} onChange={event => updateTemplateDraft('strikeout', event.target.checked)} /> Strike</label></div>
+            <div className="caption-alignment-grid">{[[7, '↖'], [8, '↑'], [9, '↗'], [4, '←'], [5, '·'], [6, '→'], [1, '↙'], [2, '↓'], [3, '↘']].map(([value, label]) => <button key={value} type="button" aria-pressed={templateDraft.alignment === value} onClick={() => updateTemplateDraft('alignment', value)}>{label}</button>)}</div>
+            <div className="style-summary"><span className="style-swatch" style={{ background: templateDraft.primary_color }} /><span>{templateDraft.font_name} {templateDraft.font_size}px</span></div>
+            <div className="template-actions"><button type="button" onClick={() => void saveTemplateDraft()}>Save style</button><button type="button" onClick={applyTemplateToAll}>Apply to all captions</button></div>
+            <div className="template-actions"><input aria-label="New template name" placeholder="New template name" value={templateName} onChange={event => setTemplateName(event.target.value)} /><button type="button" onClick={() => void saveTemplateAs()}>Save as template</button></div>
+          </div>}<small className="inspector-note">Changes update this monitor immediately. Save style to use the same decoration at final render.</small></div>}
           <div className="inspector-tabs">{(['Inspector', 'Metadata'] as InspectorView[]).map(view => <button key={view} className={inspectorView === view ? 'active' : ''} aria-pressed={inspectorView === view} onClick={() => setInspectorView(view)}>{view}</button>)}</div>
           {selectedCaption && inspectorView === 'Inspector' ? <>
             <div className="inspector-header"><div><span className="eyebrow">CAPTION CLIP</span><h2>{selectedCaption.id}</h2></div><span className="status-chip">{selectedCaption.text_status}</span></div>

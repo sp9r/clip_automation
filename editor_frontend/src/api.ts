@@ -1,7 +1,7 @@
 export type Caption={id:string;start_word_id:number;end_word_id:number;start:number;end:number;source_text:string;display_text:string;text_status:string;template_id:string}
 export type TranscriptWord={word_id:number;text:string;timeline_start:number;timeline_end:number;source_start?:number;source_end?:number;probability?:number|null}
 export type Project={revision:number;captions:Caption[];output?:{width?:number;height?:number};default_template_id?:string}
-export type CaptionTemplate={id:string;name:string;font_name:string;font_size:number;primary_color:string;outline_color:string;bold:boolean;italic:boolean;outline:number;shadow:number;alignment:number;margin_v:number;position_x?:number|null;position_y?:number|null;user_defined?:boolean}
+export type CaptionTemplate={id:string;name:string;font_name:string;font_size:number;primary_color:string;outline_color:string;bold:boolean;italic:boolean;outline:number;shadow:number;shadow_color?:string;background_color?:string;background_opacity?:number;border_style?:number;underline?:boolean;strikeout?:boolean;scale_x?:number;scale_y?:number;letter_spacing?:number;angle?:number;alignment:number;margin_v:number;position_x?:number|null;position_y?:number|null;user_defined?:boolean;[key:string]:unknown}
 export type Highlight={start:number;end:number;reason?:string}
 export type EditRegion={id:string;start:number;end:number;mode:'keep'|'delete';default_keep?:boolean}
 export type Run={run_id:string;state:'uploading'|'queued'|'not_ready'|'preparing'|'ready'|'needs_review'|'invalid'|'locked'|'failed';timeline_ready:boolean;proxy_ready:boolean}
