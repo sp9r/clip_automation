@@ -75,6 +75,34 @@ class EditorApiTests(unittest.TestCase):
         self.assertEqual(body["media_url"], body["source_media_url"])
         self.assertEqual(self.client.get("/api/runs/fixture_run/media/source.mp4").content, b"unrendered-source")
 
+    def test_preview_named_file_is_not_treated_as_raw_source(self):
+        project_path = Path(self.temp.name) / "fixture_run" / "caption_project.v2.json"
+        project = json.loads(project_path.read_text(encoding="utf-8"))
+        project["source_path"] = str(Path(self.temp.name) / "fixture_run" / "preview_proxy.mp4")
+        project_path.write_text(json.dumps(project), encoding="utf-8")
+        (project_path.parent / "preview_proxy.mp4").write_bytes(b"rendered-proxy")
+        self.source.unlink()
+
+        body = self.client.get("/api/projects/fixture_run").json()
+        self.assertIsNone(body["source_media_url"])
+        self.assertEqual(self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 1}).status_code, 409)
+
+    def test_export_uses_the_same_raw_source_as_preview(self):
+        rendered = Path(self.temp.name) / "fixture_run" / "final_jumpcut_video.mp4"
+        rendered.write_bytes(b"old-rendered-video")
+        commands = []
+
+        def fake_ffmpeg(command, **kwargs):
+            commands.append(command)
+            Path(command[-1]).write_bytes(b"exported-video")
+            return type("Completed", (), {"returncode": 0, "stderr": ""})()
+
+        with patch("editor_api.subprocess.run", side_effect=fake_ffmpeg):
+            response = self.client.post("/api/projects/fixture_run/exports", json={"revision": 0})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(commands[0][commands[0].index("-i") + 1], str(self.source))
+        self.assertNotIn(str(rendered), commands[0])
+
     def test_prepares_existing_run_and_reports_state(self):
         run = Path(self.temp.name) / "legacy_copy"
         run.mkdir()

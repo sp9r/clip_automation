@@ -194,7 +194,12 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             source = Path(str(raw_source))
             try:
                 resolved = source.resolve()
-                if resolved.parent == directory.resolve() and resolved.is_file() and resolved.suffix.lower() in SOURCE_VIDEO_SUFFIXES:
+                if (
+                    resolved.parent == directory.resolve()
+                    and resolved.is_file()
+                    and resolved.suffix.lower() in SOURCE_VIDEO_SUFFIXES
+                    and not resolved.name.startswith(("final_", "preview_", "editor_", "export_"))
+                ):
                     return resolved.name
             except OSError:
                 pass
@@ -228,10 +233,17 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
                 state = creation["state"]
             else:
                 state = "ready" if ready_files and (not report or report.get("state") == "ready") else (report or {}).get("state", "not_ready")
+            source_ready = False
+            if ready_files:
+                try:
+                    source_ready = source_media_name(directory, _json(directory / "caption_project.v2.json")) is not None
+                except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                    source_ready = False
             result.append({
                 "run_id": directory.name,
                 "state": state,
                 "timeline_ready": state == "ready",
+                "source_ready": source_ready,
                 "proxy_ready": (directory / "preview_proxy.mp4").is_file(),
             })
         return result
@@ -362,7 +374,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             "project": data,
             "words": words,
             "word_count": len(words),
-            "media_url": media_url(run_id, source_media) if source_media else (media_url(run_id, rendered_media) if rendered_media else None),
+            "media_url": media_url(run_id, source_media) if source_media else None,
             "source_media_url": media_url(run_id, source_media) if source_media else None,
             "rendered_media_url": media_url(run_id, rendered_media) if rendered_media else None,
             "highlights": highlights,
@@ -400,7 +412,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     def command(run_id: str, request: CommandRequest):
         _, path, words, _ = context(run_id)
         try:
-            return CaptionCommandService(path, words).execute(request.model_dump(exclude_none=True))
+            payload = request.model_dump(exclude_none=True) if hasattr(request, "model_dump") else request.dict(exclude_none=True)
+            return CaptionCommandService(path, words).execute(payload)
         except ValueError as error:
             status = 409 if "revision競合" in str(error) else 422
             raise HTTPException(status, str(error)) from error
@@ -446,9 +459,10 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         directory, _, _, data = context(run_id)
         if request.revision != data["revision"]:
             raise HTTPException(409, f"書き出し開始revision（{request.revision}）が現在（{data['revision']}）と一致しません。")
-        media_name = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4") if (directory / name).is_file()), None)
-        if not media_name:
-            media_name = source_media_name(directory, data)
+        # Preview is always the raw source.  Export must use the same input;
+        # an old proxy/final render would make the result differ from what the
+        # editor is showing and would reintroduce the pre-encode dependency.
+        media_name = source_media_name(directory, data)
         if not media_name:
             raise HTTPException(409, "書き出し元の動画が見つかりません。")
 

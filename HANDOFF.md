@@ -1,6 +1,6 @@
 # clip_automation 開発引き継ぎ
 
-最終更新: 2026-08-08 17:53 JST
+最終更新: 2026-08-12 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
 ブランチ / 監査開始HEAD: `dev` / `5a2238d`（Phase A〜D core実装は`bcb15ef`）
 利用者向け手順: `README.md`
@@ -1060,3 +1060,35 @@ tailscale serve status
 - 私のアプリ内ブラウザで`http://galleria.tail026ab1.ts.net/`を開き、Clip Automation画面表示、console error/warning 0件を確認。
 - 画面の`Media failed`は選択中の評価runの素材不備であり、リモート接続障害ではない。必要なら`ui_e2e_20260810_ready`など`READY`のrunを選ぶ。
 - 2026-08-12時点でノートPCからの閲覧成功を確認済み。
+
+## 2026-08-12 字幕タイムライン全字幕操作・Preview/Export parity 修正
+
+### 実装
+
+- `editor_frontend/src/main.tsx`
+  - 境界リサイズ完了時に、現在選択中字幕ではなくpointer操作を開始した字幕IDから前後字幕を再計算。
+  - 単純クリックの微小な座標差を移動操作にしないよう、4px未満の移動では`MoveCaption`を送信しない。
+  - Whisper単語枠と境界マーカーをReactで字幕IDごとに描画し、visible順とDOM順のindex依存を廃止。
+  - 字幕区間外ではPreview字幕を非表示。ASSと同じ座標系（位置px→動画比率、alignment、left/center/right）へ寄せた。
+  - `crypto.randomUUID`がないブラウザでもコマンドIDを生成できるfallbackを追加。
+  - raw sourceを持つrunを初期選択し、古いproxy-only runをPreview対象にしない。
+- `editor_api.py`
+  - `preview_`/`final_`/`editor_`/`export_`で始まる動画をraw sourceとして拒否。
+  - Export入力を既存のfinal/proxyから自動選択せず、Previewと同じraw sourceに固定。
+  - `/api/runs`に`source_ready`を追加し、sourceなしでレンダー済み動画へfallbackしないよう変更。
+  - Pydantic v1/v2双方で動く`model_dump`/`dict`互換処理を追加。
+- `tests/manual/create_timeline_editor_fixture.py`
+  - 4字幕・raw source・identity EDLを持つ短尺E2E fixtureへ更新。
+
+### 検証
+
+- `.venv\\Scripts\\python.exe -m unittest discover -s tests -p 'test_*.py'`: **77件PASS**。
+- `npm run build`: PASS。`npm test -- --passWithNoTests`: PASS（frontend test fileなし）。
+- ブラウザE2E: 4字幕すべてをクリック選択、3番目をキーボード移動、2番目の境界をマウスリサイズ。APIで対象word範囲とrevision更新を確認。ブラウザdev logsは空。
+- Preview API: `rendered=false`、`source_media_url=/media/source.mp4`。
+- 実Export: 同じfixtureで完了。raw sourceとExportのffprobe durationは双方4.000秒（差0秒）。
+
+### 起動・接続
+
+- APIは`0.0.0.0:8876`で起動。
+- ノートPCからは引き続き`http://galleria.tail026ab1.ts.net/`を使用。Tailscale ServeはHTTP 80→127.0.0.1:8876、HTTPSはACME証明書待ちのため未使用。
