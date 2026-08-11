@@ -43,10 +43,24 @@ def validate_command_envelope(command: dict) -> dict:
         value = command.get(field)
         if value is None or (isinstance(value, str) and not value.strip()):
             raise ValueError(f"{command_type} requires {field}")
+    for field in ("caption_id", "left_id", "right_id", "template_id"):
+        if field in command and (
+            not isinstance(command[field], str) or not command[field].strip()
+        ):
+            raise ValueError(f"{field} must be a non-empty string")
+    if "display_text" in command and (
+        not isinstance(command["display_text"], str) or not command["display_text"].strip()
+    ):
+        raise ValueError("display_text must be a non-empty string")
     if command_type == "ApplyCaptionStyle" and (
         not isinstance(command["caption_ids"], list) or not command["caption_ids"]
     ):
         raise ValueError("ApplyCaptionStyle caption_ids must be a non-empty list")
+    if command_type == "ApplyCaptionStyle" and (
+        any(not isinstance(caption_id, str) or not caption_id.strip() for caption_id in command["caption_ids"])
+        or len(set(command["caption_ids"])) != len(command["caption_ids"])
+    ):
+        raise ValueError("ApplyCaptionStyle caption_ids must contain unique non-empty strings")
     for field in ("boundary_word_id", "after_word_id", "word_id"):
         if field in command and (
             isinstance(command[field], bool)
@@ -98,21 +112,50 @@ def _refresh_word_bound(caption: dict, words: list[dict]) -> None:
     caption["timing_mode"] = "word_override" if caption.get("word_timing_overrides") else "word_bound"
 
 
+def _word_index(words: list[dict], word_id: int) -> int:
+    """Return the positional index for a stable Whisper word_id."""
+    if isinstance(word_id, bool) or not isinstance(word_id, int) or word_id < 0:
+        raise ValueError("word_id must be a non-negative integer")
+    if word_id >= len(words) or words[word_id].get("word_id") != word_id:
+        raise ValueError(f"word_idがWhisper word列に存在しません: {word_id}")
+    return word_id
+
+
+def _is_unedited_caption(caption: dict) -> bool:
+    return (
+        caption.get("text_status") == "as_transcribed"
+        and caption.get("display_text") == caption.get("source_text")
+    )
+
+
 def _timing_overrides(caption: dict) -> list[dict]:
-    return [deepcopy(override) for override in (caption.get("word_timing_overrides") or [])]
+    raw_overrides = caption.get("word_timing_overrides") or []
+    if isinstance(raw_overrides, dict):
+        raw_overrides = [
+            {"word_id": word_id, "start": timing["start"], "end": timing["end"]}
+            for word_id, timing in raw_overrides.items()
+        ]
+    return [
+        {
+            "word_id": int(override["word_id"]),
+            "start": float(override["start"]),
+            "end": float(override["end"]),
+        }
+        for override in raw_overrides
+    ]
 
 
 def _overrides_in_range(caption: dict, start_id: int, end_id: int) -> list[dict]:
     return [
         override
         for override in _timing_overrides(caption)
-        if start_id <= int(override["word_id"]) <= end_id
+        if start_id <= override["word_id"] <= end_id
     ]
 
 
 def _combined_overrides(left: dict, right: dict) -> list[dict]:
     overrides = _timing_overrides(left) + _timing_overrides(right)
-    return sorted(overrides, key=lambda override: int(override["word_id"]))
+    return sorted(overrides, key=lambda override: override["word_id"])
 
 
 def _set_display_text(caption: dict, display_text: str) -> None:
@@ -124,7 +167,10 @@ def _set_display_text(caption: dict, display_text: str) -> None:
 
 def apply_command(project: dict, words: list[dict], command: dict) -> dict:
     command = validate_command_envelope(command)
-    if command["base_revision"] != project.get("revision"):
+    current_revision = project.get("revision")
+    if isinstance(current_revision, bool) or not isinstance(current_revision, int) or current_revision < 0:
+        raise ValueError("project revision must be a non-negative integer")
+    if command["base_revision"] != current_revision:
         raise ValueError("revision競合です。projectを再読込してください。")
     result = deepcopy(project)
     command_type = command["type"]
@@ -140,11 +186,14 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
     elif command_type == "MoveBoundary":
         left_index, left = _caption(result, command["left_id"])
         right_index, right = _caption(result, command["right_id"])
-        if right_index != left_index + 1:
-            raise ValueError("MoveBoundary applies only to adjacent captions")
+        if right_index != left_index + 1 or left["end_word_id"] + 1 != right["start_word_id"]:
+            raise ValueError("MoveBoundary applies only to adjacent contiguous captions")
         boundary = command["boundary_word_id"]
+        _word_index(words, boundary)
         if boundary < left["start_word_id"] or boundary >= right["end_word_id"]:
             raise ValueError("境界移動で空字幕、word欠落、または重複が発生します。")
+        left_was_unedited = _is_unedited_caption(left)
+        right_was_unedited = _is_unedited_caption(right)
         combined_overrides = _combined_overrides(left, right)
         left["end_word_id"] = boundary
         right["start_word_id"] = boundary + 1
@@ -156,9 +205,14 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
         ]
         _refresh_word_bound(left, words)
         _refresh_word_bound(right, words)
+        if left_was_unedited:
+            _set_display_text(left, left["source_text"])
+        if right_was_unedited:
+            _set_display_text(right, right["source_text"])
     elif command_type == "SplitCaption":
         index, caption = _caption(result, command["caption_id"])
         after = command["after_word_id"]
+        _word_index(words, after)
         if after < caption["start_word_id"] or after >= caption["end_word_id"]:
             raise ValueError("SplitCaption must be before the caption's last word")
         supplied_text = "left_display_text" in command or "right_display_text" in command
@@ -207,6 +261,7 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
     elif command_type == "SetTimingOverride":
         _, caption = _caption(result, command["caption_id"])
         word_id = command["word_id"]
+        _word_index(words, word_id)
         if word_id < caption["start_word_id"] or word_id > caption["end_word_id"]:
             raise ValueError("timing override word_id must belong to the caption")
         replacement = {
@@ -223,7 +278,7 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
         caption["word_timing_overrides"] = sorted(overrides, key=lambda item: int(item["word_id"]))
         _refresh_word_bound(caption, words)
 
-    result["revision"] += 1
+    result["revision"] = current_revision + 1
     issues = validate_timeline_project(result, words)
     if issues:
         raise ValueError("invalid command result: " + "; ".join(issues))

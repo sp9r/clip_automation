@@ -48,6 +48,87 @@ class CaptionCommandServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "空字幕"):
             apply_command(self.project, self.words, bad)
 
+    def test_boundary_move_keeps_unedited_display_text_aligned_to_words(self):
+        result = apply_command(self.project, self.words, self.command(
+            "MoveBoundary", left_id="cap_000001", right_id="cap_000002", boundary_word_id=2
+        ))
+        self.assertEqual(result["captions"][0]["display_text"], "ABC")
+        self.assertEqual(result["captions"][1]["display_text"], "D")
+
+    def test_boundary_move_rejects_gap_and_non_whisper_word_id(self):
+        gap_project = json.loads(json.dumps(self.project))
+        gap_project["captions"][1]["start_word_id"] = 3
+        with self.assertRaisesRegex(ValueError, "contiguous"):
+            apply_command(gap_project, self.words, {
+                **self.command("MoveBoundary", left_id="cap_000001", right_id="cap_000002", boundary_word_id=2),
+                "base_revision": gap_project["revision"],
+            })
+        with self.assertRaisesRegex(ValueError, "存在しません"):
+            apply_command(self.project, self.words, self.command(
+                "MoveBoundary", left_id="cap_000001", right_id="cap_000002", boundary_word_id=99
+            ))
+
+    def test_split_edited_caption_preserves_text_and_partitions_overrides(self):
+        edited = apply_command(self.project, self.words, self.command(
+            "UpdateCaptionText", caption_id="cap_000001", display_text="AB"
+        ))
+        edited["captions"][0]["word_timing_overrides"] = [
+            {"word_id": 0, "start": 0.1, "end": 0.9},
+            {"word_id": 1, "start": 1.1, "end": 1.9},
+        ]
+        edited["captions"][0]["start"] = 0.1
+        edited["captions"][0]["end"] = 1.9
+        split = apply_command(edited, self.words, {
+            "command_id": "split-edited", "type": "SplitCaption", "base_revision": edited["revision"],
+            "caption_id": "cap_000001", "after_word_id": 0,
+            "left_display_text": "A", "right_display_text": "B",
+        })
+        self.assertEqual("".join(item["display_text"] for item in split["captions"][:2]), "AB")
+        self.assertEqual([item["word_id"] for item in split["captions"][0]["word_timing_overrides"]], [0])
+        self.assertEqual([item["word_id"] for item in split["captions"][1]["word_timing_overrides"]], [1])
+
+    def test_split_edited_caption_requires_exact_display_parts(self):
+        edited = apply_command(self.project, self.words, self.command(
+            "UpdateCaptionText", caption_id="cap_000001", display_text="修正AB"
+        ))
+        with self.assertRaisesRegex(ValueError, "display text must be preserved"):
+            apply_command(edited, self.words, {
+                "command_id": "split-edited", "type": "SplitCaption", "base_revision": edited["revision"],
+                "caption_id": "cap_000001", "after_word_id": 0,
+                "left_display_text": "修正", "right_display_text": "A",
+            })
+
+    def test_merge_requires_adjacent_contiguous_captions_and_keeps_all_words(self):
+        with self.assertRaisesRegex(ValueError, "adjacent"):
+            apply_command(self.project, self.words, self.command(
+                "MergeCaptions", left_id="cap_000002", right_id="cap_000001"
+            ))
+        gap_project = json.loads(json.dumps(self.project))
+        gap_project["captions"][1]["start_word_id"] = 3
+        with self.assertRaisesRegex(ValueError, "adjacent word ranges"):
+            apply_command(gap_project, self.words, {
+                **self.command("MergeCaptions", left_id="cap_000001", right_id="cap_000002"),
+                "base_revision": gap_project["revision"],
+            })
+
+        merged = apply_command(self.project, self.words, self.command(
+            "MergeCaptions", left_id="cap_000001", right_id="cap_000002"
+        ))
+        self.assertEqual((merged["captions"][0]["start_word_id"], merged["captions"][0]["end_word_id"]), (0, 3))
+        self.assertEqual("".join(word["text"] for word in self.words), merged["captions"][0]["source_text"])
+
+    def test_timing_override_rejects_overlap_with_neighbor_word(self):
+        with self.assertRaisesRegex(ValueError, "invalid command result"):
+            apply_command(self.project, self.words, self.command(
+                "SetTimingOverride", caption_id="cap_000001", word_id=1, start=0.5, end=2.5
+            ))
+
+    def test_command_envelope_rejects_non_string_caption_ids(self):
+        with self.assertRaisesRegex(ValueError, "caption_id"):
+            apply_command(self.project, self.words, self.command(
+                "UpdateCaptionText", caption_id=1, display_text="AX"
+            ))
+
     def test_split_then_merge_restores_word_range_and_text(self):
         split = apply_command(self.project, self.words, self.command(
             "SplitCaption", caption_id="cap_000001", after_word_id=0
