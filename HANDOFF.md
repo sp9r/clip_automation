@@ -1025,12 +1025,38 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - CaptionCommandServiceを強化。Whisper `word_id`の実在確認、隣接・連続字幕の境界移動、未編集本文のword範囲追従、編集済みSplitの表示文保持、timing overrideのSplit/Merge分配、revision単調増加を追加。
 - 検証: プロジェクト`.venv`の`tests/` 73件PASS、root unittest 14件PASS、frontend `npm run build` PASS、Python compile PASS。Preview APIがFFmpegを呼ばない回帰テストを追加。
 
-### Tailscale外部ノートPC接続
+### Tailscale外部ノートPC接続（旧手順）
 
-galleria上でFastAPIを`127.0.0.1:8766`に起動した後、同じgalleriaで以下を実行する。
+この下の旧8766番SSH手順は、現在の最終運用では使用しない。現在は次の「2026-08-12 最終接続構成」を使う。
 
-```powershell
-tailscale serve 8766
+## 2026-08-12 Tailscale経由ノートPC接続・最終構成
+
+### 現在の接続先
+
+```text
+http://galleria.tail026ab1.ts.net/
 ```
 
-表示されたtailnet内URLを、Tailscale接続済みノートPCのブラウザで開く。`window.location.origin`をAPI基準にしているため、CORS追加やVite公開は不要。Tailscale Serveはtailnet内限定で使い、Funnelは使わない。停止は`tailscale serve reset`。HTTPS証明書の有効化とtailnet ACLが必要。
+- galleria上のFastAPI/Editor APIは`127.0.0.1:8876`で受ける。
+- galleria上のTailscale ServeをHTTP 80番で背景常駐させ、`127.0.0.1:8876`へプロキシする。
+- Serve設定コマンド（galleria側、管理者PowerShell）:
+
+```powershell
+tailscale serve --http=80 --bg 8876
+tailscale serve status
+```
+
+- ノートPCはTailscaleを同じTailnetへ接続し、上記URLをブラウザで開く。SSHトンネル、`:8876`、Viteの5173/5174は不要。
+- Tailscale内限定アクセスであり、Funnelによる一般公開はしていない。
+
+### HTTPSについて
+
+`https://galleria.tail026ab1.ts.net/`はACME証明書発行待ちで443番がタイムアウトしたため、現時点の利用URLにはしない。必要になった場合はTailscale管理画面のDNSでHTTPS Certificatesを有効化し、証明書発行完了後に再確認する。
+
+### 検証済み
+
+- ノートPC（lenovo）から`tailscale ping 100.127.36.93`が成功。
+- galleria側でHTTP Serveの80番待受と8876番バックエンド応答を確認。
+- 私のアプリ内ブラウザで`http://galleria.tail026ab1.ts.net/`を開き、Clip Automation画面表示、console error/warning 0件を確認。
+- 画面の`Media failed`は選択中の評価runの素材不備であり、リモート接続障害ではない。必要なら`ui_e2e_20260810_ready`など`READY`のrunを選ぶ。
+- 2026-08-12時点でノートPCからの閲覧成功を確認済み。
