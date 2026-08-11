@@ -70,6 +70,31 @@ class TimelinePreparationTests(unittest.TestCase):
         self.assertEqual(report["generation"], "native")
         self.assertTrue((self.run / "caption_project.v2.json").is_file())
 
+    def test_native_generation_can_use_source_timeline_before_encoding(self):
+        source_segments = [{"start": 10, "end": 13, "words": [
+            {"word": "実", "start": 10, "end": 11},
+            {"word": "動画", "start": 11, "end": 12},
+            {"word": "です", "start": 12, "end": 13},
+        ]}]
+        source_transcript = self.run / "transcript.json"
+        source_transcript.write_text(json.dumps(source_segments), encoding="utf-8")
+        report = create_native_timeline_project(
+            self.run,
+            captions=self.v1["captions"],
+            source_path="input.mp4",
+            edl_path="edl.json",
+            default_template_id="standard",
+            width=640,
+            height=360,
+            fps=30,
+            max_chars=24,
+            timeline_transcript_path=source_transcript,
+        )
+        self.assertEqual(report["state"], "ready")
+        project = json.loads((self.run / "caption_project.v2.json").read_text(encoding="utf-8"))
+        self.assertEqual(project["captions"][0]["start"], 10)
+        self.assertEqual(project["captions"][1]["end"], 13)
+
 
 if __name__ == "__main__":
     unittest.main()

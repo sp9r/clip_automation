@@ -235,8 +235,9 @@ function AppShell() {
         setProject(result.project);
         setWords(result.words || []);
         setEditRegions(result.edit_regions || []);
-        setMedia(result.media_url);
-        setSourceMedia(result.media_url);
+        const sourceUrl = result.source_media_url || result.media_url;
+        setMedia(sourceUrl);
+        setSourceMedia(sourceUrl);
         setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
@@ -582,7 +583,7 @@ function AppShell() {
   const renderPreview = async () => {
     if (!run) return;
     setIsPreviewing(true);
-    setStatus('Rendering 30-second preview…');
+    setStatus('Loading unrendered source preview…');
     setError('');
     try {
       // Keep the requested window strictly below the API's 30-second limit.
@@ -592,12 +593,17 @@ function AppShell() {
       const start = Number(rawStart.toFixed(3));
       const end = Number(Math.min(duration, start + 30 - 0.001).toFixed(3));
       const result = await api.render(run, start, end);
-      setMediaOffset(start);
-      setMedia(result.media_url);
-      setMonitorMode('rendered');
+      const sourceUrl = result.source_media_url || result.media_url;
+      setMediaOffset(0);
+      setMedia(sourceUrl);
+      setSourceMedia(sourceUrl);
+      setMonitorMode('source');
       setPlayhead(start);
       setMediaError('');
-      setStatus(`Preview ready · revision ${result.revision}`);
+      window.setTimeout(() => {
+        if (videoRef.current && Number.isFinite(start)) videoRef.current.currentTime = start;
+      }, 0);
+      setStatus(`Source preview ready · revision ${result.revision} · no encoding`);
     } catch (exception) {
       setError((exception as Error).message);
       setStatus('Preview failed');
@@ -645,8 +651,9 @@ function AppShell() {
         const loaded = await api.project(run);
         setProject(loaded.project);
         setWords(loaded.words || []);
-        setMedia(loaded.media_url);
-        setSourceMedia(loaded.media_url);
+        const sourceUrl = loaded.source_media_url || loaded.media_url;
+        setMedia(sourceUrl);
+        setSourceMedia(sourceUrl);
         setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
@@ -858,7 +865,7 @@ function AppShell() {
           {selectedRun && !selectedRun.timeline_ready && <button className="accent" onClick={prepareTimeline}>Prepare</button>}
           <button disabled={!project} onClick={() => handleHistory('undo')}>↶</button>
           <button disabled={!project} onClick={() => handleHistory('redo')}>↷</button>
-          <button className="secondary" disabled={!media || !project || isPreviewing} onClick={renderPreview}>{isPreviewing ? 'Rendering…' : 'Preview'}</button>
+          <button className="secondary" disabled={!media || !project || isPreviewing} onClick={renderPreview}>{isPreviewing ? 'Loading…' : 'Preview source'}</button>
           <button className="accent" disabled={!project || isExporting} onClick={openExportDialog}>{isExporting ? 'Exporting…' : 'Export final'}</button>
         </div>
       </header>
@@ -917,7 +924,7 @@ function AppShell() {
               setPlayhead(time);
               const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
-            }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No proxy loaded</strong><small>Caption editing is available without media.</small></div>}
+            }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No source media loaded</strong><small>Caption editing is available without media.</small></div>}
             {monitorCaption && <div className="monitor-caption-preview caption-style-target" aria-live="polite" style={monitorCaptionStyle}>{monitorCaption.id === selected ? draftText : monitorCaption.display_text}</div>}
             {mediaError && <div className="media-error"><strong>Media error</strong><span>{mediaError}</span></div>}
           </div>
@@ -953,7 +960,7 @@ function AppShell() {
             <label className="field-label">Display text<textarea value={draftText} onChange={event => handleTextChange(event.target.value)} onBlur={saveTextImmediate} onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); saveTextImmediate(); } if (event.key === 'Escape') setDraftText(selectedCaption.display_text); }} /></label>
             <button className="save-button" onClick={saveTextImmediate}>Save caption <kbd>Ctrl ↵</kbd></button>
             <div className="inspector-section"><div className="section-title">Timing</div><div className="property-grid"><span>Start</span><strong>{selectedCaption.start.toFixed(2)}s</strong><span>End</span><strong>{selectedCaption.end.toFixed(2)}s</strong><span>Duration</span><strong>{(selectedCaption.end - selectedCaption.start).toFixed(2)}s</strong><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div>
-            <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id || selectedCaption.text_status !== 'as_transcribed'} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button></div></div>
+            <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button></div></div>
             <div className="inspector-nav"><button disabled={!leftCaption} onClick={() => leftCaption && seekToCaption(leftCaption)}>← Previous</button><button disabled={!rightCaption} onClick={() => rightCaption && seekToCaption(rightCaption)}>Next →</button></div>
           </> : selectedCaption && inspectorView === 'Metadata' ? <div className="metadata-panel"><div><span>Caption ID</span><strong>{selectedCaption.id}</strong></div><div><span>Source text</span><strong>{selectedCaption.source_text}</strong></div><div><span>Text status</span><strong>{selectedCaption.text_status}</strong></div><div><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div> : <div className="empty-inspector"><span>◎</span><p>Select a caption clip to inspect and edit it.</p></div>}
         </aside>
@@ -971,7 +978,7 @@ function AppShell() {
             <div className="timeline-ruler" style={{ left: TRACK_HEADER_WIDTH, width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{ticks.map(time => <div key={time} className="ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time).slice(0, 5)}</span></div>)}</div>
             <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playhead * zoom }}><span className="playhead-handle" /></div>
             <div className="track-row word-track"><div className="track-header"><strong>W1</strong><span>WHISPER UNITS</span><small>word</small></div><div className="track-lane word-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{words.filter(word => word.timeline_end >= visibleStart - 2 && word.timeline_start <= visibleEnd + 2).map(word => { const wordCaption = project?.captions.find(caption => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id); const isBoundary = project?.captions.some(caption => caption.start_word_id === word.word_id) || false; return <button key={word.word_id} type="button" className={`word-unit ${wordCaption?.id === selected ? 'in-caption' : ''} ${isBoundary ? 'caption-boundary' : ''}`} style={{ left: word.timeline_start * zoom, width: Math.max(14, (word.timeline_end - word.timeline_start) * zoom) }} onClick={event => { event.stopPropagation(); if (wordCaption) { setSelected(wordCaption.id); setDraftText(wordCaption.display_text); } seekVideo(word.timeline_start); }} title={`${word.word_id}: ${word.text} ${word.timeline_start.toFixed(2)}s–${word.timeline_end.toFixed(2)}s`}>{word.text}<i /></button>; })}</div></div>
-            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => { event.stopPropagation(); if (timelineTool === 'razor' && caption.start_word_id < caption.end_word_id) applyCommand({ type: 'SplitCaption', caption_id: caption.id, after_word_id: Math.floor((caption.start_word_id + caption.end_word_id) / 2) }); else seekToCaption(caption); }} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
+            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => handleCaptionClipClick(event, caption)} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
             <div className="track-row audio-track"><div className="track-header"><strong>A1</strong><span>AUDIO</span><small>🔊</small></div><div className="track-lane audio-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}><div className="audio-label">SOURCE AUDIO</div><div className="waveform">{Array.from({ length: Math.ceil(timelineWidth / 18) }).map((_, index) => <i key={index} style={{ height: `${14 + ((index * 17) % 35)}%` }} />)}</div></div></div>
           </div>
         </div>

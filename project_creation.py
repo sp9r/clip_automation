@@ -137,6 +137,7 @@ def run_project_pipeline(run_directory: Path, source_path: Path, settings: dict)
             caption_model=str(settings["caption_model"]),
             default_template_id=str(settings["default_template_id"]),
             video_encoder=str(settings["video_encoder"]),
+            prepare_only=True,
             progress_callback=progress,
         )
         save_creation_status(run_directory, {

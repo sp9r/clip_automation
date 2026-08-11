@@ -1016,3 +1016,21 @@ ssh -N -L 8766:127.0.0.1:8766 galleria
 - 装飾のSave style、Apply to all captions→Undoも再確認。最初のAPI再起動直後に`Internal Server Error`を一度観測したが、再試行では80pxの保存を含めエラーなし。テストで作成した一時テンプレートは削除し、既存テンプレートを保全。
 - Previewを実行し、`Preview ready · revision 34`、RENDERED COMPOSITION、エラーなしを確認。Export finalはダイアログ、ファイル名入力、Cancelまで確認し、重い最終レンダーはテストで不要なため実行していない。
 - galleriaでfrontend `npm run build` PASS。既存の未追跡ファイルは今回もステージ/削除していない。
+
+## 2026-08-11 ソースPreview・遅延エンコード・字幕境界強化
+
+- Preview APIはFFmpegを呼ばず、run配下の未レンダー元動画URLと選択範囲を返すだけに変更。ReactのProgram MonitorはSOURCE MEDIAを再生し、字幕はDOM overlayで即時表示する。`Preview source`操作ではエンコードしない。
+- New ProjectはWhisper解析、ジャンプカットEDL生成、ソース時刻の字幕生成、v2 timeline準備までで停止し、`preview_proxy.mp4`と`final_jumpcut_video.mp4`を初期生成しない。最終Export時にだけ元動画をFFmpegでエンコードする。
+- ソース元動画を`/api/runs/{run_id}/media/{filename}`の許可対象へ追加。ただしrunディレクトリ直下の動画ファイルだけを配信し、任意パスは許可しない。
+- CaptionCommandServiceを強化。Whisper `word_id`の実在確認、隣接・連続字幕の境界移動、未編集本文のword範囲追従、編集済みSplitの表示文保持、timing overrideのSplit/Merge分配、revision単調増加を追加。
+- 検証: プロジェクト`.venv`の`tests/` 73件PASS、root unittest 14件PASS、frontend `npm run build` PASS、Python compile PASS。Preview APIがFFmpegを呼ばない回帰テストを追加。
+
+### Tailscale外部ノートPC接続
+
+galleria上でFastAPIを`127.0.0.1:8766`に起動した後、同じgalleriaで以下を実行する。
+
+```powershell
+tailscale serve 8766
+```
+
+表示されたtailnet内URLを、Tailscale接続済みノートPCのブラウザで開く。`window.location.origin`をAPI基準にしているため、CORS追加やVite公開は不要。Tailscale Serveはtailnet内限定で使い、Funnelは使わない。停止は`tailscale serve reset`。HTTPS証明書の有効化とtailnet ACLが必要。

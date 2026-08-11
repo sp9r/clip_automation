@@ -6,7 +6,7 @@ YouTube動画またはローカル動画を、文字起こし、無音・フィ�
 
 利用者はこのファイルを読んでください。開発状況や次の実装作業は [HANDOFF.md](HANDOFF.md) に分離しています。
 
-> **Timeline Editorは現在、開発fixtureでの編集検証段階です。** 2026-08-08 18:52時点では、通常の実runはv2未準備のためそのまま編集できず、字幕block端のdragと正式な完成動画への書き出しも未実装です。完成版の操作手順として扱わないでください。実装契約と受入条件は [TIMELINE_EDITOR_SPEC.md](TIMELINE_EDITOR_SPEC.md) を正とします。
+> **Timeline Editorは開発中ですが、既存runとNew Projectの編集導線を提供しています。** 通常利用はFastAPIのproduction配信（8766）を使います。Previewは未レンダーのソース動画へ字幕を重ねて表示し、動画エンコードは最終Export時だけ実行します。複数トラック、実波形、標準Trim/Ripple/Slip/Slide、エフェクトなどは未実装です。
 
 ## 1. 一番簡単な起動方法
 
@@ -31,7 +31,7 @@ cd ..
 .\start_editor.bat
 ```
 
-ブラウザで`http://127.0.0.1:5173`が開きます。現状で確実に開けるのは開発用`timeline_editor_fixture`です。左でv2変換済みrunを選び、中央preview、右inspector、下timelineを使います。Spaceで再生／停止、Ctrl+ZでUndo、Ctrl+Shift+ZでRedo、Alt+左右で選択字幕の右境界を1 word動かせます。
+ブラウザで`http://127.0.0.1:5173`が開きます。通常利用は`start_app.bat`で8766を起動し、左でREADY runを選びます。中央は未レンダーのSOURCE MEDIA、右はInspector、下は字幕タイムラインです。Spaceで再生／停止、Ctrl+ZでUndo、Ctrl+Shift+ZでRedo、字幕clipの左右ハンドルまたはWhisper単位ボタンで境界を動かせます。
 
 ## 2. 終了方法
 
@@ -186,7 +186,8 @@ data\runs\YYYYMMDD_HHMMSS\
 | `transcript_words.json` | Timeline Editor用の不変word正本（T1以降で利用） |
 | `captions.srt` | SRT字幕 |
 | `captions.ass` | 装飾付きASS字幕 |
-| `preview_proxy.mp4` | リアルタイム編集用の軽量動画 |
+| `preview_proxy.mp4` | 既存pipelineが生成した旧来の軽量動画（New Projectでは初期生成しない） |
+| 元動画ファイル | New Projectが保持する未レンダーのPreview入力 |
 | `final_jumpcut_video.mp4` | 完成動画 |
 | `highlight.json` | ハイライト提案 |
 
@@ -225,8 +226,8 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 
 ## 11. 現在の制約
 
-- カット境界をGUIタイムライン上で直接動かす機能は未実装。
-- 音量、BGM、クロップ、回転、速度、トランジション、複数トラックは未実装。
+- 字幕境界はWhisper word単位で移動できるが、映像・音声クリップの標準Trim/Ripple/Slip/Slideは未実装。
+- 音量、BGM、クロップ、回転、速度、トランジション、複数トラック、実音声波形は未実装。
 - 自動字幕区切りは常に完全ではないため、最終確認とGUI修正が必要。
 - 再開は段階単位で、FFmpegの途中フレームからは再開しない。
 - YouTubeへの自動アップロードは未実装。
@@ -242,9 +243,22 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 
 既存のGradio字幕編集は引き続き`caption_project.json`（v1）を使います。Timeline Editor用のv2は、v1を上書きせず`caption_project.v2.json`へ別保存します。移行はWhisper word列との厳密な対応付けに成功した場合だけ行い、対応付けできない編集済み字幕はv1を残して手動確認へ回します。UIは字幕JSON全体を保存せず、`base_revision`付きの編集commandを送る契約です。
 
-T1 backendでは`CaptionCommandService`がtext edit、境界移動、split／merge、style変更を適用します。各commandはrevision競合とword欠落・重複を検証し、projectをatomic replace、履歴を`caption_history.jsonl`へ保存します。Undo／Redoは100操作を保持し、再起動後も復元します。手動修正済み字幕のsplitはword対応が曖昧なため、安全のため明示的に拒否します。React／FastAPI／Gradioからの接続はT2以降です。
+T1 backendでは`CaptionCommandService`がtext edit、Whisper word単位の境界移動、split／merge、style変更、timing overrideを適用します。各commandはrevision競合とword欠落・重複を検証し、projectをatomic replace、履歴を`caption_history.jsonl`へ保存します。Undo／Redoは100操作を保持し、再起動後も復元します。手動修正済み字幕のsplitも左右表示文を保持したまま実行できます。React／FastAPI／Gradioからの接続はT2以降です。
 
-T2〜T4では、FastAPI APIとReact／TypeScript editorを実装済みです。run一覧、allowlist動画配信、可視範囲timeline、preview/playhead同期、字幕修正、split／merge、境界移動、Undo／Redo、最大30秒の字幕焼込みpreviewを書き出せます。既存v1 runは自動変換せず、`caption_project.v2.json`と`transcript_words.json`が揃うrunだけを編集可能にします。
+T2〜T4では、FastAPI APIとReact／TypeScript editorを実装済みです。run一覧、allowlist動画配信、可視範囲timeline、source preview/playhead同期、字幕修正、split／merge、境界移動、Undo／Redo、最終Exportを提供します。Preview APIは30秒範囲を検証するだけでエンコードせず、最終Exportが初回の動画エンコードです。
+
+### Tailscale経由で外部ノートPCから利用する
+
+galleria側のAPIを`127.0.0.1:8766`で起動したまま、Tailscale Serveでtailnet内へ公開します。Funnelは使いません。
+
+```powershell
+# galleria上
+cd C:\Storage\30_Software\90_Self_Made\Apps\clip_automation
+.\.venv\Scripts\python.exe .\editor_api.py
+tailscale serve 8766
+```
+
+表示された`https://<galleriaのMagicDNS名>.<tailnet>.ts.net`を、Tailscale接続済みのノートPCのブラウザで開きます。停止は`Ctrl+C`、または`tailscale serve reset`です。tailnetのACLとHTTPS有効化が必要です。外部公開が必要な場合だけFunnelを検討し、通常はServeに限定してください。
 
 ## 13. プロジェクト全体で見る場所
 

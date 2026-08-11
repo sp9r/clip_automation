@@ -15,7 +15,7 @@ export const api={
   createProject:(file:File,projectName:string,presetId:string,useLlm:boolean)=>call<{run_id:string;state:string;bytes:number}>('/api/projects',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name),'X-Project-Name':encodeURIComponent(projectName),'X-Preset-Id':presetId,'X-Use-Llm':String(useLlm)},body:file}),
   creationStatus:(id:string)=>call<CreationStatus>(`/api/runs/${id}/creation-status`),
   prepare:(id:string)=>call<{state:string;word_count:number;caption_count:number;first_mismatch?:unknown}>(`/api/runs/${id}/prepare-timeline`,{method:'POST'}),
-  project:(id:string)=>call<{project:Project;words:TranscriptWord[];word_count:number;media_url:string|null;highlights:Highlight[];edit_regions:EditRegion[]}>(`/api/projects/${id}`),
+  project:(id:string)=>call<{project:Project;words:TranscriptWord[];word_count:number;media_url:string|null;source_media_url:string|null;rendered_media_url:string|null;highlights:Highlight[];edit_regions:EditRegion[]}>(`/api/projects/${id}`),
   captionTemplates:()=>call<CaptionTemplate[]>('/api/subtitle-templates'),
   saveCaptionTemplate:(template:Partial<CaptionTemplate>)=>call<CaptionTemplate>('/api/subtitle-templates',{method:'POST',body:JSON.stringify(template)}),
   editRegions:(id:string,regions:EditRegion[])=>call<{regions:EditRegion[]}>(`/api/projects/${id}/edit-regions`,{method:'POST',body:JSON.stringify({regions})}),
@@ -23,7 +23,7 @@ export const api={
   command:(id:string,body:Record<string,unknown>)=>call<Project>(`/api/projects/${id}/commands`,{method:'POST',body:JSON.stringify(body)}),
   undo:(id:string)=>call<Project>(`/api/projects/${id}/undo`,{method:'POST'}),
   redo:(id:string)=>call<Project>(`/api/projects/${id}/redo`,{method:'POST'}),
-  render:(id:string,start:number,end:number)=>call<{revision:number;media_url:string}>(`/api/projects/${id}/render-preview`,{method:'POST',body:JSON.stringify({start,end})}),
+  render:(id:string,start:number,end:number)=>call<{revision:number;media_url:string;source_media_url:string;start:number;end:number;rendered:boolean}>(`/api/projects/${id}/render-preview`,{method:'POST',body:JSON.stringify({start,end})}),
   export:(id:string,revision:number,filename:string)=>call<{status:string;revision:number;media_url:string;download_url?:string;filename?:string}>(`/api/projects/${id}/exports`,{method:'POST',body:JSON.stringify({revision,filename})}),
   media:(path:string)=>API+path,
 }

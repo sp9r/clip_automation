@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -20,6 +21,11 @@ class EditorApiTests(unittest.TestCase):
             {"word": "C", "start": 2, "end": 3}, {"word": "D", "start": 3, "end": 4},
         ]}])
         project = migrate_v1_project({"schema_version": 1, "captions": [{"text": "AB"}, {"text": "CD"}]}, words)
+        project["output"] = {"width": 1920, "height": 1080, "fps": 30}
+        source = run / "source.mp4"
+        source.write_bytes(b"unrendered-source")
+        self.source = source
+        project["source_path"] = str(source)
         (run / "transcript_words.json").write_text(json.dumps(words), encoding="utf-8")
         (run / "caption_project.v2.json").write_text(json.dumps(project), encoding="utf-8")
         self.client = TestClient(create_app(runs))
@@ -53,9 +59,21 @@ class EditorApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/projects/fixture_run/undo").json()["captions"][0]["display_text"], "AB")
         self.assertEqual(self.client.post("/api/projects/fixture_run/redo").json()["captions"][0]["display_text"], "AX")
 
-    def test_preview_render_rejects_long_range_and_missing_media(self):
+    def test_preview_rejects_long_range_and_returns_source_without_encoding(self):
         self.assertEqual(self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 31}).status_code, 422)
-        self.assertEqual(self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 3}).status_code, 409)
+        with patch("editor_api.subprocess.run", side_effect=AssertionError("Preview must not encode")):
+            response = self.client.post("/api/projects/fixture_run/render-preview", json={"start": 0, "end": 3})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["rendered"])
+        self.assertTrue(response.json()["source_media_url"].endswith("/source.mp4"))
+
+    def test_project_prefers_unrendered_source_media(self):
+        response = self.client.get("/api/projects/fixture_run")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["source_media_url"].endswith("/source.mp4"))
+        self.assertEqual(body["media_url"], body["source_media_url"])
+        self.assertEqual(self.client.get("/api/runs/fixture_run/media/source.mp4").content, b"unrendered-source")
 
     def test_prepares_existing_run_and_reports_state(self):
         run = Path(self.temp.name) / "legacy_copy"
@@ -75,10 +93,10 @@ class EditorApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
 
         # 動画が見つからないエラー (409)
+        self.source.unlink()
         response = self.client.post("/api/projects/fixture_run/exports", json={"revision": 0})
         self.assertEqual(response.status_code, 409)
 
 
 if __name__ == "__main__":
     unittest.main()
-

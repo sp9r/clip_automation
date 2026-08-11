@@ -129,13 +129,15 @@ def create_native_timeline_project(
     height: int,
     fps: int,
     max_chars: int,
+    timeline_transcript_path: str | os.PathLike | None = None,
 ) -> dict:
     """新規runのcaption stageで、v1ファイルを経由せずv2を生成する。"""
     directory = Path(run_dir).resolve()
     clean_path = directory / "clean_transcript.json"
-    if not clean_path.is_file():
-        raise ValueError("clean_transcript.jsonが必要です。")
-    words = build_transcript_words(_load_json(clean_path))
+    word_source_path = Path(timeline_transcript_path).resolve() if timeline_transcript_path else clean_path
+    if not word_source_path.is_file():
+        raise ValueError(f"timeline用文字起こしが見つかりません: {word_source_path.name}")
+    words = build_transcript_words(_load_json(word_source_path))
     # migrate関数の厳密対応契約を共有するが、ディスク上のv1は入力にしない。
     in_memory_contract = {
         "schema_version": 1,
@@ -157,7 +159,7 @@ def create_native_timeline_project(
         "schema_version": REPORT_SCHEMA_VERSION,
         "run_id": directory.name,
         "state": "ready",
-        "source_hashes": {"clean_transcript.json": _sha256(clean_path)},
+        "source_hashes": {word_source_path.name: _sha256(word_source_path)},
         "word_count": len(words),
         "caption_count": len(project["captions"]),
         "first_mismatch": None,

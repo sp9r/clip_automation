@@ -53,6 +53,7 @@ class EditRegionsRequest(BaseModel):
 
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024 * 1024
+SOURCE_VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 
 
 def _json(path: Path):
@@ -185,6 +186,26 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         if issues:
             raise HTTPException(422, {"message": "project検証に失敗しました。", "issues": issues})
         return directory, project_path, words, project
+
+    def source_media_name(directory: Path, project: dict) -> str | None:
+        raw_source = project.get("source_path")
+        if raw_source:
+            source = Path(str(raw_source))
+            try:
+                resolved = source.resolve()
+                if resolved.parent == directory.resolve() and resolved.is_file() and resolved.suffix.lower() in SOURCE_VIDEO_SUFFIXES:
+                    return resolved.name
+            except OSError:
+                pass
+        candidates = [
+            item for item in directory.iterdir()
+            if item.is_file() and item.suffix.lower() in SOURCE_VIDEO_SUFFIXES
+            and not item.name.startswith(("final_", "preview_", "editor_", "export_"))
+        ]
+        return max(candidates, key=lambda item: item.stat().st_size).name if candidates else None
+
+    def media_url(run_id: str, filename: str) -> str:
+        return f"/api/runs/{run_id}/media/{quote(filename, safe='')}"
 
     @app.get("/api/health")
     def health():
@@ -325,7 +346,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
     @app.get("/api/projects/{run_id}")
     def project(run_id: str):
         directory, _, words, data = context(run_id)
-        media = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4", "editor_exported.mp4") if (directory / name).is_file()), None)
+        source_media = source_media_name(directory, data)
+        rendered_media = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4", "editor_exported.mp4") if (directory / name).is_file()), None)
         highlights_path = directory / "highlights.json"
         if highlights_path.is_file():
             highlights = _json(highlights_path)
@@ -335,7 +357,16 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
             highlights = []
         regions_path = directory / "edit_regions.json"
         regions = _json(regions_path) if regions_path.is_file() else []
-        return {"project": data, "words": words, "word_count": len(words), "media_url": f"/api/runs/{run_id}/media/{media}" if media else None, "highlights": highlights, "edit_regions": regions}
+        return {
+            "project": data,
+            "words": words,
+            "word_count": len(words),
+            "media_url": media_url(run_id, source_media) if source_media else (media_url(run_id, rendered_media) if rendered_media else None),
+            "source_media_url": media_url(run_id, source_media) if source_media else None,
+            "rendered_media_url": media_url(run_id, rendered_media) if rendered_media else None,
+            "highlights": highlights,
+            "edit_regions": regions,
+        }
 
     @app.post("/api/projects/{run_id}/edit-regions")
     def edit_regions(run_id: str, request: EditRegionsRequest):
@@ -397,42 +428,17 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         # 34.06 - 4.06 are evaluated in Python as 30.000000000000004.
         if request.start < 0 or request.end <= request.start or request.end - request.start > 30.000001:
             raise HTTPException(422, "preview renderは0秒以上、最大30秒の範囲で指定してください。")
-        media_name = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4") if (directory / name).is_file()), None)
+        media_name = source_media_name(directory, data)
         if not media_name:
-            raise HTTPException(409, "render元のproxyまたは完成動画がありません。")
-        export_project = dict(data)
-        preview_duration = request.end - request.start
-        export_project["captions"] = []
-        for caption in data["captions"]:
-            caption_start = max(0.0, float(caption["start"]) - request.start)
-            caption_end = min(preview_duration, float(caption["end"]) - request.start)
-            if caption_end <= caption_start:
-                continue
-            export_project["captions"].append(
-                {
-                    "id": caption["id"],
-                    "start": round(caption_start, 3),
-                    "end": round(caption_end, 3),
-                    "text": caption["display_text"],
-                    "template_id": caption.get("template_id", ""),
-                }
-            )
-        ass_path = directory / "captions.editor.ass"
-        partial = directory / "editor_preview.partial.mp4"
-        output = directory / "editor_preview.mp4"
-        write_ass_subtitles(export_project, ass_path)
-        escaped = str(ass_path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
-        command = [
-            "ffmpeg", "-y", "-ss", str(request.start), "-i", str(directory / media_name),
-            "-t", str(request.end - request.start), "-vf", f"subtitles='{escaped}'",
-            "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-movflags", "+faststart", str(partial),
-        ]
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=180)
-        if completed.returncode != 0 or not partial.is_file():
-            partial.unlink(missing_ok=True)
-            raise HTTPException(500, {"message": "preview renderに失敗しました。", "stderr": completed.stderr[-2000:]})
-        os.replace(partial, output)
-        return {"revision": data["revision"], "media_url": f"/api/runs/{run_id}/media/editor_preview.mp4"}
+            raise HTTPException(409, "未レンダーのソース動画がありません。")
+        return {
+            "revision": data["revision"],
+            "media_url": media_url(run_id, media_name),
+            "source_media_url": media_url(run_id, media_name),
+            "start": request.start,
+            "end": request.end,
+            "rendered": False,
+        }
 
     @app.post("/api/projects/{run_id}/exports")
     def export_video(run_id: str, request: ExportRequest):
@@ -440,6 +446,8 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         if request.revision != data["revision"]:
             raise HTTPException(409, f"書き出し開始revision（{request.revision}）が現在（{data['revision']}）と一致しません。")
         media_name = next((name for name in ("final_jumpcut_video.mp4", "preview_proxy.mp4") if (directory / name).is_file()), None)
+        if not media_name:
+            media_name = source_media_name(directory, data)
         if not media_name:
             raise HTTPException(409, "書き出し元の動画が見つかりません。")
 
@@ -479,9 +487,10 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/runs/{run_id}/media/{filename}")
     def media(run_id: str, filename: str):
-        if filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4", "editor_exported.mp4"} and not filename.startswith("export_"):
+        safe_name = Path(filename).name
+        if safe_name != filename or (filename not in {"preview_proxy.mp4", "final_jumpcut_video.mp4", "editor_preview.mp4", "editor_exported.mp4"} and not filename.startswith("export_") and Path(filename).suffix.lower() not in SOURCE_VIDEO_SUFFIXES):
             raise HTTPException(403, "配信を許可されていないファイルです。")
-        target = run_dir(run_id) / filename
+        target = run_dir(run_id) / safe_name
         if not target.is_file():
             raise HTTPException(404, "動画が見つかりません。")
         return FileResponse(target, media_type="video/mp4")

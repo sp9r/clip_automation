@@ -248,6 +248,7 @@ def run_pipeline(
     default_template_id: str = "standard",
     video_encoder: str = "auto",
     force_render: bool = False,
+    prepare_only: bool = False,
     progress_callback=None,
     cancel_event=None,
 ):
@@ -330,8 +331,9 @@ def run_pipeline(
         _emit(progress_callback, "captions", 1.0, "既存の字幕プロジェクトを使用")
     else:
         _emit(progress_callback, "captions", 0.0, "字幕を生成中")
+        caption_input_path = transcript_path if prepare_only else clean_transcript_path
         caption_result = generate_subtitles(
-            str(clean_transcript_path),
+            str(caption_input_path),
             str(srt_path),
             use_llm=use_llm_captions,
             model=caption_model,
@@ -354,6 +356,7 @@ def run_pipeline(
             captions=caption_project["captions"],
             source_path=str(video_path),
             edl_path=str(edl_path),
+            timeline_transcript_path=str(transcript_path) if prepare_only else None,
             default_template_id=default_template_id,
             width=output_width,
             height=output_height,
@@ -368,6 +371,36 @@ def run_pipeline(
     output_width = int(caption_project["output"]["width"])
     output_height = int(caption_project["output"]["height"])
     output_fps = int(caption_project["output"]["fps"])
+
+    if prepare_only:
+        source_duration = _transcript_duration(transcript_path)
+        keep_regions = [{
+            "id": "source_full",
+            "start": 0.0,
+            "end": round(source_duration, 3),
+            "mode": "keep",
+            "default_keep": True,
+        }]
+        with highlights_json_path.open("w", encoding="utf-8") as file:
+            json.dump([], file, ensure_ascii=False, indent=2)
+        with edit_regions_json_path.open("w", encoding="utf-8") as file:
+            json.dump(keep_regions, file, ensure_ascii=False, indent=2)
+        _emit(progress_callback, "render", 1.0, "エンコードを最終Exportまで延期しました")
+        return {
+            "run_dir": str(run_dir),
+            "final_video_path": str(final_video_path),
+            "preview_proxy_path": str(preview_proxy_path),
+            "srt_path": str(srt_path),
+            "ass_path": str(ass_path),
+            "caption_project_path": str(caption_project_path),
+            "highlight_json_path": str(highlight_json_path),
+            "highlights_json_path": str(highlights_json_path),
+            "edit_regions_json_path": str(edit_regions_json_path),
+            "highlight_data": [],
+            "caption_result": caption_result,
+            "source_path": str(video_path),
+            "render_info": {"deferred": True},
+        }
 
     raise_if_cancelled(cancel_event)
     if not video_is_valid(preview_proxy_path):
