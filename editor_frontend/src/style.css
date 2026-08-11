@@ -67,3 +67,4 @@
 .video-track,.video-track .track-lane{min-height:84px}.video-track .timeline-clip{top:12px;height:60px}.video-track .clip-label{font-size:12px;line-height:1.25}.video-track .dom-word-unit{font-size:11px!important;line-height:14px!important;padding-left:3px!important}
 .caption-number-input{max-width:76px!important;padding:4px 6px!important;font-variant-numeric:tabular-nums}
 .template-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:4px}.template-actions input{min-width:0;padding:6px 8px;background:#11161e;border:1px solid #414d5d;border-radius:4px;color:#edf1f6}.monitor-caption-preview{z-index:3;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;transition:color .12s ease,background .12s ease,text-shadow .12s ease,transform .12s ease}
+.timeline-clip{cursor:grab;touch-action:none}.timeline-clip.dragging{cursor:grabbing;opacity:.86}.danger-action{color:#ffd5d0;border-color:#8d4646;background:#422526}

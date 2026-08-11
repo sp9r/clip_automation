@@ -123,6 +123,32 @@ class CaptionCommandServiceTests(unittest.TestCase):
                 "SetTimingOverride", caption_id="cap_000001", word_id=1, start=0.5, end=2.5
             ))
 
+    def test_caption_move_keeps_word_mapping_and_shifts_timeline(self):
+        moved = apply_command(self.project, self.words, self.command(
+            "MoveCaption", caption_id="cap_000001", delta=0.5
+        ))
+        caption = moved["captions"][0]
+        self.assertEqual(caption["start_word_id"], 0)
+        self.assertEqual(caption["end_word_id"], 1)
+        self.assertEqual(caption["position_offset"], 0.5)
+        self.assertEqual((caption["start"], caption["end"]), (0.5, 2.5))
+        with self.assertRaisesRegex(ValueError, "先頭より前"):
+            apply_command(self.project, self.words, self.command(
+                "MoveCaption", caption_id="cap_000001", delta=-0.1
+            ))
+
+    def test_caption_delete_is_soft_delete_and_can_be_undone(self):
+        deleted = apply_command(self.project, self.words, self.command(
+            "DeleteCaption", caption_id="cap_000001"
+        ))
+        self.assertTrue(deleted["captions"][0]["deleted"])
+        self.assertEqual(deleted["captions"][1]["display_text"], "CD")
+        with self.assertRaisesRegex(ValueError, "すでに削除"):
+            apply_command(deleted, self.words, {
+                **self.command("DeleteCaption", caption_id="cap_000001"),
+                "base_revision": deleted["revision"],
+            })
+
     def test_command_envelope_rejects_non_string_caption_ids(self):
         with self.assertRaisesRegex(ValueError, "caption_id"):
             apply_command(self.project, self.words, self.command(

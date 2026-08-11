@@ -234,9 +234,25 @@ def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
             elif 0 <= override_word_id < len(words):
                 effective_starts[override_word_id] = override_start
                 effective_ends[override_word_id] = override_end
-        if caption.get("timing_mode") != ("word_override" if overrides else "word_bound"):
+        try:
+            position_offset = float(caption.get("position_offset", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            position_offset = 0.0
+            issues.append(f"字幕{index}のposition_offsetが不正です")
+        if not math.isfinite(position_offset):
+            issues.append(f"字幕{index}のposition_offsetが有限値ではありません")
+        if "deleted" in caption and not isinstance(caption.get("deleted"), bool):
+            issues.append(f"字幕{index}のdeletedが真偽値ではありません")
+        expected_timing_mode = (
+            "position_override" if position_offset else
+            "word_override" if overrides else
+            "word_bound"
+        )
+        if caption.get("timing_mode") != expected_timing_mode:
             issues.append(f"字幕{index}のtiming_modeが未対応です")
-        if caption.get("start") != effective_starts[start_id] or caption.get("end") != effective_ends[end_id]:
+        expected_start = effective_starts[start_id] + position_offset
+        expected_end = effective_ends[end_id] + position_offset
+        if not math.isclose(float(caption.get("start", -1)), expected_start, abs_tol=1e-6) or not math.isclose(float(caption.get("end", -1)), expected_end, abs_tol=1e-6):
             issues.append(f"字幕{index}の時刻がword正本から導出されていません")
     previous_end = -1.0
     for word_id, (start, end) in enumerate(zip(effective_starts, effective_ends)):

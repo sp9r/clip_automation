@@ -33,6 +33,7 @@ class CommandRequest(BaseModel):
     base_revision: int
     caption_id: str | None = None
     display_text: str | None = None
+    delta: float | None = None
     left_display_text: str | None = None
     right_display_text: str | None = None
     left_id: str | None = None
@@ -455,6 +456,7 @@ def create_app(runs_dir: str | Path | None = None) -> FastAPI:
         export_project["captions"] = [
             {"id": caption["id"], "start": caption["start"], "end": caption["end"], "text": caption["display_text"], "template_id": caption.get("template_id", "")}
             for caption in data["captions"]
+            if not caption.get("deleted")
         ]
         requested_name = Path(request.filename or "clip_automation_export.mp4").name
         if not requested_name.lower().endswith(".mp4"):

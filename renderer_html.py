@@ -122,6 +122,8 @@ def prepare_html_captions(project: dict, edl: list[dict] | None = None) -> list[
     rendered_items = []
     
     for i, caption in enumerate(project.get("captions", [])):
+        if caption.get("deleted"):
+            continue
         text = caption["text"]
         start = float(caption["start"])
         end = float(caption["end"])

@@ -17,6 +17,8 @@ from timeline_project import (
 
 COMMAND_TYPES = {
     "UpdateCaptionText": ("caption_id", "display_text"),
+    "MoveCaption": ("caption_id", "delta"),
+    "DeleteCaption": ("caption_id",),
     "MoveBoundary": ("left_id", "right_id", "boundary_word_id"),
     "SplitCaption": ("caption_id", "after_word_id"),
     "MergeCaptions": ("left_id", "right_id"),
@@ -76,6 +78,13 @@ def validate_command_envelope(command: dict) -> dict:
                 raise ValueError(f"{field} must be a finite number") from None
             if not math.isfinite(value):
                 raise ValueError(f"{field} must be a finite number")
+    if "delta" in command:
+        try:
+            delta = float(command["delta"])
+        except (TypeError, ValueError):
+            raise ValueError("delta must be a finite number") from None
+        if not math.isfinite(delta):
+            raise ValueError("delta must be a finite number")
     if command_type == "SetTimingOverride" and float(command["end"]) < float(command["start"]):
         raise ValueError("timing override end must be greater than or equal to start")
     if command_type == "SplitCaption":
@@ -107,9 +116,14 @@ def _refresh_word_bound(caption: dict, words: list[dict]) -> None:
     )
     start_time, _ = _effective_word_timing(caption, start_id, words)
     _, end_time = _effective_word_timing(caption, end_id, words)
-    caption["start"] = start_time
-    caption["end"] = end_time
-    caption["timing_mode"] = "word_override" if caption.get("word_timing_overrides") else "word_bound"
+    offset = float(caption.get("position_offset", 0.0) or 0.0)
+    caption["start"] = round(start_time + offset, 6)
+    caption["end"] = round(end_time + offset, 6)
+    caption["timing_mode"] = (
+        "position_override" if offset else
+        "word_override" if caption.get("word_timing_overrides") else
+        "word_bound"
+    )
 
 
 def _word_index(words: list[dict], word_id: int) -> int:
@@ -179,6 +193,26 @@ def apply_command(project: dict, words: list[dict], command: dict) -> dict:
         _, caption = _caption(result, command["caption_id"])
         caption["display_text"] = command["display_text"]
         caption["text_status"] = "manually_corrected"
+    elif command_type == "MoveCaption":
+        _, caption = _caption(result, command["caption_id"])
+        if caption.get("deleted"):
+            raise ValueError("削除済み字幕は移動できません。")
+        next_offset = round(float(caption.get("position_offset", 0.0) or 0.0) + float(command["delta"]), 6)
+        start_time, _ = _effective_word_timing(caption, caption["start_word_id"], words)
+        _, end_time = _effective_word_timing(caption, caption["end_word_id"], words)
+        if start_time + next_offset < 0:
+            raise ValueError("字幕を動画の先頭より前へ移動できません。")
+        caption["position_offset"] = next_offset
+        caption["start"] = round(start_time + next_offset, 6)
+        caption["end"] = round(end_time + next_offset, 6)
+        caption["timing_mode"] = "position_override" if next_offset else (
+            "word_override" if caption.get("word_timing_overrides") else "word_bound"
+        )
+    elif command_type == "DeleteCaption":
+        _, caption = _caption(result, command["caption_id"])
+        if caption.get("deleted"):
+            raise ValueError("字幕はすでに削除されています。")
+        caption["deleted"] = True
     elif command_type == "ApplyCaptionStyle":
         for caption_id in command["caption_ids"]:
             _, caption = _caption(result, caption_id)

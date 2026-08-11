@@ -16,6 +16,7 @@ const formatTime = (seconds: number) => {
 
 type ResizeEdge = 'start' | 'end';
 type ResizeSession = { captionId: string; edge: ResizeEdge; startX: number; startBoundary: number };
+type MoveSession = { captionId: string; startX: number; startOffset: number };
 type WorkspaceView = 'Editing' | 'Audio' | 'Captions';
 type PanelView = 'Project' | 'Effects' | 'History';
 type InspectorView = 'Inspector' | 'Metadata';
@@ -71,6 +72,7 @@ function AppShell() {
   const [exportBusy, setExportBusy] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [dragBoundary, setDragBoundary] = useState<{ captionId: string; edge: ResizeEdge; wordId: number } | null>(null);
+  const [dragMove, setDragMove] = useState<{ captionId: string; delta: number } | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [creationFile, setCreationFile] = useState<File | null>(null);
   const [creationName, setCreationName] = useState('');
@@ -93,16 +95,19 @@ function AppShell() {
   const draftTimer = useRef<number | null>(null);
   const saveInFlight = useRef(false);
   const resizeRef = useRef<ResizeSession | null>(null);
+  const moveRef = useRef<MoveSession | null>(null);
+  const movedRef = useRef(false);
   const layoutResizeRef = useRef<LayoutResize | null>(null);
 
   const selectedRun = runs.find(item => item.run_id === run);
-  const selectedCaption = project?.captions.find(caption => caption.id === selected) || null;
-  const selectedIndex = project?.captions.findIndex(caption => caption.id === selected) ?? -1;
-  const leftCaption = selectedIndex > 0 ? project!.captions[selectedIndex - 1] : null;
-  const rightCaption = selectedIndex >= 0 && selectedIndex < project!.captions.length - 1
-    ? project!.captions[selectedIndex + 1]
+  const activeCaptions = useMemo(() => project?.captions.filter(caption => !caption.deleted) || [], [project]);
+  const selectedCaption = activeCaptions.find(caption => caption.id === selected) || null;
+  const selectedIndex = activeCaptions.findIndex(caption => caption.id === selected);
+  const leftCaption = selectedIndex > 0 ? activeCaptions[selectedIndex - 1] : null;
+  const rightCaption = selectedIndex >= 0 && selectedIndex < activeCaptions.length - 1
+    ? activeCaptions[selectedIndex + 1]
     : null;
-  const duration = Math.max(project?.captions.at(-1)?.end || 0, editRegions.at(-1)?.end || 0, 1);
+  const duration = Math.max(activeCaptions.at(-1)?.end || 0, editRegions.at(-1)?.end || 0, 1);
   const visibleStart = Math.max(0, (scroll - TRACK_HEADER_WIDTH) / zoom);
   const viewportWidth = timelineRef.current?.clientWidth || 900;
   const visibleEnd = visibleStart + viewportWidth / zoom;
@@ -113,7 +118,7 @@ function AppShell() {
   const selectedTemplateId = (selectedCaption && templateOverrides[selectedCaption.id]) || selectedCaption?.template_id || project?.default_template_id || 'standard';
   const selectedTemplateRecord = templates.find(template => template.id === selectedTemplateId) || templates[0] || null;
   const selectedTemplate = templateDraft?.id === selectedTemplateId ? templateDraft : selectedTemplateRecord;
-  const monitorCaption = project?.captions.find(caption => playhead >= caption.start && playhead < caption.end) || selectedCaption;
+  const monitorCaption = activeCaptions.find(caption => playhead >= caption.start && playhead < caption.end) || selectedCaption;
   const monitorTemplateId = (monitorCaption && templateOverrides[monitorCaption.id]) || monitorCaption?.template_id || project?.default_template_id || 'standard';
   const monitorTemplateRecord = templates.find(template => template.id === monitorTemplateId) || selectedTemplateRecord;
   const monitorTemplate = monitorCaption?.id === selectedCaption?.id && templateDraft
@@ -125,12 +130,14 @@ function AppShell() {
   const splitCandidates = selectedWords.filter(word => word.word_id < (selectedCaption?.end_word_id ?? -1));
 
   const orderedWords = useMemo(() => [...words].sort((a, b) => a.word_id - b.word_id), [words]);
+  const captionOffset = (caption: Caption) => Number(caption.position_offset || 0);
   const wordBoundaryForTime = (time: number, caption?: Caption | null) => {
+    const offset = caption ? captionOffset(caption) : 0;
     const candidates = orderedWords.flatMap((word, index) => {
       const previous = orderedWords[index - 1];
       return [
-        { time: word.timeline_start, afterWordId: previous?.word_id ?? word.word_id - 1 },
-        { time: word.timeline_end, afterWordId: word.word_id },
+        { time: word.timeline_start + offset, afterWordId: previous?.word_id ?? word.word_id - 1 },
+        { time: word.timeline_end + offset, afterWordId: word.word_id },
       ];
     }).filter(boundary => !caption || (boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id));
     return candidates.reduce<{ time: number; afterWordId: number } | null>((best, boundary) => {
@@ -140,8 +147,8 @@ function AppShell() {
   };
 
   const visibleCaptions = useMemo(
-    () => project?.captions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2) || [],
-    [project, visibleStart, visibleEnd]
+    () => activeCaptions.filter(caption => caption.end >= visibleStart - 2 && caption.start <= visibleEnd + 2),
+    [activeCaptions, visibleStart, visibleEnd]
   );
   const tickStep = zoom < 45 ? 5 : zoom < 75 ? 2 : 1;
   const ticks = useMemo(() => {
@@ -241,10 +248,10 @@ function AppShell() {
         setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
-        setSelected(result.project.captions[0]?.id || '');
-        const first = result.project.captions[0];
+        const first = result.project.captions.find(caption => !caption.deleted);
+        setSelected(first?.id || '');
         setSplitAfterWordId(first && first.end_word_id > first.start_word_id ? first.start_word_id : null);
-        setDraftText(result.project.captions[0]?.display_text || '');
+        setDraftText(first?.display_text || '');
         setPlayhead(0);
         setStatus(`Saved · revision ${result.project.revision}`);
       })
@@ -322,7 +329,9 @@ function AppShell() {
       }
       const next = await api.command(run, { command_id: uid(), base_revision: project.revision, ...commandBody });
       setProject(next);
-      setSelected(current => next.captions.some(caption => caption.id === current) ? current : next.captions[0]?.id || '');
+      setSelected(current => next.captions.some(caption => caption.id === current && !caption.deleted)
+        ? current
+        : next.captions.find(caption => !caption.deleted)?.id || '');
       setStatus(`Saved · revision ${next.revision}`);
     } catch (exception) {
       setError((exception as Error).message);
@@ -335,7 +344,8 @@ function AppShell() {
     try {
       const next = await api[kind](run);
       setProject(next);
-      const nextSelected = next.captions.find(caption => caption.id === selected) || next.captions[0];
+      const nextSelected = next.captions.find(caption => caption.id === selected && !caption.deleted)
+        || next.captions.find(caption => !caption.deleted);
       setSelected(nextSelected?.id || '');
       setDraftText(nextSelected?.display_text || '');
       setStatus(`${kind === 'undo' ? 'Undo' : 'Redo'} · revision ${next.revision}`);
@@ -387,13 +397,24 @@ function AppShell() {
     setIsResizing(true);
   };
 
+  const beginMove = (event: React.PointerEvent, caption: Caption) => {
+    if (timelineTool !== 'select') return;
+    if ((event.target as HTMLElement).closest('.clip-handle')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveRef.current = { captionId: caption.id, startX: event.clientX, startOffset: captionOffset(caption) };
+    movedRef.current = false;
+    setSelected(caption.id);
+    setDraftText(caption.display_text);
+  };
+
   useEffect(() => {
     const previewResize = (event: PointerEvent) => {
       const session = resizeRef.current;
       if (!session || !timelineRef.current || !project) return;
       const rect = timelineRef.current.getBoundingClientRect();
       const rawTime = clamp((event.clientX - rect.left + timelineRef.current.scrollLeft - TRACK_HEADER_WIDTH) / zoom, 0, duration);
-      const caption = project.captions.find(item => item.id === session.captionId);
+      const caption = project.captions.find(item => item.id === session.captionId && !item.deleted);
       const boundary = caption ? wordBoundaryForTime(rawTime) : null;
       if (boundary) setDragBoundary({ captionId: session.captionId, edge: session.edge, wordId: boundary.afterWordId });
     };
@@ -402,7 +423,7 @@ function AppShell() {
       if (!session || !project) return;
       resizeRef.current = null;
       setIsResizing(false);
-      const caption = project.captions.find(item => item.id === session.captionId);
+      const caption = project.captions.find(item => item.id === session.captionId && !item.deleted);
       if (!caption) return;
       const rect = timelineRef.current?.getBoundingClientRect();
       const rawTime = rect ? clamp((event.clientX - rect.left + (timelineRef.current?.scrollLeft || 0) - TRACK_HEADER_WIDTH) / zoom, 0, duration) : caption.end;
@@ -433,6 +454,40 @@ function AppShell() {
       window.removeEventListener('pointerup', finishResize);
     };
   }, [project, rightCaption, leftCaption, run, zoom, duration, orderedWords]);
+
+  useEffect(() => {
+    const previewMove = (event: PointerEvent) => {
+      const session = moveRef.current;
+      if (!session || !project || !timelineRef.current) return;
+      const caption = project.captions.find(item => item.id === session.captionId && !item.deleted);
+      if (!caption) return;
+      const rawDelta = (event.clientX - session.startX) / zoom;
+      const snapped = snap ? wordBoundaryForTime(caption.start + rawDelta, caption) : null;
+      const delta = snapped ? snapped.time - caption.start : rawDelta;
+      if (Math.abs(event.clientX - session.startX) > 2) movedRef.current = true;
+      setDragMove({ captionId: caption.id, delta: Number(delta.toFixed(3)) });
+    };
+    const finishMove = (event: PointerEvent) => {
+      const session = moveRef.current;
+      if (!session || !project) return;
+      moveRef.current = null;
+      const caption = project.captions.find(item => item.id === session.captionId && !item.deleted);
+      setDragMove(null);
+      if (!caption) return;
+      const rawDelta = (event.clientX - session.startX) / zoom;
+      const snapped = snap ? wordBoundaryForTime(caption.start + rawDelta, caption) : null;
+      const delta = Number((snapped ? snapped.time - caption.start : rawDelta).toFixed(3));
+      if (Math.abs(delta) < 0.01) return;
+      movedRef.current = true;
+      void applyCommand({ type: 'MoveCaption', caption_id: caption.id, delta });
+    };
+    window.addEventListener('pointermove', previewMove);
+    window.addEventListener('pointerup', finishMove);
+    return () => {
+      window.removeEventListener('pointermove', previewMove);
+      window.removeEventListener('pointerup', finishMove);
+    };
+  }, [project, zoom, snap, orderedWords]);
 
   const handleTextChange = (text: string) => {
     setDraftText(text);
@@ -495,9 +550,9 @@ function AppShell() {
   };
 
   const applyTemplateToAll = () => {
-    if (!templateDraft || !project?.captions.length) return;
-    setTemplateOverrides(current => Object.fromEntries(project.captions.map(caption => [caption.id, templateDraft.id])));
-    void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: project.captions.map(caption => caption.id), template_id: templateDraft.id });
+    if (!templateDraft || !activeCaptions.length) return;
+    setTemplateOverrides(current => Object.fromEntries(activeCaptions.map(caption => [caption.id, templateDraft.id])));
+    void applyCommand({ type: 'ApplyCaptionStyle', caption_ids: activeCaptions.map(caption => caption.id), template_id: templateDraft.id });
   };
 
   const moveCaptionBoundary = (delta: number) => {
@@ -562,11 +617,15 @@ function AppShell() {
 
   const handleCaptionClipClick = (event: React.MouseEvent<HTMLDivElement>, caption: Caption) => {
     event.stopPropagation();
+    if (movedRef.current) {
+      movedRef.current = false;
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const localRatio = rect.width > 0 ? clamp((event.clientX - rect.left) / rect.width, 0, 1) : 0;
     const clickedTime = caption.start + (caption.end - caption.start) * localRatio;
     const boundary = wordBoundaryForTime(clickedTime, caption);
-    const canSplit = timelineTool === 'razor' || (timelineTool === 'select' && caption.id === selected);
+    const canSplit = timelineTool === 'razor';
     if (canSplit && boundary) {
       setSelected(caption.id);
       setDraftText(caption.display_text);
@@ -657,7 +716,7 @@ function AppShell() {
         setMonitorMode('source');
         setMediaOffset(0);
         setMediaError('');
-        setSelected(loaded.project.captions[0]?.id || '');
+        setSelected(loaded.project.captions.find(caption => !caption.deleted)?.id || '');
         setStatus(`${report.caption_count} captions · ${report.word_count} words ready`);
       } else {
         setProject(null);
@@ -714,7 +773,11 @@ function AppShell() {
       }
       if (!editable && event.key.toLowerCase() === 'k') videoRef.current?.pause();
       if (!editable && event.key.toLowerCase() === 'l') videoRef.current?.play();
-      if (!editable && event.altKey && selectedCaption && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && rightCaption) {
+      if (!editable && event.altKey && event.shiftKey && selectedCaption && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        event.preventDefault();
+        void applyCommand({ type: 'MoveCaption', caption_id: selectedCaption.id, delta: event.key === 'ArrowLeft' ? -0.1 : 0.1 });
+      }
+      if (!editable && event.altKey && !event.shiftKey && selectedCaption && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && rightCaption) {
         event.preventDefault();
         const boundary = selectedCaption.end_word_id + (event.key === 'ArrowLeft' ? -1 : 1);
         applyCommand({ type: 'MoveBoundary', left_id: selectedCaption.id, right_id: rightCaption.id, boundary_word_id: boundary });
@@ -737,7 +800,8 @@ function AppShell() {
       }
       if (!editable && (event.key === 'Delete' || event.key === 'Backspace')) {
         event.preventDefault();
-        toggleEditRegionAtPlayhead();
+        if (selectedCaption) void applyCommand({ type: 'DeleteCaption', caption_id: selectedCaption.id });
+        else toggleEditRegionAtPlayhead();
       }
     };
     window.addEventListener('keydown', handler);
@@ -757,14 +821,17 @@ function AppShell() {
       node.style.position = 'absolute';
       node.querySelectorAll('.dom-word-unit, .dom-drag-boundary').forEach(child => child.remove());
       const captionDuration = Math.max(0.001, caption.end - caption.start);
+      const offset = captionOffset(caption);
       wordsForCaption(caption).forEach(word => {
         const unit = document.createElement('span');
         unit.className = 'dom-word-unit';
         unit.textContent = word.text;
+        const wordStart = word.timeline_start + offset;
+        const wordEnd = word.timeline_end + offset;
         Object.assign(unit.style, {
           position: 'absolute',
-          left: `${clamp((word.timeline_start - caption.start) / captionDuration * 100, 0, 100)}%`,
-          width: `${clamp((word.timeline_end - word.timeline_start) / captionDuration * 100, 0, 100)}%`,
+          left: `${clamp((wordStart - caption.start) / captionDuration * 100, 0, 100)}%`,
+          width: `${clamp((wordEnd - wordStart) / captionDuration * 100, 0, 100)}%`,
           top: '0',
           bottom: '0',
           overflow: 'hidden',
@@ -785,7 +852,7 @@ function AppShell() {
           marker.className = 'dom-drag-boundary';
           Object.assign(marker.style, {
             position: 'absolute',
-            left: `${clamp((boundaryWord.timeline_end - caption.start) / captionDuration * 100, 0, 100)}%`,
+            left: `${clamp((boundaryWord.timeline_end + offset - caption.start) / captionDuration * 100, 0, 100)}%`,
             top: '-4px',
             bottom: '-4px',
             width: '2px',
@@ -796,25 +863,6 @@ function AppShell() {
           node.appendChild(marker);
         }
       }
-      const handleClick = (event: Event) => {
-        const target = event.target as HTMLElement;
-        if (target.closest('.clip-handle')) return;
-        const mouse = event as MouseEvent;
-        const rect = node.getBoundingClientRect();
-        const ratio = rect.width > 0 ? clamp((mouse.clientX - rect.left) / rect.width, 0, 1) : 0;
-        const boundary = wordBoundaryForTime(caption.start + captionDuration * ratio, caption);
-        const canSplit = timelineTool === 'razor' || (timelineTool === 'select' && caption.id === selected);
-        if (canSplit && boundary && boundary.afterWordId >= caption.start_word_id && boundary.afterWordId < caption.end_word_id) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          setSelected(caption.id);
-          setSplitAfterWordId(boundary.afterWordId);
-          setPlayhead(boundary.time);
-          applySplitCaption(caption, boundary.afterWordId);
-        }
-      };
-      node.addEventListener('click', handleClick, true);
-      cleanups.push(() => node.removeEventListener('click', handleClick, true));
     });
     return () => cleanups.forEach(cleanup => cleanup());
   }, [project, words, visibleCaptions, selected, timelineTool, playhead, zoom, dragBoundary]);
@@ -922,7 +970,7 @@ function AppShell() {
             }} onTimeUpdate={event => {
               const time = mediaOffset + event.currentTarget.currentTime;
               setPlayhead(time);
-              const activeCaption = project?.captions.find(caption => time >= caption.start && time < caption.end);
+              const activeCaption = activeCaptions.find(caption => time >= caption.start && time < caption.end);
               if (activeCaption && activeCaption.id !== selected) setSelected(activeCaption.id);
             }} /> : <div className="no-media"><span className="no-media-icon">◈</span><strong>No source media loaded</strong><small>Caption editing is available without media.</small></div>}
             {monitorCaption && <div className="monitor-caption-preview caption-style-target" aria-live="polite" style={monitorCaptionStyle}>{monitorCaption.id === selected ? draftText : monitorCaption.display_text}</div>}
@@ -960,7 +1008,7 @@ function AppShell() {
             <label className="field-label">Display text<textarea value={draftText} onChange={event => handleTextChange(event.target.value)} onBlur={saveTextImmediate} onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') { event.preventDefault(); saveTextImmediate(); } if (event.key === 'Escape') setDraftText(selectedCaption.display_text); }} /></label>
             <button className="save-button" onClick={saveTextImmediate}>Save caption <kbd>Ctrl ↵</kbd></button>
             <div className="inspector-section"><div className="section-title">Timing</div><div className="property-grid"><span>Start</span><strong>{selectedCaption.start.toFixed(2)}s</strong><span>End</span><strong>{selectedCaption.end.toFixed(2)}s</strong><span>Duration</span><strong>{(selectedCaption.end - selectedCaption.start).toFixed(2)}s</strong><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div>
-            <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button></div></div>
+            <div className="inspector-section"><div className="section-title">Edit actions</div><div className="action-grid"><button disabled={selectedCaption.start_word_id === selectedCaption.end_word_id} onClick={() => applyCommand({ type: 'SplitCaption', caption_id: selected, after_word_id: Math.floor((selectedCaption.start_word_id + selectedCaption.end_word_id) / 2) })}>Split</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MergeCaptions', left_id: selected, right_id: rightCaption.id })}>Merge</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id - 1 })}>Trim −</button><button disabled={!rightCaption} onClick={() => rightCaption && applyCommand({ type: 'MoveBoundary', left_id: selected, right_id: rightCaption.id, boundary_word_id: selectedCaption.end_word_id + 1 })}>Trim +</button><button className="danger-action" onClick={() => void applyCommand({ type: 'DeleteCaption', caption_id: selectedCaption.id })}>Delete clip</button></div></div>
             <div className="inspector-nav"><button disabled={!leftCaption} onClick={() => leftCaption && seekToCaption(leftCaption)}>← Previous</button><button disabled={!rightCaption} onClick={() => rightCaption && seekToCaption(rightCaption)}>Next →</button></div>
           </> : selectedCaption && inspectorView === 'Metadata' ? <div className="metadata-panel"><div><span>Caption ID</span><strong>{selectedCaption.id}</strong></div><div><span>Source text</span><strong>{selectedCaption.source_text}</strong></div><div><span>Text status</span><strong>{selectedCaption.text_status}</strong></div><div><span>Word range</span><strong>{selectedCaption.start_word_id}–{selectedCaption.end_word_id}</strong></div></div> : <div className="empty-inspector"><span>◎</span><p>Select a caption clip to inspect and edit it.</p></div>}
         </aside>
@@ -977,12 +1025,12 @@ function AppShell() {
           <div className="timeline-canvas" style={{ width: TRACK_HEADER_WIDTH + timelineWidth }}>
             <div className="timeline-ruler" style={{ left: TRACK_HEADER_WIDTH, width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{ticks.map(time => <div key={time} className="ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time).slice(0, 5)}</span></div>)}</div>
             <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playhead * zoom }}><span className="playhead-handle" /></div>
-            <div className="track-row word-track"><div className="track-header"><strong>W1</strong><span>WHISPER UNITS</span><small>word</small></div><div className="track-lane word-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{words.filter(word => word.timeline_end >= visibleStart - 2 && word.timeline_start <= visibleEnd + 2).map(word => { const wordCaption = project?.captions.find(caption => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id); const isBoundary = project?.captions.some(caption => caption.start_word_id === word.word_id) || false; return <button key={word.word_id} type="button" className={`word-unit ${wordCaption?.id === selected ? 'in-caption' : ''} ${isBoundary ? 'caption-boundary' : ''}`} style={{ left: word.timeline_start * zoom, width: Math.max(14, (word.timeline_end - word.timeline_start) * zoom) }} onClick={event => { event.stopPropagation(); if (wordCaption) { setSelected(wordCaption.id); setDraftText(wordCaption.display_text); } seekVideo(word.timeline_start); }} title={`${word.word_id}: ${word.text} ${word.timeline_start.toFixed(2)}s–${word.timeline_end.toFixed(2)}s`}>{word.text}<i /></button>; })}</div></div>
-            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''}`} style={{ left: caption.start * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onClick={event => handleCaptionClipClick(event, caption)} title={caption.display_text}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>)}</div></div>
+            <div className="track-row word-track"><div className="track-header"><strong>W1</strong><span>WHISPER UNITS</span><small>word</small></div><div className="track-lane word-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{words.filter(word => word.timeline_end >= visibleStart - 2 && word.timeline_start <= visibleEnd + 2).map(word => { const wordCaption = activeCaptions.find(caption => word.word_id >= caption.start_word_id && word.word_id <= caption.end_word_id); const isBoundary = activeCaptions.some(caption => caption.start_word_id === word.word_id) || false; return <button key={word.word_id} type="button" className={`word-unit ${wordCaption?.id === selected ? 'in-caption' : ''} ${isBoundary ? 'caption-boundary' : ''}`} style={{ left: word.timeline_start * zoom, width: Math.max(14, (word.timeline_end - word.timeline_start) * zoom) }} onClick={event => { event.stopPropagation(); if (wordCaption) { setSelected(wordCaption.id); setDraftText(wordCaption.display_text); } seekVideo(word.timeline_start); }} title={`${word.word_id}: ${word.text} ${word.timeline_start.toFixed(2)}s–${word.timeline_end.toFixed(2)}s`}>{word.text}<i /></button>; })}</div></div>
+            <div className="track-row video-track"><div className="track-header"><strong>V1</strong><span>CAPTIONS</span><small>◉ ◌</small></div><div className="track-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}>{visibleCaptions.map(caption => { const moveDelta = dragMove?.captionId === caption.id ? dragMove.delta : 0; return <div key={caption.id} className={`timeline-clip ${caption.id === selected ? 'selected' : ''} ${dragMove?.captionId === caption.id ? 'dragging' : ''}`} style={{ left: (caption.start + moveDelta) * zoom, width: Math.max(18, (caption.end - caption.start) * zoom) }} onPointerDown={event => beginMove(event, caption)} onClick={event => handleCaptionClipClick(event, caption)} title={`${caption.display_text} · drag to move`}><span className="clip-handle clip-handle-start" onPointerDown={event => beginResize(event, caption, 'start')} /><span className="clip-kind">CC</span><span className="clip-label">{caption.display_text}</span><span className="clip-handle clip-handle-end" onPointerDown={event => beginResize(event, caption, 'end')} /></div>; })}</div></div>
             <div className="track-row audio-track"><div className="track-header"><strong>A1</strong><span>AUDIO</span><small>🔊</small></div><div className="track-lane audio-lane" style={{ width: timelineWidth }} onPointerDown={event => setPlayheadAt(event.clientX)}><div className="audio-label">SOURCE AUDIO</div><div className="waveform">{Array.from({ length: Math.ceil(timelineWidth / 18) }).map((_, index) => <i key={index} style={{ height: `${14 + ((index * 17) % 35)}%` }} />)}</div></div></div>
           </div>
         </div>
-        <div className="timeline-status"><span>{visibleCaptions.length} visible clips</span><span>Selected: {selectedCaption?.display_text || 'none'}</span><span className="timeline-help">Drag clip edges to move caption boundaries · Alt + ←/→ · S split · Space play</span></div>
+        <div className="timeline-status"><span>{visibleCaptions.length} visible clips</span><span>Selected: {selectedCaption?.display_text || 'none'}</span><span className="timeline-help">Drag clip body to move · drag edges for Whisper boundaries · Shift+Alt + ←/→ move · Alt + ←/→ boundary · Delete remove · S split</span></div>
       </section>
     </div>
   );

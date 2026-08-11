@@ -247,6 +247,8 @@ def create_caption_project(
         "captions": [],
     }
     for index, caption in enumerate(captions, 1):
+        if caption.get("deleted"):
+            continue
         project["captions"].append(
             {
                 "id": index,
