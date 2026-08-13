@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,11 +113,36 @@ def _source_path(run_dir: Path, caption_project: dict, override: str | Path | No
     return candidate.resolve() if candidate.is_absolute() else (run_dir / candidate).resolve()
 
 
-def _contract_media_path(run_dir: Path, source_path: Path) -> str:
+def _contract_media_path(contract_dir: Path, source_path: Path) -> str:
+    """Return a portable path relative to the edit_project directory."""
     try:
-        return source_path.relative_to(run_dir).as_posix()
-    except ValueError:
-        return source_path.as_posix()
+        relative = Path(os.path.relpath(source_path, contract_dir))
+    except ValueError as error:
+        raise ValueError(
+            "source media and edit_project are on different drives; a portable relative path cannot be generated"
+        ) from error
+    normalized = relative.as_posix()
+    if Path(normalized).is_absolute() or normalized.startswith("//"):
+        raise ValueError("source media path cannot be represented as a portable relative path")
+    return normalized
+
+
+def _contract_directory(
+    run_dir: Path,
+    *,
+    contract_path: str | Path | None,
+    contract_dir: str | Path | None,
+) -> Path:
+    if contract_path is not None and contract_dir is not None:
+        raise ValueError("contract_path and contract_dir are mutually exclusive")
+    if contract_path is not None:
+        return Path(contract_path).resolve().parent
+    if contract_dir is not None:
+        return Path(contract_dir).resolve()
+    # Phase 1 compatibility: callers that only build a dict historically used
+    # the run directory as the implicit output base. New planning callers must
+    # pass contract_path or contract_dir.
+    return run_dir
 
 
 def _clip_time(mapping: SequenceClipMapping) -> tuple[dict[str, float], dict[str, float]]:
@@ -319,6 +345,8 @@ def build_edit_project_from_artifacts(
     project_id: str | None = None,
     additional_input_hashes: dict[str, str] | None = None,
     sequence_output: dict[str, Any] | None = None,
+    contract_path: str | Path | None = None,
+    contract_dir: str | Path | None = None,
 ) -> EditProjectBuildResult:
     """Build an edit_project from a run without writing to that run."""
 
@@ -331,8 +359,9 @@ def build_edit_project_from_artifacts(
         "caption_project.v2.json": directory / "caption_project.v2.json",
         "transcript_words.json": directory / "transcript_words.json",
         "edl.json": directory / "edl.json",
-        "edit_regions.json": directory / "edit_regions.json",
     }
+    if regions is None:
+        artifact_paths["edit_regions.json"] = directory / "edit_regions.json"
     loaded = {name: _load_json(path, diagnostics, name) for name, path in artifact_paths.items()}
     if any(item is None for item in loaded.values()):
         raise EditProjectBuildError("required edit_project input is missing or invalid", diagnostics)
@@ -373,13 +402,31 @@ def build_edit_project_from_artifacts(
         input_hashes[name] = _sha256(path)
     input_hashes[f"source_media:{source_path.name}"] = _sha256(source_path)
     if regions is not None:
-        input_hashes["derived:edit_regions.json"] = _sha256_json(regions)
+        input_hashes["derived:planning_regions.json"] = _sha256_json(regions)
     for name, digest in (additional_input_hashes or {}).items():
         if not isinstance(digest, str) or len(digest) != 64:
             raise ValueError(f"additional input hash is invalid: {name}")
         input_hashes[str(name)] = digest
 
     media_id = "media_main"
+    try:
+        contract_base = _contract_directory(
+            directory,
+            contract_path=contract_path,
+            contract_dir=contract_dir,
+        )
+        contract_media_path = _contract_media_path(contract_base, source_path)
+    except ValueError as error:
+        diagnostics.append(
+            Diagnostic(
+                "error",
+                "source_media_path_not_portable",
+                str(error),
+                "source_media[0].path",
+                {"contract_directory": str(contract_base) if "contract_base" in locals() else None, "source_path": str(source_path)},
+            )
+        )
+        raise EditProjectBuildError("cannot generate portable source media path", diagnostics) from error
     output = dict(caption_project["output"])
     if sequence_output is not None:
         output.update(sequence_output)
@@ -401,7 +448,7 @@ def build_edit_project_from_artifacts(
         "source_media": [
             {
                 "id": media_id,
-                "path": _contract_media_path(directory, source_path),
+                "path": contract_media_path,
                 "kind": "video",
                 "sha256": input_hashes[f"source_media:{source_path.name}"],
                 **dict(sorted(probe.items())),

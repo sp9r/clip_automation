@@ -1,9 +1,11 @@
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from edit_project_adapter import (
     EditProjectBuildError,
@@ -103,6 +105,69 @@ class EditProjectAdapterTests(unittest.TestCase):
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         result = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
         self.assertEqual([caption["source_caption_id"] for caption in result.project["captions"]], ["cap_000001"])
+
+    def test_source_path_is_relative_to_contract_directory_when_same_directory(self):
+        result = build_edit_project_from_artifacts(
+            self.run,
+            source_media_probe=self.probe,
+            contract_path=self.run / "edit_project.json",
+        )
+        self.assertEqual(result.project["source_media"][0]["path"], "source.mp4")
+
+    def test_source_path_is_relative_to_nested_contract_directory(self):
+        external = Path(self.temp.name) / "media" / "source.mp4"
+        external.parent.mkdir(parents=True)
+        external.write_bytes(b"external source")
+        caption_path = self.run / "caption_project.v2.json"
+        caption = json.loads(caption_path.read_text(encoding="utf-8"))
+        caption["source_path"] = str(external)
+        caption_path.write_text(json.dumps(caption, ensure_ascii=False, indent=2), encoding="utf-8")
+        contract_path = Path(self.temp.name) / "planning" / "clips" / "clip_1" / "edit_project.json"
+        result = build_edit_project_from_artifacts(
+            self.run,
+            source_media_probe=self.probe,
+            contract_path=contract_path,
+        )
+        expected = Path(os.path.relpath(external.resolve(), contract_path.parent.resolve())).as_posix()
+        self.assertEqual(result.project["source_media"][0]["path"], expected)
+        self.assertNotIn("\\", result.project["source_media"][0]["path"])
+
+    def test_relative_source_path_survives_moving_common_parent(self):
+        original = Path(self.temp.name) / "original"
+        run = original / "source_run"
+        run.mkdir(parents=True)
+        for path in FIXTURE.iterdir():
+            shutil.copy2(path, run / path.name)
+        source = run / "source.mp4"
+        source.write_bytes(b"movable source")
+        contract_path = original / "planning" / "clips" / "clip_1" / "edit_project.json"
+        result = build_edit_project_from_artifacts(
+            run,
+            source_media_probe=self.probe,
+            contract_path=contract_path,
+        )
+        moved = Path(self.temp.name) / "moved"
+        shutil.move(str(original), str(moved))
+        moved_source = moved / "source_run" / "source.mp4"
+        moved_contract = moved / "planning" / "clips" / "clip_1" / "edit_project.json"
+        resolved = (moved_contract.parent / result.project["source_media"][0]["path"]).resolve()
+        self.assertEqual(resolved, moved_source.resolve())
+
+    def test_unportable_source_path_is_an_explicit_diagnostic(self):
+        with patch("edit_project_adapter.os.path.relpath", side_effect=ValueError("different drives")):
+            with self.assertRaises(EditProjectBuildError) as context:
+                build_edit_project_from_artifacts(
+                    self.run,
+                    source_media_probe=self.probe,
+                    contract_path=Path(self.temp.name) / "other" / "edit_project.json",
+                )
+        self.assertTrue(any(item.code == "source_media_path_not_portable" for item in context.exception.diagnostics))
+
+    def test_writer_rejects_absolute_source_path(self):
+        result = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        result.project["source_media"][0]["path"] = str((self.run / "source.mp4").resolve())
+        with self.assertRaises(ValueError):
+            write_edit_project(self.run / "edit_project.json", result.project)
 
 
 if __name__ == "__main__":
