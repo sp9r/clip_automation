@@ -1,0 +1,91 @@
+# Editor分割・移行計画
+
+## 1. 目的
+
+`clip_automation`の解析・自動化機能と、汎用動画編集機能を分離する。今回の計画は安全な移行準備であり、旧editorの削除や大規模なコード移植は含まない。
+
+正式な接続は次の一方向だけにする。
+
+```text
+clip_automation
+    └─ write/validate edit_project.json (edit_project/v1)
+          └─ video_editor open / preview / edit / render
+```
+
+`video_editor`は`edit_project.json`または動画ファイルだけで起動できる。`clip_automation`のrun directory、Python module、FastAPI endpoint、job manifestに依存しない。
+
+## 2. 移行対象の分類
+
+### clip_automationへ残す
+
+- YouTube/local video取得
+- Whisper文字起こし、word時刻、無音・フィラー解析
+- 字幕生成、`caption_project.v2.json`、`transcript_words.json`
+- ハイライト候補、AI評価、feedback、keep/delete区間
+- 編集計画生成、`edit_project/v1`の出力
+- job管理、再開、失敗回復、投稿処理
+
+### video_editorへ新設・移管する
+
+- 編集project/sequence/track/clipモデル
+- video/audio/caption/textのtimeline操作
+- Preview、手動修正、Undo/Redo
+- transform、volume、enabled/disabled
+- FFmpeg等の最終render、headless render、render report
+
+### 移行完了までlegacyとして残す
+
+- `editor_api.py`
+- `editor_frontend/`
+- `preview.py`、`ui/app.py`内の字幕編集導線
+- `renderer_html.py`、`clip.py`の現行render経路
+- `project_creation.py`のeditor向けupload/status導線
+
+旧editorは「廃止予定」ではあるが、置換確認が完了するまではfallbackであり、今回削除しない。
+
+## 3. 段階別実装計画
+
+| Phase | 主な変更 | 受入条件 | rollback |
+|---|---|---|---|
+| 0 | 監査、branch、設計、contract、AGENTS | 既存test/buildがbaseline同等、既存run不変 | 新規文書commitだけをrevert |
+| 1 | `edit_project/v1` validator/writer/fixture | 評価copyから決定的JSONを生成し、旧ファイルhash不変 | adapterを使わず現行pipelineへ戻す |
+| 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能 | 旧highlight/regions経路を読む |
+| 3 | video_editor standalone loader/CLI/最小UI | clip_automationなしでopen/preview/headless render | legacy editorを利用 |
+| 4 | 手動編集、undo、render parity | 実動画で旧editorの主要シナリオを再現 | 新editor出力を採用せず旧editorへ戻す |
+| 5 | jobからheadless render・投稿まで接続 | URL入力から投稿まで一方向追跡 | contractを保存してrenderのみ再試行 |
+| 6 | 旧editor fallback化・縮小 | 新editorの長尺/再起動/失敗回復が確認済み | 旧editorをread/legacy入口として維持 |
+
+## 4. Phase 1の最小作業単位
+
+1. `edit_project/v1` schema validatorを追加する。
+2. `caption_project.v2.json`と`transcript_words.json`を読むadapterを追加する。読み取り専用にする。
+3. `edit_regions.json`からvideo clipのtimeline/source範囲を作る。
+4. audio clipは元sourceを参照し、volume=1.0、enabled=trueを初期値にする。
+5. captionsは字幕v2のdisplay text/styleを、編集project側のcaption clipへコピーする。以後の編集はvideo_editorのProject側で行う。
+6. source時刻を失わないよう、jumpcut後のtimeline timeと元動画のsource timeを両方保持する。
+7. fixture、schema validation、JSON round-trip、既存ファイルhash回帰を追加する。
+
+このPhaseでは、現行`editor_api.py`のexportをadapterへつなぎ替えない。新しいwriterの出力が実動画で検証されるまで、旧経路を変更しない。
+
+## 5. 安全策
+
+- 実runへ直接生成しない。まず一時fixture、次に`data/evaluations/<id>/`の評価copyを使う。
+- 入力ファイルのSHA-256、ffprobe情報、contract schema version、writer versionをmanifestへ記録する。
+- contractはtemporary file→fsync→atomic replaceで公開する。
+- 未対応の編集表現は黙って捨てず、diagnosticsへ記録して生成を失敗させるか明示的fallbackにする。
+- 旧caption projectを`edit_project`へ移動・renameしない。両方を一定期間保持する。
+- render結果は`.partial`で生成し、ffprobe検証後だけ正式名へ昇格する。
+- 投稿処理はrender検証後だけ開始する。render失敗を投稿成功として扱わない。
+
+## 6. 完了判定
+
+次のすべてを満たすまで「editor分割完了」としない。
+
+- `video_editor`が`clip_automation`なしでfixtureを開ける。
+- 同じ`edit_project/v1`からUI previewとheadless renderが同一のtime/transform/captionを扱う。
+- 実動画でvideo/audio/captionの同期が確認できる。
+- 長尺動画、再起動、render失敗、未対応フィールドの回復を確認できる。
+- 旧editorをfallbackとして残したまま、同等の作業を新editorで再現できる。
+- `clip_automation`から`video_editor`への呼び出しがcontractと公開CLI/APIだけになっている。
+- 既存`caption_project.v2.json`と`transcript_words.json`を破壊していない。
+

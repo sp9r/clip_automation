@@ -1,0 +1,263 @@
+# `edit_project` contract v1
+
+## 1. 位置付け
+
+`edit_project.json`は`clip_automation`と`video_editor`の正式な境界である。これは字幕専用の`caption_project.v2.json`を置き換えない。`caption_project.v2.json`と`transcript_words.json`から、必要な編集情報をコピーまたは参照情報へ変換して生成する。
+
+最小の依存方向は次のとおり。
+
+```text
+clip_automation --write/validate--> edit_project.json --read/edit/render--> video_editor
+```
+
+`video_editor`はこの契約とsource mediaがあれば、`clip_automation`をインストールせずに動作できる。
+
+## 2. JSON envelope
+
+トップレベルは次の形にする。
+
+```json
+{
+  "schema_version": "edit_project.v1",
+  "project": {},
+  "source_media": [],
+  "sequence": {},
+  "tracks": [],
+  "captions": [],
+  "metadata": {}
+}
+```
+
+### `schema_version`
+
+- 必須の文字列。
+- v1の値は`edit_project.v1`。
+- 後方互換性を壊す変更は`edit_project.v2`へ上げる。意味を変えたまま同じversionを使わない。
+- readerは未知のmajor versionを編集・renderせず、明示的なunsupported errorを返す。
+
+### `project` metadata
+
+`project`はproject metadataを保持する。編集用のtimeline状態やundo historyはここへ混ぜない。
+
+```json
+{
+  "id": "run_20260813_clip_001",
+  "name": "sample clip",
+  "created_at": "2026-08-13T00:00:00+09:00",
+  "updated_at": "2026-08-13T00:00:00+09:00",
+  "generator": {
+    "name": "clip_automation",
+    "version": "refactor-split-video-editor"
+  }
+}
+```
+
+`id`と`name`は必須。日時はISO 8601文字列。`generator`は任意だが、writerと入力runの識別に使う。
+
+### `source_media`
+
+source video/audioを参照する配列。
+
+```json
+[
+  {
+    "id": "media_main",
+    "path": "source.mp4",
+    "kind": "video",
+    "sha256": "optional-sha256",
+    "duration": 3600.25,
+    "width": 1920,
+    "height": 1080,
+    "fps": 60.0,
+    "sample_rate": 48000,
+    "channels": 2
+  }
+]
+```
+
+- `id`、`path`、`kind`は必須。`kind`は`video`または`audio`。
+- `path`はcontractを置く場所からのrelative pathを基本とし、外部絶対pathを使う場合は実行環境で解決可能である必要がある。
+- durationは秒。mediaのprobe値であり、timeline clipのsource範囲を超えてはならない。
+- source media自体の実体をJSONへ埋め込まない。
+
+### `sequence`
+
+```json
+{
+  "id": "sequence_main",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30.0,
+  "timebase": {"numerator": 1, "denominator": 1000},
+  "duration": 58.4
+}
+```
+
+- `width`、`height`、`fps`、`timebase`は必須の正数。
+- `duration`はsequence時間の秒数。track clipの終了時刻以上であること。
+- timeline timeはsequenceの開始を0秒とした秒数。内部でframe/tickへ量子化する場合も、JSON上の秒値を保持する。
+
+## 3. TrackとClip
+
+### `tracks`
+
+```json
+[
+  {
+    "id": "V1",
+    "kind": "video",
+    "name": "Video 1",
+    "enabled": true,
+    "locked": false,
+    "clips": []
+  },
+  {
+    "id": "A1",
+    "kind": "audio",
+    "name": "Audio 1",
+    "enabled": true,
+    "locked": false,
+    "clips": []
+  }
+]
+```
+
+- `id`はproject内で一意。
+- `kind`は`video`、`audio`、`caption`、`text`のいずれか。
+- `enabled`はtrackの有効状態、`locked`はUI編集ロック。render対象外にするclipの状態はclip自身の`enabled`で決める。
+- `muted`、`solo`などのeditor再生状態はv1では任意のtrack propertyとし、renderの必須意味にしない。
+
+### timeline/source time
+
+すべてのmedia clipは次の2つの時間軸を持つ。
+
+- `timeline`: sequence上の配置。`start`と`duration`を秒で持つ。
+- `source`: source media内の範囲。`start`と`duration`を秒で持つ。
+
+通常の速度1.0では、`timeline.duration == source.duration`。速度変更をv1で表現しない場合は1.0以外を拒否する。半開区間`[start, end)`として扱い、durationは正数とする。
+
+### video clips
+
+```json
+{
+  "id": "vclip_001",
+  "type": "video_clip",
+  "source_media_id": "media_main",
+  "timeline": {"start": 0.0, "duration": 12.5},
+  "source": {"start": 184.2, "duration": 12.5},
+  "transform": {
+    "x": 0.0,
+    "y": 0.0,
+    "scale_x": 1.0,
+    "scale_y": 1.0,
+    "rotation": 0.0,
+    "opacity": 1.0,
+    "anchor_x": 0.5,
+    "anchor_y": 0.5
+  },
+  "enabled": true
+}
+```
+
+必須は`id`、`type`、`source_media_id`、`timeline`、`source`、`transform`、`enabled`。`type`は`video_clip`。
+
+### audio clips
+
+```json
+{
+  "id": "aclip_001",
+  "type": "audio_clip",
+  "source_media_id": "media_main",
+  "timeline": {"start": 0.0, "duration": 12.5},
+  "source": {"start": 184.2, "duration": 12.5},
+  "volume": 1.0,
+  "enabled": true
+}
+```
+
+`volume`はlinear gainで、既定値1.0。0以上の有限値とする。mutedは`enabled=false`で表す。trackを維持したまま無効化できる。
+
+## 4. Captions
+
+字幕はtrackに置くclipを補助するトップレベル配列として定義する。v1では字幕の表示内容とタイミングをrender可能な形で固定する。
+
+```json
+[
+  {
+    "id": "caption_001",
+    "track_id": "C1",
+    "text": "表示する字幕",
+    "timeline": {"start": 1.2, "duration": 2.8},
+    "source": {"start": 184.2, "duration": 2.8},
+    "style": {
+      "template_id": "standard",
+      "font_name": "Noto Sans JP",
+      "font_size": 64,
+      "primary_color": "#FFFFFF",
+      "outline_color": "#000000",
+      "outline": 8,
+      "alignment": 2,
+      "position_x": null,
+      "position_y": null
+    },
+    "enabled": true
+  }
+]
+```
+
+- `id`、`track_id`、`text`、`timeline`、`enabled`は必須。
+- `source`は元transcriptや字幕v2との対応を保持するための任意情報。存在する場合はsource media範囲内であること。
+- `style`の意味はvideo_editorが所有する。未知のstyle keyはreaderが保持できる限り保持し、renderできない場合はdiagnosticを出す。
+- `enabled=false`のcaptionはrender対象外だが、編集projectから自動削除しない。
+
+## 5. 最小の完全例
+
+```json
+{
+  "schema_version": "edit_project.v1",
+  "project": {"id": "sample", "name": "sample clip"},
+  "source_media": [
+    {"id": "media_main", "path": "source.mp4", "kind": "video", "duration": 10.0, "width": 1920, "height": 1080, "fps": 30.0}
+  ],
+  "sequence": {"id": "sequence_main", "width": 1080, "height": 1920, "fps": 30.0, "timebase": {"numerator": 1, "denominator": 1000}, "duration": 4.0},
+  "tracks": [
+    {"id": "V1", "kind": "video", "name": "Video 1", "enabled": true, "locked": false, "clips": [
+      {"id": "v1", "type": "video_clip", "source_media_id": "media_main", "timeline": {"start": 0.0, "duration": 4.0}, "source": {"start": 2.0, "duration": 4.0}, "transform": {"x": 0, "y": 0, "scale_x": 1, "scale_y": 1, "rotation": 0, "opacity": 1, "anchor_x": 0.5, "anchor_y": 0.5}, "enabled": true}
+    ]},
+    {"id": "A1", "kind": "audio", "name": "Audio 1", "enabled": true, "locked": false, "clips": [
+      {"id": "a1", "type": "audio_clip", "source_media_id": "media_main", "timeline": {"start": 0.0, "duration": 4.0}, "source": {"start": 2.0, "duration": 4.0}, "volume": 1.0, "enabled": true}
+    ]},
+    {"id": "C1", "kind": "caption", "name": "Captions", "enabled": true, "locked": false, "clips": []}
+  ],
+  "captions": [],
+  "metadata": {"source_run_id": "optional", "generator": "clip_automation"}
+}
+```
+
+## 6. Validation invariants
+
+1. `schema_version`は`edit_project.v1`である。
+2. IDは各配列およびtrack内で一意である。
+3. すべての参照`source_media_id`と`track_id`が存在する。
+4. `timeline.start >= 0`、`timeline.duration > 0`、`source.start >= 0`、`source.duration > 0`。
+5. sourceの終了時刻はsource mediaのduration以下である。
+6. `sequence.duration`は有効clip/captionのtimeline終了時刻以上である。
+7. `enabled`は必ずboolean。無効化されたものもJSON上は保持する。
+8. `transform`の数値は有限値。`opacity`は0〜1、scaleは正数。
+9. `volume`は0以上の有限値。
+10. timebase、fps、sequence width/heightは正数。
+11. source時間とtimeline時間を、同じ値として省略しない。jumpcut/trimがあっても両方を保持する。
+12. 未知フィールドは、readerが安全に保存できる場合に限り保持し、意味を推測して変更しない。
+
+## 7. 既存資産からの生成規則
+
+- `transcript_words.json`の`source_start/source_end`と`timeline_start/timeline_end`は字幕対応の入力として読む。
+- `caption_project.v2.json`の`display_text`、word範囲、template/style、deletedをcaptionへ写像する。
+- `edit_regions.json`のkeep区間をvideo/audio clipのsource/timeline範囲へ変換する。変換不能なgap/overlapは黙って補正しない。
+- `edl.json`はsource→jumpcut timelineの基礎情報として使う。source時間を失わない。
+- 生成時に元ファイルを移動・削除・上書きしない。
+- 生成したcontractには、入力ファイルのhash、run ID、writer versionを`metadata`へ記録する。
+
+## 8. v1で定義しないもの
+
+速度変更、トランジション、エフェクトgraph、keyframe曲線、複雑なaudio routing、投稿metadataはv1の必須contractに含めない。必要になった場合は後方互換なoptional fieldまたは新しいschema versionとして提案し、暗黙に追加しない。
