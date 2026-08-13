@@ -71,6 +71,11 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _sha256_json(value: Any) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _load_json(path: Path, diagnostics: list[Diagnostic], artifact_name: str) -> Any:
     if not path.is_file():
         diagnostics.append(Diagnostic("error", "missing_input", f"Missing required artifact: {artifact_name}", artifact_name))
@@ -309,6 +314,11 @@ def build_edit_project_from_artifacts(
     source_media_path: str | Path | None = None,
     project_name: str | None = None,
     writer_version: str = WRITER_VERSION,
+    regions: list[dict[str, Any]] | None = None,
+    source_run_id: str | None = None,
+    project_id: str | None = None,
+    additional_input_hashes: dict[str, str] | None = None,
+    sequence_output: dict[str, Any] | None = None,
 ) -> EditProjectBuildResult:
     """Build an edit_project from a run without writing to that run."""
 
@@ -351,8 +361,9 @@ def build_edit_project_from_artifacts(
     assert source_path is not None
     assert probe is not None
     media_duration = float(probe["duration"])
+    regions_input = loaded["edit_regions.json"] if regions is None else regions
     try:
-        mappings = build_sequence_clip_mappings(loaded["edl.json"], loaded["edit_regions.json"], media_duration=media_duration)
+        mappings = build_sequence_clip_mappings(loaded["edl.json"], regions_input, media_duration=media_duration)
     except (EditProjectValidationError, TypeError, KeyError, ValueError) as error:
         diagnostics.append(Diagnostic("error", "invalid_time_mapping", str(error), "edl.json/edit_regions.json"))
         raise EditProjectBuildError("cannot build source/timeline mapping", diagnostics) from error
@@ -361,11 +372,20 @@ def build_edit_project_from_artifacts(
     for name, path in artifact_paths.items():
         input_hashes[name] = _sha256(path)
     input_hashes[f"source_media:{source_path.name}"] = _sha256(source_path)
+    if regions is not None:
+        input_hashes["derived:edit_regions.json"] = _sha256_json(regions)
+    for name, digest in (additional_input_hashes or {}).items():
+        if not isinstance(digest, str) or len(digest) != 64:
+            raise ValueError(f"additional input hash is invalid: {name}")
+        input_hashes[str(name)] = digest
 
     media_id = "media_main"
-    width = int(float(caption_project["output"]["width"]))
-    height = int(float(caption_project["output"]["height"]))
-    fps = float(caption_project["output"]["fps"])
+    output = dict(caption_project["output"])
+    if sequence_output is not None:
+        output.update(sequence_output)
+    width = int(float(output["width"]))
+    height = int(float(output["height"]))
+    fps = float(output["fps"])
     video_clips = [_video_clip(mapping, index, media_id) for index, mapping in enumerate(mappings, 1)]
     audio_clips = [_audio_clip(mapping, index, media_id) for index, mapping in enumerate(mappings, 1)]
     captions = _caption_entries(caption_project, words, mappings, media_id, diagnostics)
@@ -375,8 +395,8 @@ def build_edit_project_from_artifacts(
     project: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "project": {
-            "id": directory.name,
-            "name": project_name or directory.name,
+            "id": project_id or directory.name,
+            "name": project_name or project_id or directory.name,
         },
         "source_media": [
             {
@@ -402,7 +422,7 @@ def build_edit_project_from_artifacts(
         ],
         "captions": captions,
         "metadata": {
-            "source_run_id": directory.name,
+            "source_run_id": source_run_id or directory.name,
             "writer_version": writer_version,
             "schema_version": SCHEMA_VERSION,
             "input_hashes": dict(sorted(input_hashes.items())),

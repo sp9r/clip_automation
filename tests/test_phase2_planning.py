@@ -77,7 +77,7 @@ class Phase2PlanningTests(unittest.TestCase):
             _transcript(30.0, 3),
             input_hashes={"transcript": HASH},
             provider=DeterministicCandidateProvider(
-                selector=lambda chunk: [{"start": 1.0, "end": 10.0, "reason": "same"}]
+                selector=lambda chunk: [{"start": 16.0, "end": 19.0, "reason": "same"}]
             ),
             config=ChunkingConfig(max_duration=20.0, overlap_duration=5.0),
         )
