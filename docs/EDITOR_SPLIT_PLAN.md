@@ -48,7 +48,7 @@ clip_automation
 | Phase | 主な変更 | 受入条件 | rollback |
 |---|---|---|---|
 | 0 | 監査、branch、設計、contract、AGENTS | 既存test/buildがbaseline同等、既存run不変 | 新規文書commitだけをrevert |
-| 1 | `edit_project/v1` validator/writer/fixture | 評価copyから決定的JSONを生成し、旧ファイルhash不変 | adapterを使わず現行pipelineへ戻す |
+| 1 | `edit_project/v1` validator/writer/fixture | 評価copyから決定的JSONを生成し、旧ファイルhash不変。14件のPhase 1テスト、全体unittest、frontend buildがPASS | adapterを使わず現行pipelineへ戻す |
 | 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能 | 旧highlight/regions経路を読む |
 | 3 | video_editor standalone loader/CLI/最小UI | clip_automationなしでopen/preview/headless render | legacy editorを利用 |
 | 4 | 手動編集、undo、render parity | 実動画で旧editorの主要シナリオを再現 | 新editor出力を採用せず旧editorへ戻す |
@@ -65,6 +65,8 @@ clip_automation
 6. source時刻を失わないよう、jumpcut後のtimeline timeと元動画のsource timeを両方保持する。
 7. fixture、schema validation、JSON round-trip、既存ファイルhash回帰を追加する。
 
+Phase 1では上記を実装済みである。`edit_project.py`のmappingは、source time→jumpcut timeline→sequence timeを明示的に扱う。EDL境界をまたぐkeepは複数clipへ分割し、video/audioに同じmappingを適用する。字幕はword境界だけで切り、手動修正文字列を推測分割しない。生成は`EditProjectBuildResult`とdiagnosticsを返し、error/unsupportedが残る場合はcontractを公開しない。
+
 このPhaseでは、現行`editor_api.py`のexportをadapterへつなぎ替えない。新しいwriterの出力が実動画で検証されるまで、旧経路を変更しない。
 
 ## 5. 安全策
@@ -73,6 +75,7 @@ clip_automation
 - 入力ファイルのSHA-256、ffprobe情報、contract schema version、writer versionをmanifestへ記録する。
 - contractはtemporary file→fsync→atomic replaceで公開する。
 - 未対応の編集表現は黙って捨てず、diagnosticsへ記録して生成を失敗させるか明示的fallbackにする。
+- Phase 1のdiagnostic severityは`warning`、`unsupported`、`error`の3種類とし、手動修正字幕の安全でない分割は`unsupported`として停止する。
 - 旧caption projectを`edit_project`へ移動・renameしない。両方を一定期間保持する。
 - render結果は`.partial`で生成し、ffprobe検証後だけ正式名へ昇格する。
 - 投稿処理はrender検証後だけ開始する。render失敗を投稿成功として扱わない。
@@ -88,4 +91,3 @@ clip_automation
 - 旧editorをfallbackとして残したまま、同等の作業を新editorで再現できる。
 - `clip_automation`から`video_editor`への呼び出しがcontractと公開CLI/APIだけになっている。
 - 既存`caption_project.v2.json`と`transcript_words.json`を破壊していない。
-

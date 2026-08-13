@@ -54,6 +54,19 @@ clip_automation --write/validate--> edit_project.json --read/edit/render--> vide
 
 `id`と`name`は必須。日時はISO 8601文字列。`generator`は任意だが、writerと入力runの識別に使う。
 
+### `metadata`（writer監査情報）
+
+`metadata`はv1 writerが生成する監査情報であり、次を必須とする。
+
+- `source_run_id`: 入力runを識別する非空文字列。
+- `writer_version`: writer実装を識別する非空文字列。
+- `schema_version`: トップレベルと同じ`edit_project.v1`。
+- `input_hashes`: 入力artifact名をkey、SHA-256 hex digestをvalueとする非空object。Phase 1ではcaption project、transcript words、EDL、edit regions、source mediaを記録する。
+- `source_media_probe`: source mediaの`duration`、`width`、`height`、`fps`を含むobject。各値は有限の正数とする。
+- `diagnostics`: writerが生成したwarning/unsupported/errorの配列。errorまたはunsupportedが残るprojectは公開しない。
+
+日時や実行時刻は決定性を損なうため、v1 writerは自動挿入しない。必要な日時は呼び出し側がproject metadataの任意fieldとして明示的に与える。
+
 ### `source_media`
 
 source video/audioを参照する配列。
@@ -207,6 +220,7 @@ source video/audioを参照する配列。
 
 - `id`、`track_id`、`text`、`timeline`、`enabled`は必須。
 - `source`は元transcriptや字幕v2との対応を保持するための任意情報。存在する場合はsource media範囲内であること。
+- Phase 1 writerは`source_caption_id`、`source_word_ids`、`source_text`をcaptionの対応情報として保持する。`source`を保持できない不連続区間では、sequence時間を正本とし、diagnosticで理由を残す。
 - `style`の意味はvideo_editorが所有する。未知のstyle keyはreaderが保持できる限り保持し、renderできない場合はdiagnosticを出す。
 - `enabled=false`のcaptionはrender対象外だが、編集projectから自動削除しない。
 
@@ -230,7 +244,14 @@ source video/audioを参照する配列。
     {"id": "C1", "kind": "caption", "name": "Captions", "enabled": true, "locked": false, "clips": []}
   ],
   "captions": [],
-  "metadata": {"source_run_id": "optional", "generator": "clip_automation"}
+  "metadata": {
+    "source_run_id": "sample-run",
+    "writer_version": "clip_automation.edit_project_v1/1",
+    "schema_version": "edit_project.v1",
+    "input_hashes": {"source.mp4": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+    "source_media_probe": {"duration": 10.0, "width": 1920, "height": 1080, "fps": 30.0},
+    "diagnostics": []
+  }
 }
 ```
 

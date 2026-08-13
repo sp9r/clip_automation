@@ -47,7 +47,7 @@ flowchart LR
 | `editor_frontend/` | React UI、字幕timeline、inspector、export導線 | legacy editor UI | 旧editorとして保持。新editorは別project |
 | `caption_project.v2.json` | 字幕区間・表示文字・style・revision | 字幕専用正本 | 汎用`edit_project`に拡張しない |
 | `transcript_words.json` | Whisper wordの不変source/timeline時刻 | transcript専用正本 | 維持 |
-| `edit_project.json` | 現在は未存在 | `clip_automation`が発行する正式契約 | Phase 1以降で追加 |
+| `edit_project.json` | Phase 1でwriter/validatorを追加 | `clip_automation`が発行する正式契約。readerは`video_editor` | 実runへ接続せず、fixture/evaluation copyで検証 |
 
 ## 3. 責務境界
 
@@ -117,6 +117,25 @@ flowchart TD
 
 既存runでは、既存ファイルを置換せず、同じrunまたは評価copyに変換成果物を追加する。実runへの書き込みが必要になった場合も、hash、atomic write、resume/retry方針をPhaseの受入条件に含める。
 
+### Phase 1で確定した変換境界
+
+Phase 1では、既存の解析成果物を読み取り専用で`edit_project.v1`へ変換する層を追加した。
+
+- `edit_project.py`はeditor API、frontend、FFmpeg、run directoryへ依存しない純粋なmodel/validator/mapping層である。
+- `edit_project_adapter.py`は`caption_project.v2.json`、`transcript_words.json`、`edl.json`、`edit_regions.json`、source media probeからprojectを生成する。入力runへ書き込まない。
+- `edit_project_io.py`はvalidator通過後に一時ファイルをfsyncし、atomic replaceでJSONを公開する。JSON出力はsort keyと固定小数桁で決定的にする。
+- `tests/fixtures/edit_project_v1/`は評価用copyに使う最小入力であり、`data/runs`の実データではない。
+
+時間は次の3軸を混同しない。
+
+1. source time: 元動画の`edl.json`区間。
+2. jumpcut timeline time: EDL区間を詰めた解析上の時間。`edit_regions.json`とword/captionのtimelineが参照する。
+3. sequence time: keep区間だけをさらに詰めた最終編集時間。
+
+EDL境界をまたぐkeep区間はsource clipを分割し、同一mapping列からvideo/audioを生成する。captionはword単位でkeep/deleteを判定し、wordの途中を比例推定しない。安全に分割できないmanually corrected字幕は`unsupported` diagnosticで生成を停止する。
+
+生成時の最低限の監査情報は、source run ID、writer/schema version、入力artifactとsource mediaのSHA-256、source media probe、diagnosticsである。
+
 ## 5. 現状監査で判明した問題
 
 1. 現行pipelineのstage順は`render`が`highlight`より先で、解析→候補→編集計画→編集という最終目標の順序と異なる。
@@ -134,7 +153,7 @@ flowchart TD
 
 ## 6. 移行順序
 
-### Phase 0: 保全と契約準備（今回）
+### Phase 0: 保全と契約準備（完了）
 
 - 現状コード、docs、tests、Git状態を監査する。
 - `AGENTS.md`、本書、split plan、`edit_project_v1`を追加する。
@@ -143,13 +162,15 @@ flowchart TD
 
 完了条件: baselineの標準unittest 77件PASS、frontend build PASS、変更対象を限定したcommit、remote有無を記録。
 
-### Phase 1: edit_project/v1のwriterとfixture
+### Phase 1: edit_project/v1のwriterとfixture（完了）
 
 - `clip_automation`側に、字幕v2・transcript・regions・source metadataから`edit_project/v1`を生成する純粋なadapterを追加する。
 - schema validator、JSON fixture、source/timeline time invariant、round-trip testを追加する。
 - `video_editor`側の実装はまだ本リポジトリへ移植しない。
+- 受入済み: EDL横断分割、keep/delete、source/sequence対応、video/audio一致、caption境界、round-trip、決定性、入力hash不変、NaN/Infinity・欠損参照・重複ID検証。
+- 受入済み: Python unittest 91件とfrontend build。adapterのテストは実runではなく一時fixture copyだけを使用する。
 
-完了条件: 実runを変更せず、評価copyとfixtureから同じ入力で決定的なcontractを生成できる。
+完了条件: 実runを変更せず、評価copyとfixtureから同じ入力で決定的なcontractを生成できる。Phase 1の実装と検証は完了した。
 
 ### Phase 2: clip_automationの計画生成を独立化
 
@@ -200,4 +221,3 @@ flowchart TD
 - 実runを直接変更する受入は、元runのhashと評価copyを先に固定する。
 - commit前に`git diff --cached --name-only`で対象ファイルだけを確認する。
 - remoteが存在する場合は正常なcommitをpushする。remoteが存在しない場合は、push不能を報告し、勝手にremote URLを推測・追加しない。
-
