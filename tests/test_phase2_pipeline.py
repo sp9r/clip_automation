@@ -8,8 +8,8 @@ from pathlib import Path
 from edit_project_io import load_edit_project
 from planning_core import ChunkingConfig, DecisionSettings
 from planning_manifest import load_manifest
-from planning_pipeline import run_planning
-from planning_providers import DeterministicCandidateProvider, DeterministicEvaluationProvider
+from planning_pipeline import PlanningRunError, run_planning
+from planning_providers import DeterministicCandidateProvider, DeterministicEvaluationProvider, FailingCandidateProvider
 
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "edit_project_v1"
@@ -95,6 +95,21 @@ class Phase2PipelineTests(unittest.TestCase):
         self.assertTrue(all(item["artifact_sha256"] for item in manifest["stages"].values()))
         self.assertEqual(manifest["stages"]["contract_generation"]["schema_version"], "edit_project.v1")
         self.assertEqual(result.manifest, manifest)
+
+    def test_provider_failure_is_recorded_and_not_completed(self):
+        with self.assertRaises(PlanningRunError):
+            run_planning(
+                self.run,
+                planning_dir=self.planning,
+                source_media_probe=self.probe,
+                candidate_provider=FailingCandidateProvider(),
+                evaluator_provider=DeterministicEvaluationProvider(),
+                chunking=ChunkingConfig(max_duration=10.0, overlap_duration=0.0),
+            )
+        manifest = load_manifest(self.planning / "job_manifest.json")
+        self.assertEqual(manifest["stages"]["candidate_generation"]["state"], "failed")
+        self.assertEqual(manifest["stages"]["candidate_evaluation"]["state"], "failed")
+        self.assertNotEqual(manifest["stages"]["candidate_generation"]["state"], "completed")
 
 
 if __name__ == "__main__":

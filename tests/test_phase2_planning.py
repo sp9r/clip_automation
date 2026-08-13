@@ -52,6 +52,12 @@ def _candidate_artifact(items):
 
 
 class Phase2PlanningTests(unittest.TestCase):
+    def test_single_oversized_record_is_split_without_dropping_text(self):
+        text = "x" * 55
+        chunks = chunk_transcript([{"start": 0.0, "end": 5.0, "text": text}], ChunkingConfig(max_chars=20, max_duration=10.0, overlap_duration=0.0))
+        self.assertTrue(all(len(chunk["text"]) <= 20 for chunk in chunks))
+        self.assertEqual("".join(chunk["text"] for chunk in chunks), text)
+
     def test_short_transcript_uses_one_chunk_and_generates_candidate(self):
         artifact = generate_candidates(
             _transcript(10.0, 2),
@@ -115,6 +121,27 @@ class Phase2PlanningTests(unittest.TestCase):
         )
         self.assertEqual(evaluations["status"], "failed")
         self.assertTrue(any(item["code"] == "evaluation_failed" for item in evaluations["diagnostics"]))
+
+    def test_evaluation_candidate_id_mismatch_is_rejected(self):
+        class WrongIdEvaluator:
+            name = "wrong-id"
+            version = "1"
+
+            def evaluate(self, candidate, context):
+                return {"candidate_id": "other", "scores": {axis: 80 for axis in ("hook", "standalone", "interest", "coherence", "novelty", "confidence")}}
+
+        candidates = _candidate_artifact([{"start": 0.0, "end": 10.0, "reason": "good"}])
+        evaluations = evaluate_candidates(candidates, input_hashes={"candidates": artifact_hash(candidates)}, evaluator=WrongIdEvaluator())
+        self.assertEqual(evaluations["status"], "failed")
+        self.assertEqual(evaluations["evaluations"], [])
+
+    def test_fallback_status_propagates_to_decision_and_plan(self):
+        candidates = generate_candidates(_transcript(10.0, 2), input_hashes={"transcript": HASH}, provider=FallbackCandidateProvider())
+        evaluations = evaluate_candidates(candidates, input_hashes={"candidates": artifact_hash(candidates)}, evaluator=DeterministicEvaluationProvider())
+        decision = decide_clips(candidates, evaluations, input_hashes={"evaluations": artifact_hash(evaluations)}, settings=DecisionSettings(min_duration=0.1))
+        plans = plan_clips(candidates, decision, input_hashes={"decision": artifact_hash(decision)}, target_output={"width": 1, "height": 1, "fps": 1})
+        self.assertEqual(decision["status"], "fallback")
+        self.assertEqual(plans[0]["status"], "fallback")
 
     def test_decision_is_deterministic_and_suppresses_overlap(self):
         candidates = _candidate_artifact([
