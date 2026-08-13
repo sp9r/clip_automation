@@ -441,6 +441,30 @@ def validate_edit_project(project: dict) -> list[str]:
             if "style" in caption and not isinstance(caption["style"], dict):
                 issues.append(f"{label}.style must be an object")
 
+    metadata = project.get("metadata")
+    if not isinstance(metadata, dict):
+        issues.append("metadata must be an object")
+    else:
+        for field in ("source_run_id", "writer_version"):
+            if not isinstance(metadata.get(field), str) or not metadata[field].strip():
+                issues.append(f"metadata.{field} must be a non-empty string")
+        if metadata.get("schema_version") != SCHEMA_VERSION:
+            issues.append(f"metadata.schema_version must be {SCHEMA_VERSION}")
+        input_hashes = metadata.get("input_hashes")
+        if not isinstance(input_hashes, dict) or not input_hashes:
+            issues.append("metadata.input_hashes must be a non-empty object")
+        elif any(not isinstance(value, str) or len(value) != 64 for value in input_hashes.values()):
+            issues.append("metadata.input_hashes values must be SHA-256 hex strings")
+        probe = metadata.get("source_media_probe")
+        if not isinstance(probe, dict):
+            issues.append("metadata.source_media_probe must be an object")
+        else:
+            for field in ("duration", "width", "height", "fps"):
+                try:
+                    _finite_number(probe[field], f"metadata.source_media_probe.{field}", minimum=TIME_EPSILON)
+                except (KeyError, EditProjectValidationError):
+                    issues.append(f"metadata.source_media_probe.{field} must be a positive finite number")
+
     if sequence_duration is not None:
         if max_timeline_end > sequence_duration + TIME_EPSILON:
             issues.append("sequence.duration is shorter than a timeline item")

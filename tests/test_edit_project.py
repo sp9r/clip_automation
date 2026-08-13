@@ -44,7 +44,13 @@ def _project(*, clips, captions=None, duration=None, source_duration=30.0):
             {"id": "C1", "kind": "caption", "name": "Captions", "enabled": True, "locked": False, "clips": []},
         ],
         "captions": captions or [],
-        "metadata": {"source_run_id": "fixture_run", "writer_version": "test"},
+        "metadata": {
+            "source_run_id": "fixture_run",
+            "writer_version": "test",
+            "schema_version": "edit_project.v1",
+            "input_hashes": {"fixture": "0" * 64},
+            "source_media_probe": {"duration": source_duration, "width": 1920, "height": 1080, "fps": 30.0},
+        },
     }
 
 
