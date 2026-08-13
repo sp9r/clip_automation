@@ -187,13 +187,23 @@ def run_planning(
         manifest,
         "clip_planning",
         state=planning_state,
-        artifact_path=plan_paths[0] if plan_paths else decision_path,
+        artifacts=[
+            {
+                "clip_id": plan["clip_id"],
+                "path": str(plan_path),
+                "schema_version": plan["schema_version"],
+                "state": plan["status"] if plan["status"] in {"fallback", "degraded"} else "completed",
+            }
+            for plan, plan_path in zip(plans, plan_paths)
+        ],
         schema_version="clip_plan.v1",
     )
     write_manifest(manifest_path, manifest)
 
     edit_projects: list[dict[str, Any]] = []
+    contract_entries: list[dict[str, Any]] = []
     for plan in plans:
+        edit_project_path = output_dir / "clips" / plan["clip_id"] / "edit_project.json"
         try:
             result = build_edit_project_from_artifacts(
                 source_dir,
@@ -204,15 +214,40 @@ def run_planning(
                 project_name=f"{source_dir.name} {plan['clip_id']}",
                 additional_input_hashes={"planning:clip_plan.v1": artifact_hash(plan)},
                 sequence_output=plan["target_output"],
+                contract_path=edit_project_path,
             )
-            edit_project_path = output_dir / "clips" / plan["clip_id"] / "edit_project.json"
             write_edit_project(edit_project_path, result.project)
             edit_projects.append(result.project)
+            contract_entries.append(
+                {
+                    "clip_id": plan["clip_id"],
+                    "path": str(edit_project_path),
+                    "schema_version": "edit_project.v1",
+                    "state": "completed",
+                }
+            )
+            record_stage(
+                manifest,
+                "contract_generation",
+                state="completed",
+                artifacts=contract_entries,
+                schema_version="edit_project.v1",
+            )
+            write_manifest(manifest_path, manifest)
         except (EditProjectBuildError, ValueError) as error:
+            contract_entries.append(
+                {
+                    "clip_id": plan["clip_id"],
+                    "path": str(edit_project_path),
+                    "schema_version": "edit_project.v1",
+                    "state": "failed",
+                }
+            )
             record_stage(
                 manifest,
                 "contract_generation",
                 state="failed",
+                artifacts=contract_entries,
                 schema_version="edit_project.v1",
                 error={"type": type(error).__name__, "message": str(error)},
             )
@@ -223,7 +258,7 @@ def run_planning(
         manifest,
         "contract_generation",
         state=contract_state,
-        artifact_path=(output_dir / "clips" / plans[0]["clip_id"] / "edit_project.json") if plans else decision_path,
+        artifacts=contract_entries,
         schema_version="edit_project.v1",
     )
     write_manifest(manifest_path, manifest)
