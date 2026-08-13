@@ -183,16 +183,15 @@ def chunk_transcript(transcript: list[dict], config: ChunkingConfig = ChunkingCo
                 size += len(record["text"])
             selected = limited
             text = "".join(record["text"] for record in selected)
-        chunk_id = _stable_id("chunk", {"index": len(chunks), "start": round(start, 6), "end": round(end, 6)})
-        chunks.append(
-            {
-                "chunk_id": chunk_id,
-                "timeline": {"start": round(start, 6), "end": round(end, 6)},
-                "text": text,
-                "record_count": len(selected),
-                "provenance": {"source": "transcript", "record_indexes": [records.index(record) for record in selected]},
-            }
-        )
+        base_chunk = {
+            "timeline": {"start": round(start, 6), "end": round(end, 6)},
+            "record_count": len(selected),
+            "provenance": {"source": "transcript", "record_indexes": [records.index(record) for record in selected]},
+        }
+        text_parts = [text[index:index + config.max_chars] for index in range(0, len(text), config.max_chars)] or [""]
+        for part_index, text_part in enumerate(text_parts):
+            chunk_id = _stable_id("chunk", {"index": len(chunks), "part": part_index, **base_chunk["timeline"]})
+            chunks.append({"chunk_id": chunk_id, **base_chunk, "text": text_part})
         if end >= duration - 1e-9:
             break
         next_start = max(start + 1e-6, end - config.overlap_duration)
@@ -274,7 +273,10 @@ def generate_candidates(
             diagnostics.append({"severity": "error", "code": "candidate_provider_failed", "message": str(error), "chunk_id": chunk["chunk_id"]})
             break
     if getattr(provider, "status", "normal") == "fallback":
-        status = "fallback"
+        if status != "failed":
+            status = "fallback"
+    if status == "failed":
+        candidates = []
     if not candidates and status == "normal":
         diagnostics.append({"severity": "warning", "code": "no_candidates", "message": "provider returned no candidates"})
     candidates = _deduplicate_candidates(candidates)
@@ -320,7 +322,7 @@ def evaluate_candidates(
             raw = evaluator.evaluate(dict(candidate), context)
             if not isinstance(raw, dict):
                 raise ValueError("evaluation provider must return an object")
-            candidate_id = raw.get("candidate_id", candidate["candidate_id"])
+            candidate_id = raw["candidate_id"]
             if candidate_id != candidate["candidate_id"] or candidate_id not in by_id:
                 raise ValueError("evaluation candidate_id does not match input candidate")
             scores = raw.get("scores")
@@ -344,7 +346,10 @@ def evaluate_candidates(
             diagnostics.append({"severity": "error", "code": "evaluation_failed", "message": str(error), "candidate_id": candidate["candidate_id"]})
             break
     if getattr(evaluator, "status", "normal") == "fallback":
-        status = "fallback"
+        if status != "failed":
+            status = "fallback"
+    if status == "failed":
+        evaluations = []
     artifact = {
         "schema_version": ARTIFACT_SCHEMAS["evaluations"],
         "generator": {"name": "clip_automation.planning.candidate_evaluation", "version": "1"},
@@ -427,11 +432,13 @@ def decide_clips(
         decision_status = "no_candidates_above_threshold" if all(value in {"below_minimum_score", "missing_evaluation"} for value in rejected.values()) else "no_candidates_after_constraints"
     else:
         decision_status = "selected"
+    upstream_statuses = {candidates_artifact.get("status"), evaluations_artifact.get("status")}
+    decision_artifact_status = "fallback" if "fallback" in upstream_statuses else ("degraded" if "degraded" in upstream_statuses else "normal")
     artifact = {
         "schema_version": ARTIFACT_SCHEMAS["decision"],
         "generator": {"name": "clip_automation.planning.clip_decision", "version": "1"},
         "input_hashes": dict(sorted(input_hashes.items())),
-        "status": "normal",
+        "status": decision_artifact_status,
         "diagnostics": [],
         "decision_status": decision_status,
         "selected_candidate_ids": selected_ids,
@@ -456,6 +463,7 @@ def plan_clips(
     candidates = {item["candidate_id"]: item for item in candidates_artifact["candidates"]}
     duration = float(candidates_artifact["timeline_duration"])
     plans: list[dict[str, Any]] = []
+    plan_status = decision_artifact.get("status", "normal")
     for index, candidate_id in enumerate(decision_artifact["ordering"], 1):
         candidate = candidates[candidate_id]
         start = float(candidate["timeline"]["start"])
@@ -470,7 +478,7 @@ def plan_clips(
             "schema_version": ARTIFACT_SCHEMAS["plan"],
             "generator": {"name": "clip_automation.planning.clip_planning", "version": "1"},
             "input_hashes": dict(sorted(input_hashes.items())),
-            "status": "normal",
+            "status": plan_status,
             "diagnostics": [],
             "clip_id": f"clip_{index:06d}",
             "candidate_id": candidate_id,

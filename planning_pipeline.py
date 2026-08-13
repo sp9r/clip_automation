@@ -161,7 +161,13 @@ def run_planning(
     )
     decision_path = output_dir / "clip_decision.v1.json"
     write_artifact(decision_path, "decision", decision)
-    record_stage(manifest, "clip_decision", state="completed", artifact_path=decision_path, schema_version=decision["schema_version"])
+    record_stage(
+        manifest,
+        "clip_decision",
+        state=decision["status"] if decision["status"] in {"fallback", "degraded"} else "completed",
+        artifact_path=decision_path,
+        schema_version=decision["schema_version"],
+    )
     write_manifest(manifest_path, manifest)
 
     plans = plan_clips(
@@ -176,10 +182,11 @@ def run_planning(
         plan_path = output_dir / "clips" / plan["clip_id"] / "clip_plan.v1.json"
         write_artifact(plan_path, "plan", plan)
         plan_paths.append(plan_path)
+    planning_state = plans[0]["status"] if plans and plans[0]["status"] in {"fallback", "degraded"} else "completed"
     record_stage(
         manifest,
         "clip_planning",
-        state="completed",
+        state=planning_state,
         artifact_path=plan_paths[0] if plan_paths else decision_path,
         schema_version="clip_plan.v1",
     )
@@ -211,10 +218,11 @@ def run_planning(
             )
             write_manifest(manifest_path, manifest)
             raise PlanningRunError("edit_project generation failed", manifest) from error
+    contract_state = plans[0]["status"] if plans and plans[0]["status"] in {"fallback", "degraded"} else "completed"
     record_stage(
         manifest,
         "contract_generation",
-        state="completed",
+        state=contract_state,
         artifact_path=(output_dir / "clips" / plans[0]["clip_id"] / "edit_project.json") if plans else decision_path,
         schema_version="edit_project.v1",
     )

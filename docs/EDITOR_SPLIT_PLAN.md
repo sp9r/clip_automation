@@ -49,7 +49,7 @@ clip_automation
 |---|---|---|---|
 | 0 | 監査、branch、設計、contract、AGENTS | 既存test/buildがbaseline同等、既存run不変 | 新規文書commitだけをrevert |
 | 1 | `edit_project/v1` validator/writer/fixture | 評価copyから決定的JSONを生成し、旧ファイルhash不変。14件のPhase 1テスト、全体unittest、frontend buildがPASS | adapterを使わず現行pipelineへ戻す |
-| 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能 | 旧highlight/regions経路を読む |
+| 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能。N候補→N独立project、manifest/hash追跡、Phase 1 mapping再利用 | 旧highlight/regions経路を読む |
 | 3 | video_editor standalone loader/CLI/最小UI | clip_automationなしでopen/preview/headless render | legacy editorを利用 |
 | 4 | 手動編集、undo、render parity | 実動画で旧editorの主要シナリオを再現 | 新editor出力を採用せず旧editorへ戻す |
 | 5 | jobからheadless render・投稿まで接続 | URL入力から投稿まで一方向追跡 | contractを保存してrenderのみ再試行 |
@@ -66,6 +66,16 @@ clip_automation
 7. fixture、schema validation、JSON round-trip、既存ファイルhash回帰を追加する。
 
 Phase 1では上記を実装済みである。`edit_project.py`のmappingは、source time→jumpcut timeline→sequence timeを明示的に扱う。EDL境界をまたぐkeepは複数clipへ分割し、video/audioに同じmappingを適用する。字幕はword境界だけで切り、手動修正文字列を推測分割しない。生成は`EditProjectBuildResult`とdiagnosticsを返し、error/unsupportedが残る場合はcontractを公開しない。
+
+### Phase 2実装状態
+
+- `planning_artifacts.py`: 4つのversion付きartifactのvalidatorとatomic JSON IO。
+- `planning_core.py`: 全timeline coverage chunking、overlap、deduplication、明示weight score、deterministic decision、per-clip region生成。
+- `planning_providers.py`: deterministic fixture、fallback、failure、Ollama adapter。Ollamaはcoreへ直接依存しない。
+- `planning_pipeline.py`: explicit planning directoryへartifactと`clips/<clip_id>/`を出力し、Phase 1 writerから独立`edit_project.v1`を生成。
+- `planning_manifest.py`: 5 stageのstate/schema/path/SHA-256/input fingerprint/provider/errorを追跡。
+
+旧`pipeline.py`のrender→highlight順はPhase 2で変更していない。実runのresume互換を壊さずに新planning pathを先に受入し、stage order変更は後続phaseの判断対象とする。
 
 このPhaseでは、現行`editor_api.py`のexportをadapterへつなぎ替えない。新しいwriterの出力が実動画で検証されるまで、旧経路を変更しない。
 
