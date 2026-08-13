@@ -41,7 +41,7 @@ flowchart LR
 | `planning_artifacts.py` / `planning_core.py` | Phase 2 artifact validator、chunk、候補、評価、decision、plan | `clip_automation` planning core | 新規追加 |
 | `planning_providers.py` | deterministic/fallback/Ollama provider境界 | `clip_automation` provider adapter | 新規追加。coreから分離 |
 | `planning_pipeline.py` / `planning_manifest.py` | Phase 2の独立orchestrationとmanifest | `clip_automation` planning job | 新規追加。旧job/pipelineとは別経路 |
-| `edit_regions.json` | keep/delete領域 | `clip_automation`の区間決定中間成果物 | 正本とedit_projectへの変換を明記 |
+| `edit_regions.json` | keep/delete領域 | `clip_automation`のlegacy/互換中間成果物 | Phase 2正式経路では`clip_plan.v1`内のregionsがper-clip正本。regions未指定のPhase 1互換builderだけが読む |
 | `job_manager.py` / `job_control.py` | run、段階進捗、停止・再開 | `clip_automation` orchestration | 維持。editor jobとは分離 |
 | `clip.py` | EDL＋字幕をFFmpegで動画化 | 暫定legacy render / 変換検証 | 新editor置換までfallbackとして残す |
 | `renderer_html.py` / `preview.py` | 字幕画像・Gradio preview | legacy renderer / 字幕互換 | 今回削除しない |
@@ -116,12 +116,13 @@ flowchart TD
 | `transcript_words.json` | 不変word IDとsource/timeline時刻 | `clip_automation` | 字幕専用正本。直接汎用化しない |
 | `caption_project.v2.json` | 字幕の範囲、表示文字、style、revision | `clip_automation` / legacy caption editor | 字幕モデルとして保持 |
 | `highlights.json` / `highlight.json` | AI候補と互換単一候補 | `clip_automation` | 候補評価の入力・監査記録 |
-| `edit_regions.json` | keep/deleteの決定区間 | `clip_automation` | `edit_project`のclip生成前の中間成果物 |
+| `edit_regions.json` | keep/deleteの決定区間 | `clip_automation` | Phase 1互換経路の中間成果物。Phase 2 per-clipの正本は`clip_plan.v1`内のregions |
 | `edit_project.json` | sequenceと編集clipの確定計画 | 境界契約。writerは`clip_automation`、readerは`video_editor` | v1が正式なEditor入力 |
 | `highlight_candidates.v1.json` | 全timelineから抽出した候補 | `clip_automation` planning | Phase 2候補抽出の正本 |
 | `highlight_evaluations.v1.json` | 候補ごとの再評価・score | `clip_automation` planning | Phase 2評価の正本 |
 | `clip_decision.v1.json` | 採用・不採用と理由 | `clip_automation` planning | Phase 2採否決定の正本 |
 | `clip_plan.v1.json` | 1候補=1出力のkeep/deleteと出力設定 | `clip_automation` planning | `edit_project.v1`の上位計画 |
+| `job_manifest.json` (`planning_manifest.v1`) | stage状態と生成artifactの監査 | `clip_automation` planning job | 単一artifact stageはlegacy fieldsを維持し、`clip_planning`/`contract_generation`は全clipの配列を正本とする |
 | render output/report | rendered mediaと検証結果 | `video_editor` | `clip_automation`がjob結果として参照 |
 | 投稿metadata/status | 投稿先別状態 | `clip_automation` | editorの責務外 |
 
@@ -132,7 +133,7 @@ flowchart TD
 Phase 1では、既存の解析成果物を読み取り専用で`edit_project.v1`へ変換する層を追加した。
 
 - `edit_project.py`はeditor API、frontend、FFmpeg、run directoryへ依存しない純粋なmodel/validator/mapping層である。
-- `edit_project_adapter.py`は`caption_project.v2.json`、`transcript_words.json`、`edl.json`、`edit_regions.json`、source media probeからprojectを生成する。入力runへ書き込まない。
+- `edit_project_adapter.py`は`caption_project.v2.json`、`transcript_words.json`、`edl.json`、regions（Phase 2は`clip_plan.v1`由来、Phase 1互換では`edit_regions.json`）、source media probeからprojectを生成する。入力runへ書き込まない。
 - `edit_project_io.py`はvalidator通過後に一時ファイルをfsyncし、atomic replaceでJSONを公開する。JSON出力はsort keyと固定小数桁で決定的にする。
 - `tests/fixtures/edit_project_v1/`は評価用copyに使う最小入力であり、`data/runs`の実データではない。
 
@@ -158,6 +159,10 @@ clean_transcript / analysis
 ```
 
 各candidateは原則1本の独立出力へ対応する。複数candidateをglobal `edit_regions.json`へ連結して1本のsequenceにする経路は新しい正本ではない。旧`highlight.py`、旧pipelineのrender後highlight、旧manifestは互換fallbackとして保持し、新経路は`planning_pipeline.run_planning`へ明示的なplanning output directoryを渡して実行する。
+
+`source_media[].path`は`edit_project.json`のparent directoryをresolution baseとする。planning pipelineは各clipのcontract pathをbuilderへ明示し、relative pathを`/`区切りで生成する。per-clip planningでは`plan["regions"]`を直接adapterへ渡し、legacy `run_dir/edit_regions.json`は読み込まない。`regions=None`のPhase 1互換呼び出しだけがlegacy fileを入力にする。
+
+`planning_manifest.v1`のsingle-artifact stageは`artifact_path`/`artifact_sha256`を互換fieldとして残す。`clip_planning`と`contract_generation`は`artifacts[]`へ全clipの`clip_id`、path、SHA-256、schema version、stateを記録し、部分失敗時も成功clipと失敗clipを同じmanifestから追跡できる。
 
 Phase 2では旧pipelineのstage順を変更していない。旧runのresume互換と実run非破壊を優先し、旧job managerへの自動接続はmanifest schema移行とstage受入条件を別途確認してから行う。
 
@@ -201,12 +206,21 @@ Phase 2では旧pipelineのstage順を変更していない。旧runのresume互
 
 - highlight候補、AI評価、keep/delete、編集計画を別stageと成果物へ分割する。
 - `job_manifest`が候補、計画、contractのhashとschema versionを追跡する。
-- 既存`caption_project.v2.json`、`transcript_words.json`、`edit_regions.json`は入力として読むだけにする。
+- 既存`caption_project.v2.json`、`transcript_words.json`、legacy `edit_regions.json`は入力として読むだけにする。正式なper-clip regionsは`clip_plan.v1`から渡す。
 - `planning/`配下へcandidate/evaluation/decision、`clips/<clip_id>/clip_plan.v1.json`、`edit_project.json`、planning manifestを生成する。
 - Phase 1 adapterはper-clip regionsとsequence outputを受け取れるよう拡張し、mappingは再実装しない。
 - 受入済み: Phase 2専用17件、全体unittest 108件、frontend build。fixture/evaluation copyのみを使い、実runを変更しない。
 
 完了条件: 編集UI・FFmpegへ依存せず、動画1本から検証済み`edit_project/v1`を生成できる。実装・fixture・manifest・テストは完了した。
+
+### Phase 2.5: contract/planning境界の整合性修正（今回）
+
+- source media pathのresolution baseを`edit_project.json` parent directoryへ固定し、contract pathをbuilder APIへ明示する。portableでない相対pathはdiagnostic/errorにする。
+- per-clipの`plan["regions"]`を正式入力とし、legacy `edit_regions.json`をregions指定時のrequired artifactから外す。input hashには実際に使用したartifactだけを記録する。
+- planning manifestの複数artifact追跡を追加し、N件のclip plan/projectと部分失敗をclip単位で監査可能にする。
+- 旧editor、旧pipeline、実run、video_editor本体は変更せず、Phase 3開始前の受入準備に限定する。
+
+完了条件: CASE A〜K、Phase 1/2 tests、全体unittest、frontend buildがPASSし、各小commitがremoteへpushされている。
 
 ### Phase 3: video_editorのstandalone基盤
 

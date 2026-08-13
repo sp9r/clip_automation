@@ -73,7 +73,14 @@ Phase 1では上記を実装済みである。`edit_project.py`のmappingは、s
 - `planning_core.py`: 全timeline coverage chunking、overlap、deduplication、明示weight score、deterministic decision、per-clip region生成。
 - `planning_providers.py`: deterministic fixture、fallback、failure、Ollama adapter。Ollamaはcoreへ直接依存しない。
 - `planning_pipeline.py`: explicit planning directoryへartifactと`clips/<clip_id>/`を出力し、Phase 1 writerから独立`edit_project.v1`を生成。
-- `planning_manifest.py`: 5 stageのstate/schema/path/SHA-256/input fingerprint/provider/errorを追跡。
+- `planning_manifest.py`: 5 stageのstate/schema/path/SHA-256/input fingerprint/provider/errorを追跡。single-artifact stageはlegacy fieldsを維持し、clip planning/contract generationは全clipの`artifacts[]`（clip_id、path、sha256、schema_version、state）を追跡する。
+
+### Phase 2.5 contract/planning境界の修正
+
+- `source_media[].path`の基準を`edit_project.json`が存在するdirectoryへ固定した。JSONは`/`区切りのrelative pathを基本とし、異なるdrive等でportable pathを生成できない場合は明示的に失敗する。
+- per-clipの正式経路は`clip_plan.v1`の`regions`から`edit_project.v1`を生成する。`regions`引数がある場合、legacy `edit_regions.json`はrequiredでもinput hash対象でもない。`regions=None`のPhase 1互換経路だけが読む。
+- manifestは複数clipの成功・失敗を個別に保存し、contract generationの部分失敗からretry対象を特定できる形にした。
+- Phase 3、video_editor本体、旧pipeline統合は未着手である。
 
 旧`pipeline.py`のrender→highlight順はPhase 2で変更していない。実runのresume互換を壊さずに新planning pathを先に受入し、stage order変更は後続phaseの判断対象とする。
 

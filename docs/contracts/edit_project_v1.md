@@ -89,7 +89,11 @@ source video/audioを参照する配列。
 ```
 
 - `id`、`path`、`kind`は必須。`kind`は`video`または`audio`。
-- `path`はcontractを置く場所からのrelative pathを基本とし、外部絶対pathを使う場合は実行環境で解決可能である必要がある。
+- `path`のresolution baseは、常にその`edit_project.json`が存在するdirectoryとする。readerは`run_dir`を知っていることを前提にしない。
+- 通常writerが出力する`path`は、resolution baseからsource mediaへ向かうrelative pathでなければならない。JSONでは`/`区切りへ正規化する。
+- 通常writerはabsolute pathをportableな値として出力しない。source mediaとcontractの相対pathを安全に生成できない場合（Windowsの異なるdriveなど）は、`source_media_path_not_portable`等の明示的diagnostic/errorにして公開を中止する。silentなabsolute fallbackは禁止する。
+- builder/writer呼び出し側は、`edit_project.json`の`contract_path`またはcontract directoryを明示してpathを生成する。build済みdictをwrite時に別baseへ暗黙書換えしない。
+- `video_editor`は、project pathのparentと`source_media[].path`を結合してsourceを解決する。projectとsourceを共通の親directoryごと移動しても相対構造が保たれる限り解決できる。
 - durationは秒。mediaのprobe値であり、timeline clipのsource範囲を超えてはならない。
 - source media自体の実体をJSONへ埋め込まない。
 

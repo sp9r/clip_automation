@@ -162,6 +162,15 @@ class Phase2PipelineTests(unittest.TestCase):
                 self.assertTrue(artifact["schema_version"])
                 self.assertIn(artifact["state"], {"completed", "failed"})
 
+        legacy = json.loads(json.dumps(loaded))
+        for item in legacy["stages"].values():
+            item.pop("artifacts", None)
+        legacy_path = self.planning / "legacy_job_manifest.json"
+        legacy_path.write_text(json.dumps(legacy, ensure_ascii=False, indent=2), encoding="utf-8")
+        migrated = load_manifest(legacy_path)
+        self.assertEqual(len(migrated["stages"]["clip_planning"]["artifacts"]), 1)
+        self.assertEqual(len(migrated["stages"]["contract_generation"]["artifacts"]), 1)
+
     def test_manifest_keeps_partial_contract_generation_success_and_failure(self):
         provider = DeterministicCandidateProvider(
             selector=lambda chunk: [
