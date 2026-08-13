@@ -49,7 +49,7 @@ clip_automation
 |---|---|---|---|
 | 0 | 監査、branch、設計、contract、AGENTS | 既存test/buildがbaseline同等、既存run不変 | 新規文書commitだけをrevert |
 | 1 | `edit_project/v1` validator/writer/fixture | 評価copyから決定的JSONを生成し、旧ファイルhash不変。14件のPhase 1テスト、全体unittest、frontend buildがPASS | adapterを使わず現行pipelineへ戻す |
-| 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能。N候補→N独立project、manifest/hash追跡、Phase 1 mapping再利用 | 旧highlight/regions経路を読む |
+| 2 | highlight→evaluation→decision→planのstage分離 | 候補・区間・計画の各JSONが独立検証可能。N候補→N独立project、manifest/hash追跡、Phase 1 mapping再利用。専用17件・全体108件・frontend buildがPASS | 旧highlight/regions経路を読む |
 | 3 | video_editor standalone loader/CLI/最小UI | clip_automationなしでopen/preview/headless render | legacy editorを利用 |
 | 4 | 手動編集、undo、render parity | 実動画で旧editorの主要シナリオを再現 | 新editor出力を採用せず旧editorへ戻す |
 | 5 | jobからheadless render・投稿まで接続 | URL入力から投稿まで一方向追跡 | contractを保存してrenderのみ再試行 |

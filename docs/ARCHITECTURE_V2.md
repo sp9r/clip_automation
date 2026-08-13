@@ -204,6 +204,7 @@ Phase 2では旧pipelineのstage順を変更していない。旧runのresume互
 - 既存`caption_project.v2.json`、`transcript_words.json`、`edit_regions.json`は入力として読むだけにする。
 - `planning/`配下へcandidate/evaluation/decision、`clips/<clip_id>/clip_plan.v1.json`、`edit_project.json`、planning manifestを生成する。
 - Phase 1 adapterはper-clip regionsとsequence outputを受け取れるよう拡張し、mappingは再実装しない。
+- 受入済み: Phase 2専用17件、全体unittest 108件、frontend build。fixture/evaluation copyのみを使い、実runを変更しない。
 
 完了条件: 編集UI・FFmpegへ依存せず、動画1本から検証済み`edit_project/v1`を生成できる。実装・fixture・manifest・テストは完了した。
 
