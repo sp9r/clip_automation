@@ -15,6 +15,7 @@ from edit_project import (
     SCHEMA_VERSION,
     EditProjectValidationError,
     SequenceClipMapping,
+    TIME_EPSILON,
     build_sequence_clip_mappings,
     map_timeline_interval_to_sequence,
     require_valid_edit_project,
@@ -23,7 +24,7 @@ from caption_text import normalize_caption_display_text
 from timeline_project import validate_timeline_project, validate_transcript_words
 
 
-WRITER_VERSION = "clip_automation.edit_project_v1/2"
+WRITER_VERSION = "clip_automation.edit_project_v1/3"
 DiagnosticSeverity = Literal["warning", "unsupported", "error"]
 
 
@@ -198,6 +199,18 @@ def _pieces_duration(pieces: tuple[dict[str, float], ...]) -> float:
     return sum(piece["timeline_end"] - piece["timeline_start"] for piece in pieces)
 
 
+def _point_region_mode(point: float, regions: list[dict[str, Any]]) -> str | None:
+    """Resolve a zero-duration word against half-open keep/delete regions."""
+    for region in regions:
+        start = float(region["start"])
+        end = float(region["end"])
+        if start - TIME_EPSILON <= point < end:
+            return str(region["mode"])
+    if regions and abs(point - float(regions[-1]["end"])) <= TIME_EPSILON:
+        return str(regions[-1]["mode"])
+    return None
+
+
 def _caption_word_entries(
     run_words: list[dict],
     caption: dict,
@@ -211,6 +224,22 @@ def _caption_word_entries(
     """Build optional editor word metadata from already validated sequence mappings."""
 
     entries: list[dict[str, Any]] = []
+    zero_word_ids = [
+        int(word["word_id"])
+        for word in run_words
+        if abs(_word_timing(word, caption)[1] - _word_timing(word, caption)[0]) <= TIME_EPSILON
+    ]
+    if zero_word_ids:
+        diagnostics.append(
+            Diagnostic(
+                "warning",
+                "caption_word_metadata_omitted_zero_duration_word",
+                "Caption editor word metadata was omitted because one or more source words have zero duration.",
+                diagnostic_path,
+                {"source_word_ids": zero_word_ids, "count": len(zero_word_ids)},
+            )
+        )
+        return None
     text_status = caption.get("text_status")
     word_ids: set[str] = set()
     previous_end: float | None = None
@@ -281,6 +310,7 @@ def _caption_runs(
     caption: dict,
     words: list[dict],
     mappings: tuple[SequenceClipMapping, ...],
+    regions: list[dict[str, Any]],
     diagnostics: list[Diagnostic],
 ) -> list[tuple[list[dict], tuple[dict[str, float], ...]]]:
     start_id = int(caption["start_word_id"])
@@ -289,6 +319,23 @@ def _caption_runs(
     states: list[tuple[dict, tuple[dict[str, float], ...], bool]] = []
     for index, word in enumerate(caption_words):
         word_start, word_end = _word_timing(word, caption)
+        is_zero_duration = abs(word_end - word_start) <= TIME_EPSILON
+        if is_zero_duration:
+            point_mode = _point_region_mode(word_start, regions)
+            if point_mode is None:
+                diagnostics.append(
+                    Diagnostic(
+                        "error",
+                        "zero_word_region_unresolved",
+                        "A zero-duration source word is outside the covered keep/delete regions.",
+                        f"captions[{caption.get('id')}].words[{word['word_id']}]",
+                    )
+                )
+                kept = False
+            else:
+                kept = point_mode == "keep"
+            states.append((word, (), kept))
+            continue
         pieces = map_timeline_interval_to_sequence(word_start, word_end, mappings)
         kept_duration = _pieces_duration(pieces)
         word_duration = word_end - word_start
@@ -310,8 +357,15 @@ def _caption_runs(
     previous_kept = False
     for word, pieces, kept in states:
         word_start, word_end = _word_timing(word, caption)
+        is_zero_duration = abs(word_end - word_start) <= TIME_EPSILON
         joins_previous = False
-        if current_words and previous_word_end is not None and kept and previous_kept:
+        if is_zero_duration and kept:
+            joins_previous = bool(
+                current_words
+                and previous_word_end is not None
+                and word_start <= previous_word_end + TIME_EPSILON
+            )
+        elif current_words and previous_word_end is not None and kept and previous_kept:
             between_start = previous_word_end
             between_end = word_start
             if between_end <= between_start + 1e-6:
@@ -341,6 +395,7 @@ def _caption_entries(
     caption_project: dict,
     words: list[dict],
     mappings: tuple[SequenceClipMapping, ...],
+    regions: list[dict[str, Any]],
     media_id: str,
     diagnostics: list[Diagnostic],
 ) -> list[dict[str, Any]]:
@@ -348,12 +403,13 @@ def _caption_entries(
     for caption_index, caption in enumerate(caption_project["captions"]):
         if caption.get("deleted"):
             continue
-        runs = _caption_runs(caption, words, mappings, diagnostics)
+        runs = _caption_runs(caption, words, mappings, regions, diagnostics)
         if not runs:
             continue
         caption_word_count = int(caption["end_word_id"]) - int(caption["start_word_id"]) + 1
         kept_word_count = sum(len(run_words) for run_words, _ in runs)
-        if kept_word_count < caption_word_count and caption.get("text_status") != "as_transcribed":
+        text_status = caption.get("text_status")
+        if (kept_word_count < caption_word_count or len(runs) > 1) and text_status not in {"as_transcribed", "display_normalized", None}:
             diagnostics.append(
                 Diagnostic(
                     "unsupported",
@@ -365,13 +421,28 @@ def _caption_entries(
             continue
         for part_index, (run_words, pieces) in enumerate(runs, 1):
             if not pieces:
+                if any(
+                    abs(_word_timing(word, caption)[1] - _word_timing(word, caption)[0]) <= TIME_EPSILON
+                    for word in run_words
+                ):
+                    diagnostics.append(
+                        Diagnostic(
+                            "unsupported",
+                            "caption_zero_duration_only_run",
+                            "A caption run contains only zero-duration words and cannot be rendered safely.",
+                            f"captions[{caption_index}]",
+                            {"source_word_ids": [int(word["word_id"]) for word in run_words]},
+                        )
+                    )
                 continue
             source_text = "".join(str(word.get("text", word.get("word", ""))) for word in run_words)
             text_status = caption.get("text_status")
-            if text_status == "as_transcribed" or kept_word_count < caption_word_count or len(runs) > 1:
+            if text_status == "as_transcribed":
                 display_text = source_text
             elif text_status == "display_normalized":
                 display_text = normalize_caption_display_text(source_text)
+            elif kept_word_count < caption_word_count or len(runs) > 1:
+                display_text = source_text
             else:
                 display_text = str(caption.get("display_text", source_text))
             sequence_start = pieces[0]["sequence_start"]
@@ -533,7 +604,7 @@ def build_edit_project_from_artifacts(
     fps = float(output["fps"])
     video_clips = [_video_clip(mapping, index, media_id) for index, mapping in enumerate(mappings, 1)]
     audio_clips = [_audio_clip(mapping, index, media_id) for index, mapping in enumerate(mappings, 1)]
-    captions = _caption_entries(caption_project, words, mappings, media_id, diagnostics)
+    captions = _caption_entries(caption_project, words, mappings, regions_input, media_id, diagnostics)
     if any(item.severity in {"error", "unsupported"} for item in diagnostics):
         raise EditProjectBuildError("caption mapping is not safe", diagnostics)
 

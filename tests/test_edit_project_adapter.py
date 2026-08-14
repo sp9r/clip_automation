@@ -132,7 +132,7 @@ class EditProjectAdapterTests(unittest.TestCase):
         first = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
         second = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
         self.assertEqual(first.project["captions"][0]["words"], second.project["captions"][0]["words"])
-        self.assertEqual(first.project["metadata"]["writer_version"], "clip_automation.edit_project_v1/2")
+        self.assertEqual(first.project["metadata"]["writer_version"], "clip_automation.edit_project_v1/3")
 
     def test_display_normalized_caption_projects_each_word_without_punctuation_tokens(self):
         transcript_path = self.run / "transcript_words.json"

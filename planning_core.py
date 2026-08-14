@@ -123,6 +123,7 @@ def _transcript_records(transcript: list[dict]) -> tuple[list[dict[str, Any]], f
     if not isinstance(transcript, list) or not transcript:
         raise ValueError("transcript must be a non-empty array")
     records: list[dict[str, Any]] = []
+    source_index = 0
     for index, segment in enumerate(transcript):
         if not isinstance(segment, dict):
             raise ValueError(f"transcript[{index}] must be an object")
@@ -140,14 +141,37 @@ def _transcript_records(transcript: list[dict]) -> tuple[list[dict[str, Any]], f
                     raise ValueError(f"transcript[{index}].words[{word_index}] must be an object")
                 start = _finite(word.get("start", word.get("timeline_start")), "word.start")
                 end = _finite(word.get("end", word.get("timeline_end")), "word.end")
-                if start < 0 or end <= start:
+                if start < 0 or end < start:
                     raise ValueError("transcript word has invalid interval")
-                records.append({"start": start, "end": end, "text": str(word.get("word", word.get("text", "")))})
+                records.append({
+                    "start": start,
+                    "end": end,
+                    "text": str(word.get("word", word.get("text", ""))),
+                    "source_index": source_index,
+                })
+                source_index += 1
         else:
-            records.append({"start": segment_start, "end": segment_end, "text": str(segment.get("text", ""))})
-    records.sort(key=lambda item: (item["start"], item["end"], item["text"]))
+            records.append({
+                "start": segment_start,
+                "end": segment_end,
+                "text": str(segment.get("text", "")),
+                "source_index": source_index,
+            })
+            source_index += 1
+    records.sort(key=lambda item: (item["start"], item["end"], item["source_index"]))
     duration = max(max(item["end"] for item in records), 0.0)
     return records, duration
+
+
+def _record_intersects_window(record: dict[str, Any], window_start: float, window_end: float) -> bool:
+    """Return whether a positive interval or point record belongs to a window."""
+    start = float(record["start"])
+    end = float(record["end"])
+    if end == start:
+        # Point records are inclusive at both window edges. Overlap windows may
+        # therefore repeat a point, but no boundary point is silently dropped.
+        return window_start - 1e-9 <= start <= window_end + 1e-9
+    return end > window_start + 1e-9 and start < window_end - 1e-9
 
 
 def chunk_transcript(transcript: list[dict], config: ChunkingConfig = ChunkingConfig()) -> list[dict[str, Any]]:
@@ -166,27 +190,17 @@ def chunk_transcript(transcript: list[dict], config: ChunkingConfig = ChunkingCo
     while start < duration - 1e-9 or not chunks:
         hard_end = min(duration, start + config.max_duration)
         selected: list[dict[str, Any]] = [
-            record for record in records if record["end"] > start + 1e-9 and record["start"] < hard_end - 1e-9
+            record for record in records if _record_intersects_window(record, start, hard_end)
         ]
         # The chunk interval itself is a coverage window.  Transcript records
         # may cross its right edge; retaining their text while keeping the
         # window bounded avoids gaps and never exceeds max_duration.
         end = hard_end
         text = "".join(record["text"] for record in selected)
-        if len(text) > config.max_chars and len(selected) > 1:
-            limited: list[dict[str, Any]] = []
-            size = 0
-            for record in selected:
-                if limited and size + len(record["text"]) > config.max_chars:
-                    break
-                limited.append(record)
-                size += len(record["text"])
-            selected = limited
-            text = "".join(record["text"] for record in selected)
         base_chunk = {
             "timeline": {"start": round(start, 6), "end": round(end, 6)},
             "record_count": len(selected),
-            "provenance": {"source": "transcript", "record_indexes": [records.index(record) for record in selected]},
+            "provenance": {"source": "transcript", "record_indexes": [record["source_index"] for record in selected]},
         }
         text_parts = [text[index:index + config.max_chars] for index in range(0, len(text), config.max_chars)] or [""]
         for part_index, text_part in enumerate(text_parts):
