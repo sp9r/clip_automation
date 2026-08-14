@@ -103,7 +103,7 @@ class CaptionFidelityDiagnosticsTests(unittest.TestCase):
         self.assertEqual(aggregate["category_total"], 3)
 
     def test_n_original_artifact_is_unchanged_and_o_p_japanese_path_is_safe(self):
-        document = {"schema_version": 1, "samples": [_sample("日本語_001", "字幕", "字幕")]} 
+        document = {"schema_version": 1, "samples": [_sample("日本語_001", "字幕", "字幕")]}
         with tempfile.TemporaryDirectory() as directory:
             original = Path(directory) / "日本語 元artifact.json"
             output = Path(directory) / "診断" / "caption_diagnostics.v1.json"
@@ -119,7 +119,7 @@ class CaptionFidelityDiagnosticsTests(unittest.TestCase):
             self.assertNotIn(str(original), serialized)
 
     def test_p_earliest_stage_contract_has_a_to_f(self):
-        document = {"schema_version": 1, "samples": [_sample("stage", "字幕。", "字幕")]} 
+        document = {"schema_version": 1, "samples": [_sample("stage", "字幕。", "字幕")]}
         stage = diagnose_review_document(document)["samples"][0]["earliest_divergence"]
         self.assertEqual(stage["earliest_divergence_stage"], "F_final_output")
         self.assertEqual(

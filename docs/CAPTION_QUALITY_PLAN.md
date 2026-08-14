@@ -237,6 +237,43 @@ LLM-assisted comparisonは今回未実行。prompt、model、production default�
 
 代表的な9件は baseline JSON に word index、出力文字列、分類を含める。現在のfixtureから機械的に再現できるものだけを記録し、未計測の失敗を追加で捏造しない。
 
+## Step 3.1: Real Fidelity / Generation Failure Diagnosis
+
+Step 3の100sampleをread-onlyで再診断し、元の`caption_review.v1.json`を変更せず、ignoredな`caption_diagnostics.v1.json`へsample別diffと原因を保存した。診断schemaは `docs/contracts/caption_diagnostics_v1.md` と `caption_fidelity_diagnostics.py` を正本とする。実発話本文をtracked docsへコピーせず、ここでは集計値だけを記録する。production字幕アルゴリズム、LLM、renderer、human ratingは変更していない。
+
+### Fidelity aggregate
+
+| category | count |
+|---|---:|
+| exact (raw) | 74 |
+| punctuation-only | 25 |
+| whitespace-only | 0 |
+| unicode-normalization-only | 0 |
+| omission | 0 |
+| duplication | 0 |
+| replacement | 0 |
+| reordering | 0 |
+| mixed changes | 0 |
+| generation error | 1 |
+| total | 100 |
+
+したがってraw exactは74/100、raw mismatchは26/100であり、その内訳は句読点差25件とgeneration error 1件である。句読点・空白を診断上除いたnormalized fidelityは99/100だが、raw exactを緩和した合格値として扱わない。差分spanの集計は omitted 94文字、duplicated 0文字、replaced 0文字である。omitted 94は句読点のみのdelete spanを含む診断定義であり、本文の意味文字が94文字失われたという意味ではない。
+
+### Earliest divergence / timestamp / generation failure
+
+- earliest divergenceは、正常sample 74件が差分なし、句読点差25件が`F_final_output`、generation error 1件が`B_boundary_generation`だった。A word flatten、C caption text construction、D cleanup、E forced mergeで新たな意味文字差分を発生させたとは判定されなかった。
+- timestamp mismatchは1件のみで、生成errorによりgenerated caption timestampsが空になったことが原因である。source first/last word timestamp、generated timestamp列、boundary ranges、text fidelityはignored diagnostic artifactへ保存した。
+- generation error 1件は、単一tokenが32文字超過でも5秒超過でもない。evaluation-only DPでは`max_chars=32` / `max_duration=5.0`を満たすpartitionが存在した。一方、production optimizerはbreak index 52だけを返し、66文字の単一captionとなってvalidationで失敗した。よって`algorithm_failed_despite_feasible`であり、`constraint_impossible`ではない。timestampがほぼ同一に潰れたword列の影響を含むoptimizer pathの診断候補として記録したが、今回修正は行わない。
+
+### Review eligibility and next review subset
+
+- `strict_review_eligible`: 74件（generation成功、raw fidelity一致、timestamp valid）
+- `normalized_review_eligible`: 99件（diagnostic normalized fidelity、timestamp valid）
+- content-mutating subset: 0件
+- generation-error subset: 1件
+
+字幕の区切り自然さを人手で確認する最初の候補は、元artifactを削除せず、strict clean 74件から開始する。句読点のみ25件はraw/normalized方針を決定していないため別subsetとして扱い、generation error 1件は自然さreviewの母集団へ混ぜない。既存review CLIのdefault挙動と`human_review` statusは維持する。
+
 ## Step 1で解決していない問題
 
 - `max_lines=2` の視覚結果は、現時点では `clip_automation` のSRT本文だけでは保証しない。
