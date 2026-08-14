@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -12,8 +13,15 @@ from unittest.mock import patch
 from PIL import Image
 
 from job_manager import JobManager
-from publishing.credentials import refresh_if_needed
-from publishing.errors import PublishingError
+from job_control import PipelineCancelled
+from publishing.credentials import (
+    CredentialPaths,
+    ensure_required_scopes,
+    load_youtube_credentials,
+    refresh_if_needed,
+    required_youtube_scopes,
+)
+from publishing.errors import InsufficientOAuthScopeError, PublishingError, UploadError
 from publishing.manifest import load_manifest
 from publishing.models import validate_metadata
 from publishing.pipeline import prepare_publish_jobs, publish_prepared_jobs, refresh_processing_status
@@ -146,6 +154,63 @@ class Phase7ManifestTests(unittest.TestCase):
             manifest = load_manifest(result["manifest_path"])
             self.assertTrue(manifest["source_render_manifest"]["path"].startswith("../"))
             self.assertNotIn("\\", json.dumps(manifest, ensure_ascii=False))
+
+    def test_reprepare_preserves_uploaded_remote_identity(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir, _outputs = _make_run(Path(temp_dir), states=("completed",))
+            first = prepare_publish_jobs(run_dir, metadata_by_clip={"default": {"title": "first"}})
+            publisher = FakePublisher()
+            publish_prepared_jobs(first["manifest_path"], publisher=publisher)
+            second = prepare_publish_jobs(run_dir, metadata_by_clip={"default": {"title": "second"}})
+            clip = second["clips"][0]
+            self.assertEqual(clip["remote"]["video_id"], "video-1")
+            self.assertTrue(clip["diagnostics"]["metadata_changed_after_upload"])
+            publish_prepared_jobs(second["manifest_path"], publisher=publisher)
+            self.assertEqual(len(publisher.remote_calls), 1)
+
+    def test_reprepare_changed_render_requires_explicit_confirmation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir, outputs = _make_run(Path(temp_dir), states=("completed",))
+            first = prepare_publish_jobs(run_dir)
+            publisher = FakePublisher()
+            publish_prepared_jobs(first["manifest_path"], publisher=publisher)
+            outputs[0].write_bytes(b"new rendered video")
+            render_path = run_dir / "planning" / "render_manifest.v1.json"
+            render = json.loads(render_path.read_text(encoding="utf-8"))
+            render["clips"][0]["output"]["sha256"] = _sha(outputs[0])
+            render["clips"][0]["output"]["size"] = outputs[0].stat().st_size
+            render_path.write_text(json.dumps(render, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            changed = prepare_publish_jobs(run_dir)
+            clip = changed["clips"][0]
+            self.assertEqual(clip["state"], "needs_republish_confirmation")
+            self.assertIsNone(clip["remote"]["video_id"])
+            self.assertEqual(clip["previous_remote"]["video_id"], "video-1")
+            changed_again = prepare_publish_jobs(run_dir)
+            self.assertEqual(changed_again["clips"][0]["state"], "needs_republish_confirmation")
+            self.assertEqual(changed_again["clips"][0]["previous_remote"]["video_id"], "video-1")
+            publish_prepared_jobs(changed_again["manifest_path"], publisher=publisher)
+            self.assertEqual(len(publisher.remote_calls), 1)
+            publish_prepared_jobs(changed_again["manifest_path"], publisher=publisher, confirm_changed_render=True)
+            self.assertEqual(len(publisher.remote_calls), 2)
+            self.assertEqual(load_manifest(changed["manifest_path"])["clips"][0]["remote"]["video_id"], "video-2")
+
+    def test_reprepare_thumbnail_change_preserves_remote_and_retries_thumbnail_only(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            run_dir, _outputs = _make_run(root, states=("completed",))
+            first_thumbnail = root / "first.jpg"
+            second_thumbnail = root / "second.jpg"
+            Image.new("RGB", (32, 32), "red").save(first_thumbnail)
+            Image.new("RGB", (32, 32), "blue").save(second_thumbnail)
+            first = prepare_publish_jobs(run_dir, thumbnail_by_clip={"clip_000001": first_thumbnail})
+            publisher = FakePublisher()
+            publish_prepared_jobs(first["manifest_path"], publisher=publisher)
+            second = prepare_publish_jobs(run_dir, thumbnail_by_clip={"clip_000001": second_thumbnail})
+            self.assertEqual(second["clips"][0]["remote"]["video_id"], "video-1")
+            self.assertEqual(second["clips"][0]["thumbnail"]["state"], "prepared")
+            publish_prepared_jobs(second["manifest_path"], publisher=publisher)
+            self.assertEqual(len(publisher.remote_calls), 1)
+            self.assertEqual(len(publisher.thumbnail_calls), 2)
 
 
 class Phase7SafetyTests(unittest.TestCase):
@@ -283,6 +348,30 @@ class Phase7SafetyTests(unittest.TestCase):
         credentials = refresh_if_needed(Credentials(), "request")
         self.assertTrue(credentials.refreshed)
 
+    def test_standard_oauth_scopes_cover_upload_and_processing_status(self):
+        from publishing.credentials import YOUTUBE_READONLY_SCOPE, YOUTUBE_UPLOAD_SCOPE
+        self.assertEqual(set(required_youtube_scopes()), {YOUTUBE_UPLOAD_SCOPE, YOUTUBE_READONLY_SCOPE})
+        class Credentials:
+            granted_scopes = {YOUTUBE_UPLOAD_SCOPE, YOUTUBE_READONLY_SCOPE}
+        ensure_required_scopes(Credentials(), required_youtube_scopes())
+
+    def test_existing_upload_only_token_fails_before_api_use(self):
+        from publishing.credentials import YOUTUBE_UPLOAD_SCOPE
+        with tempfile.TemporaryDirectory() as temp_dir:
+            token_file = Path(temp_dir) / "token.json"
+            token_file.write_text(json.dumps({
+                "refresh_token": "REFRESH_SECRET",
+                "client_id": "client-id",
+                "client_secret": "CLIENT_SECRET",
+                "scopes": [YOUTUBE_UPLOAD_SCOPE],
+            }), encoding="utf-8")
+            paths = CredentialPaths(Path(temp_dir) / "client.json", token_file)
+            with self.assertRaises(InsufficientOAuthScopeError) as raised:
+                load_youtube_credentials(paths)
+            self.assertIn("authをやり直してください", str(raised.exception))
+            self.assertNotIn("REFRESH_SECRET", str(raised.exception))
+            self.assertTrue(token_file.is_file())
+
     def test_job_completion_does_not_create_or_execute_publishing(self):
         def runner(_source, **kwargs):
             for stage in ("acquire", "transcribe", "jumpcut", "captions", "planning", "render"):
@@ -317,6 +406,88 @@ class Phase7ThumbnailTests(unittest.TestCase):
             invalid.write_text("not image", encoding="utf-8")
             with self.assertRaises(Exception):
                 validate_thumbnail(invalid)
+
+
+class Phase7ResumableUploadTests(unittest.TestCase):
+    class _HttpFailure(Exception):
+        def __init__(self, status=503):
+            super().__init__(f"HTTP {status}")
+            self.resp = types.SimpleNamespace(status=status)
+
+    class _Request:
+        def __init__(self, sequence, on_call=None):
+            self.sequence = list(sequence)
+            self.calls = 0
+            self.on_call = on_call
+
+        def next_chunk(self):
+            self.calls += 1
+            if self.on_call:
+                self.on_call(self.calls)
+            value = self.sequence.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            return None, value
+
+    class _Videos:
+        def __init__(self, request):
+            self.request = request
+
+        def insert(self, **_kwargs):
+            return self.request
+
+    class _Service:
+        def __init__(self, request):
+            self._videos = Phase7ResumableUploadTests._Videos(request)
+
+        def videos(self):
+            return self._videos
+
+    def _publish(self, sequence, *, max_retries=5, cancel_event=None, on_call=None):
+        request = self._Request(sequence, on_call=on_call)
+        service = self._Service(request)
+
+        class MediaFileUpload:
+            def __init__(self, _path, **kwargs):
+                self.kwargs = kwargs
+
+        google_package = types.ModuleType("googleapiclient")
+        google_http = types.ModuleType("googleapiclient.http")
+        google_http.MediaFileUpload = MediaFileUpload
+        google_package.http = google_http
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video = Path(temp_dir) / "large video.mp4"
+            video.write_bytes(b"video")
+            with patch.dict(sys.modules, {"googleapiclient": google_package, "googleapiclient.http": google_http}):
+                publisher = YouTubePublisher(
+                    service=service, credentials=object(), max_retries=max_retries,
+                    sleep=lambda _seconds: None,
+                )
+                result = publisher.publish_video(video, {"title": "large", "description": "", "tags": [], "category_id": "22", "privacy_status": "private"}, cancel_event=cancel_event)
+        return result, request
+
+    def test_twenty_successful_chunks_then_final_response(self):
+        result, request = self._publish([None] * 20 + [{"id": "large-21"}])
+        self.assertEqual(result["video_id"], "large-21")
+        self.assertEqual(request.calls, 21)
+
+    def test_retry_after_progress_and_counter_reset(self):
+        sequence = [None] * 10 + [self._HttpFailure(), None, self._HttpFailure(), {"id": "retry-reset"}]
+        result, request = self._publish(sequence, max_retries=1)
+        self.assertEqual(result["video_id"], "retry-reset")
+        self.assertEqual(request.calls, 14)
+
+    def test_six_consecutive_failures_exceed_max_retries(self):
+        with self.assertRaises(UploadError):
+            self._publish([self._HttpFailure()] * 6, max_retries=5)
+
+    def test_cancel_at_chunk_boundary_raises_pipeline_cancelled(self):
+        cancel_event = threading.Event()
+        def after_first(call_count):
+            if call_count == 1:
+                cancel_event.set()
+        with self.assertRaises(PipelineCancelled):
+            self._publish([None, {"id": "never"}], cancel_event=cancel_event, on_call=after_first)
 
 
 class Phase7YouTubeAdapterTests(unittest.TestCase):
