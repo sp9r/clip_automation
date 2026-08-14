@@ -10,6 +10,8 @@ Phase 5の外部`video_editor` headless render連携の仕様・CLI・manifest�
 
 新規production jobのPhase 6経路（planning → `edit_project.v1` → 外部`video_editor`）は、[docs/PHASE6_PRODUCTION_PIPELINE.md](docs/PHASE6_PRODUCTION_PIPELINE.md)を参照してください。既存runはlegacy互換経路として保持されます。
 
+Phase 7の投稿基盤（renderと分離したpublish manifest、明示的YouTube prepare/publish、OAuth、dry-run、thumbnail、processing status）は、[docs/PHASE7_PUBLISHING.md](docs/PHASE7_PUBLISHING.md)を参照してください。render完了だけでは投稿されません。YouTubeの既定privacyはprivateです。TikTok / Instagram direct publishingは未実装です。
+
 > **Timeline Editorは開発中ですが、既存runとNew Projectの編集導線を提供しています。** 通常利用はFastAPIのproduction配信（8766）を使います。Previewは未レンダーのソース動画へ字幕を重ねて表示し、動画エンコードは最終Export時だけ実行します。複数トラック、実波形、標準Trim/Ripple/Slip/Slide、エフェクトなどは未実装です。
 
 ## 1. 一番簡単な起動方法

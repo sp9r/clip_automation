@@ -124,3 +124,7 @@ Phase 5はPhase 6の投稿接続・旧editor縮小・pipeline全体のstage順�
 v2の正本はrun rootのruntime manifest、planning配下のplanning manifest、render manifest、clipごとの`edit_project.v1`と独立MP4である。旧`final_video_path`をv2の代表出力として作らず、UI/APIはplural `clips`、`completed_outputs`、`failed_outputs`を扱う。
 
 旧`clip.py`、`highlight.py`、`editor_api.py`、`editor_frontend/`、legacy artifactは削除しない。新v2経路からlegacy rendererを隔離し、Phase 7の投稿処理はまだ実装しない。
+
+## 9. Phase 7 publishing
+
+Phase 7は`publishing/`を新しい外部side-effect境界とする。render完了から自動投稿せず、`publish_manifest.v1`をprepareし、ユーザーの明示操作でYouTube adapterを実行する。`clip_automation`はOAuth、metadata、thumbnail、remote processing status、retry/idempotencyを所有するが、video_editorは投稿APIを知らない。TikTok / Instagram direct publishingは未実装のまま将来adapter境界だけを残す。

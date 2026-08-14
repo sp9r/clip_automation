@@ -303,3 +303,9 @@ run_dir/planning/render_manifest.v1.json  # external render execution
 v2のoutput settings変更は`planning`以降、caption settings変更は`captions`以降をinvalidateする。v2のoutput settings authorityはJobManager/current run argumentsであり、caption project checkpointの古いoutput値で上書きしない。`video_encoder`はlegacy-onlyでv2には流さない。render-only retryはplanningとedit_projectを保持し、render manifestのexecution stateだけを再生成する。正常な自動rendered.mp4は事前削除せず、外部runnerのatomic promoteへ委ねるため、失敗・キャンセル時も旧成果物を保持する。planning結果が0 selected clipsの場合は、v2では代表動画を作らないcompleted no-opとして扱う。
 
 Phase 6の実装詳細と受入条件は`docs/PHASE6_PRODUCTION_PIPELINE.md`を正本とする。
+
+## 10. Phase 7 publishing boundary
+
+Phase 7ではrenderとpublishingを分離する。`render_planning_outputs()`、v2 render stage、`video_editor`は外部platform APIを呼ばない。正常なrender完了後も通常JobManager jobはcompletedで止まり、`run_dir/publishing/publish_manifest.v1.json`を作るprepareと、YouTubeへ送るpublishをexplicit operationとして別々に実行する。
+
+publish manifestはrender manifestのcompleted clipとoutput SHA-256を検証してから作成し、`automation/rendered.mp4`だけをデフォルト投稿対象とする。`remote.video_id`をdurableに保存し、restartでduplicate uploadを作らない。TikTok / Instagram、legacy renderer削除、Phase 8は対象外である。詳細は`docs/PHASE7_PUBLISHING.md`を参照する。
