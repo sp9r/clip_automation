@@ -115,6 +115,10 @@ class Phase6ProductionE2ETests(unittest.TestCase):
             self.assertEqual(result["status"], "completed")
             self.assertEqual(len(result["clips"]), 2)
             self.assertEqual(len(result["completed_outputs"]), 2)
+            project_hashes = {
+                item["clip_id"]: Path(item["edit_project_path"]).read_bytes()
+                for item in result["clips"]
+            }
             self.assertFalse((run_dir / "final_jumpcut_video.mp4").exists())
             self.assertFalse((run_dir / "preview_proxy.mp4").exists())
             self.assertFalse((run_dir / "highlight.json").exists())
@@ -137,6 +141,21 @@ class Phase6ProductionE2ETests(unittest.TestCase):
                 self.assertEqual((int(video["width"]), int(video["height"])), (320, 180))
                 self.assertGreater(float(data["format"]["duration"]), 0)
                 self.assertEqual(audio["codec_type"], "audio")
+
+            with patch("production_pipeline.transcribe_video", side_effect=AssertionError("transcribe rerun")), \
+                 patch("production_pipeline.generate_jumpcut_data", side_effect=AssertionError("jumpcut rerun")), \
+                 patch("production_pipeline.generate_subtitles", side_effect=AssertionError("captions rerun")), \
+                 patch("production_pipeline.render_planning_outputs", side_effect=AssertionError("render rerun")):
+                resumed = run_v2_pipeline(
+                    str(source), is_local_file=True, existing_run_dir=run_dir, resume=True,
+                    output_width=320, output_height=180, output_fps=30,
+                    video_editor_root=VIDEO_EDITOR_ROOT, repo_root=REPOSITORY_ROOT,
+                )
+            self.assertEqual(resumed["status"], "completed")
+            self.assertEqual(
+                project_hashes,
+                {item["clip_id"]: Path(item["edit_project_path"]).read_bytes() for item in resumed["clips"]},
+            )
 
 
 class Phase6JobManagerRoutingTests(unittest.TestCase):
