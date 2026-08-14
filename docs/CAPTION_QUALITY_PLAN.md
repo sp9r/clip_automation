@@ -263,7 +263,13 @@ Step 3の100sampleをread-onlyで再診断し、元の`caption_review.v1.json`�
 
 - earliest divergenceは、正常sample 74件が差分なし、句読点差25件が`F_final_output`、generation error 1件が`B_boundary_generation`だった。A word flatten、C caption text construction、D cleanup、E forced mergeで新たな意味文字差分を発生させたとは判定されなかった。
 - timestamp mismatchは1件のみで、生成errorによりgenerated caption timestampsが空になったことが原因である。source first/last word timestamp、generated timestamp列、boundary ranges、text fidelityはignored diagnostic artifactへ保存した。
-- generation error 1件は、単一tokenが32文字超過でも5秒超過でもない。evaluation-only DPでは`max_chars=32` / `max_duration=5.0`を満たすpartitionが存在した。一方、production optimizerはbreak index 52だけを返し、66文字の単一captionとなってvalidationで失敗した。よって`algorithm_failed_despite_feasible`であり、`constraint_impossible`ではない。timestampがほぼ同一に潰れたword列の影響を含むoptimizer pathの診断候補として記録したが、今回修正は行わない。
+- generation error 1件は、単一tokenが32文字超過でも5秒超過でもない。evaluation-only DPでは`max_chars=32` / `max_duration=5.0`を満たすpartitionが存在した。一方、production optimizerはbreak index 52だけを返し、66文字の単一captionとなってvalidationで失敗した。よって`algorithm_failed_despite_feasible`であり、`constraint_impossible`ではない。timestampがほぼ同一に潰れたword列の影響を含むoptimizer pathの診断候補として、Step 3.1時点の未修正状態を記録した。
+
+### Overnight run: feasible path fallback correction
+
+合成した66個の1文字wordを0.001秒間隔へ圧縮することで、上記の状態を実データなしで再現した。`feasible_partition()`は`max_chars=32` / `max_duration=5.0`を満たす経路を返す一方、production `optimize_boundaries()`は各候補のdurationが`min_duration=0.35`未満だったため遷移をhard pruneし、終端到達不能時に`[count - 1]`を返していた。このfallbackは最大文字数違反を含むため不正である。
+
+修正では、`min_duration`を品質上のsoft penaltyへ変更し、hard constraintを`max_chars`と`max_duration`へ限定した。これにより圧縮timestampでも完全経路を選択できる。hard constraint自体を満たす経路がない場合は、oversized tokenまたはduration制約を示す`ValueError`でfail closedし、不正な単一字幕を公開しない。合成回帰では66文字が3字幕（26/27/13文字）へ分割され、原文fidelityを維持した。既存の日本語development/holdout gate、point/zero-duration関連テスト、全体回帰を通過した。
 
 ### Review eligibility and next review subset
 
