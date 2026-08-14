@@ -1,9 +1,11 @@
 import copy
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import redirect_stdout
 
 from caption_real_evaluation import (
     _review_summary,
@@ -73,6 +75,31 @@ def _diagnostics(*sample_ids: str) -> dict:
 
 
 class CaptionHumanReviewTests(unittest.TestCase):
+    def test_skip_advances_only_within_session_and_is_pending_again_after_restart(self):
+        document = _document()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            review_path = root / "review.json"
+            diagnostics_path = root / "diagnostics.json"
+            write_review_document(review_path, document)
+            diagnostics_path.write_text(json.dumps(_diagnostics("real_0001", "real_0002")), encoding="utf-8")
+            first_output = io.StringIO()
+            with patch("builtins.input", side_effect=["s", "q"]), redirect_stdout(first_output):
+                first = review_interactive(review_path, diagnostics_path=diagnostics_path, review_filter="strict-clean")
+            saved_after_skip = json.loads(review_path.read_text(encoding="utf-8"))
+            self.assertIn("[real_0001]", first_output.getvalue())
+            self.assertIn("[real_0002]", first_output.getvalue())
+            self.assertEqual(saved_after_skip["samples"][0]["human_review"]["status"], "pending")
+            self.assertIsNone(saved_after_skip["samples"][0]["human_review"]["rating"])
+            self.assertEqual(first["reviewed"], 0)
+            self.assertEqual(first["pending"], 2)
+            second_output = io.StringIO()
+            with patch("builtins.input", side_effect=["q"]), redirect_stdout(second_output):
+                second = review_interactive(review_path, diagnostics_path=diagnostics_path, review_filter="strict-clean")
+            self.assertIn("[real_0001]", second_output.getvalue())
+            self.assertEqual(second["reviewed"], 0)
+            self.assertEqual(second["pending"], 2)
+
     def test_strict_filter_excludes_samples_and_preserves_their_reviews(self):
         document = _document()
         document["samples"][2]["human_review"] = copy.deepcopy(document["samples"][0]["human_review"])

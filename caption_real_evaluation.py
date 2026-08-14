@@ -795,11 +795,14 @@ def review_interactive(
             raise ValueError(f"diagnosticにreview artifactへ存在しないsampleがあります: {sorted(missing)}")
     summary_path = Path(summary_output) if summary_output else Path(path).with_name("caption_human_review_summary.v1.json")
     reviewed = 0
+    session_skipped_sample_ids: set[str] = set()
     print(f"review filter={review_filter} eligible={len(strict_ids)} reviewed={_review_summary(document, strict_ids, filter_name=review_filter)['reviewed']} pending={_review_summary(document, strict_ids, filter_name=review_filter)['pending']}")
     while True:
         pending = [
             sample for sample in document["samples"]
-            if sample["sample_id"] in strict_ids and sample["human_review"]["status"] == "pending"
+            if sample["sample_id"] in strict_ids
+            and sample["human_review"]["status"] == "pending"
+            and sample["sample_id"] not in session_skipped_sample_ids
         ]
         if not pending or (limit is not None and reviewed >= limit):
             break
@@ -811,6 +814,7 @@ def review_interactive(
         if rating in {"q", "quit"}:
             break
         if rating in {"s", "skip"}:
+            session_skipped_sample_ids.add(sample["sample_id"])
             continue
         if rating not in RATINGS:
             print("不正なratingです。")
