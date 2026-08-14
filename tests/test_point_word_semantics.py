@@ -18,12 +18,12 @@ class PointWordPlanningTests(unittest.TestCase):
             "start": 0.0,
             "end": 2.0,
             "words": [
-                {"start": 1.0, "end": 1.0, "word": "A"},
+                {"start": 1.0, "end": 2.0, "word": "A"},
                 {"start": 1.0, "end": 1.0, "word": "B"},
                 {"start": 1.0, "end": 1.0, "word": "C"},
             ],
         }])
-        self.assertEqual(duration, 1.0)
+        self.assertEqual(duration, 2.0)
         self.assertEqual([record["text"] for record in records], ["A", "B", "C"])
         with self.assertRaises(ValueError):
             _transcript_records([{"start": 0.0, "end": 1.0, "words": [{"start": 0.5, "end": 0.4, "word": "bad"}]}])

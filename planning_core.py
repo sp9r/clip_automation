@@ -158,7 +158,7 @@ def _transcript_records(transcript: list[dict]) -> tuple[list[dict[str, Any]], f
                 "source_index": source_index,
             })
             source_index += 1
-    records.sort(key=lambda item: (item["start"], item["end"], item["source_index"]))
+    records.sort(key=lambda item: (item["start"], item["source_index"]))
     duration = max(max(item["end"] for item in records), 0.0)
     return records, duration
 
