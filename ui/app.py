@@ -38,6 +38,7 @@ from subtitle_project import (
     write_ass_subtitles,
 )
 from render_manifest import load_manifest as load_render_manifest
+from publishing.pipeline import publish_prepared_jobs, refresh_processing_status
 from ui_helpers import (
     RESOLUTION_CHOICES,
     apply_resolution_preset,
@@ -266,6 +267,65 @@ def process_youtube(url, *settings):
 def process_local_file(path_input, file_upload, *settings):
     source = path_input or file_upload
     return _start_job(source, True, *settings)
+
+
+def prepare_publish_ui(job_id, title, description, tags, privacy_status):
+    if not job_id:
+        return "", {"error": "投稿準備するrunを選択してください。"}, "投稿準備するrunを選択してください。"
+    try:
+        metadata = {
+            "title": title or None,
+            "description": description or "",
+            "tags": [item.strip() for item in (tags or "").split(",") if item.strip()],
+            "privacy_status": privacy_status or "private",
+            "category_id": "22",
+        }
+        # None title means deterministic per-clip clip_id title is used.
+        metadata_by_clip = {} if not metadata["title"] else {"default": metadata}
+        result = JOB_MANAGER.prepare_publish(job_id, metadata_by_clip=metadata_by_clip)
+        path = result.get("manifest_path", "")
+        return path, result, f"投稿準備完了: {path}"
+    except Exception as exc:
+        return "", {"error": str(exc)}, f"投稿準備失敗: {exc}"
+
+
+def _publish_manifest_path(value):
+    if isinstance(value, dict):
+        return value.get("manifest_path")
+    return value or ""
+
+
+def dry_run_publish_ui(manifest_value):
+    path = _publish_manifest_path(manifest_value)
+    if not path:
+        return {"error": "先に投稿準備を実行してください。"}, "dry-run対象のmanifestがありません。"
+    try:
+        result = publish_prepared_jobs(path, dry_run=True)
+        return result, "dry-run完了。remote mutationは0件です。"
+    except Exception as exc:
+        return {"error": str(exc)}, f"dry-run失敗: {exc}"
+
+
+def publish_youtube_ui(job_id, manifest_value):
+    path = _publish_manifest_path(manifest_value)
+    if not job_id or not path:
+        return {"error": "runとpublish manifestを指定してください。"}, "YouTube投稿の対象がありません。"
+    try:
+        result = JOB_MANAGER.publish(job_id, manifest_path=path)
+        return result, "YouTube投稿処理が完了しました。"
+    except Exception as exc:
+        return {"error": str(exc)}, f"YouTube投稿失敗: {exc}"
+
+
+def refresh_publish_status_ui(manifest_value):
+    path = _publish_manifest_path(manifest_value)
+    if not path:
+        return {"error": "publish manifestを指定してください。"}, "status対象のmanifestがありません。"
+    try:
+        result = refresh_processing_status(path)
+        return result, "processing statusを更新しました。"
+    except Exception as exc:
+        return {"error": str(exc)}, f"status更新失敗: {exc}"
 
 
 
@@ -964,6 +1024,25 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                     out_clip_results = gr.JSON(label="生成クリップ一覧", value=[])
                     out_srt_file = gr.File(label="字幕SRT")
 
+            with gr.Accordion("投稿（明示操作 / YouTube）", open=False):
+                gr.Markdown("render完了後も自動投稿は行いません。対象clip、タイトル、privacyを確認してから投稿準備・dry-run・投稿を個別に実行してください。既定privacyはprivateです。")
+                with gr.Row():
+                    publish_title = gr.Textbox(label="タイトル（空欄時はclip_id）", value="", scale=2)
+                    publish_privacy = gr.Dropdown(
+                        choices=[("private", "private"), ("unlisted", "unlisted"), ("public", "public")],
+                        value="private", label="privacy", scale=1,
+                    )
+                    publish_tags = gr.Textbox(label="タグ（カンマ区切り）", value="", scale=2)
+                publish_description = gr.TextArea(label="説明", value="", lines=3)
+                with gr.Row():
+                    prepare_publish_btn = gr.Button("投稿準備", variant="secondary")
+                    publish_dry_run_btn = gr.Button("dry-run（remote変更なし）")
+                    publish_youtube_btn = gr.Button("YouTubeへ投稿", variant="primary")
+                    refresh_publish_status_btn = gr.Button("processing status更新")
+                publish_manifest_path = gr.Textbox(label="publish manifest path", interactive=False)
+                publish_result = gr.JSON(label="投稿状態", value={})
+                publish_status = gr.Textbox(label="投稿メッセージ", interactive=False)
+
             gr.Markdown("### ハイライト提案へのフィードバック")
             feedback_verdict = gr.Radio(
                 choices=[("良かった", "good"), ("悪かった", "bad"), ("区間を修正", "corrected")], label="評価"
@@ -1148,6 +1227,27 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     ]
     yt_btn.click(process_youtube, inputs=[yt_url] + common_settings, outputs=start_outputs)
     local_btn.click(process_local_file, inputs=[local_path_input, local_file_upload] + common_settings, outputs=start_outputs)
+
+    prepare_publish_btn.click(
+        prepare_publish_ui,
+        inputs=[active_job_id, publish_title, publish_description, publish_tags, publish_privacy],
+        outputs=[publish_manifest_path, publish_result, publish_status],
+    )
+    publish_dry_run_btn.click(
+        dry_run_publish_ui,
+        inputs=publish_manifest_path,
+        outputs=[publish_result, publish_status],
+    )
+    publish_youtube_btn.click(
+        publish_youtube_ui,
+        inputs=[active_job_id, publish_manifest_path],
+        outputs=[publish_result, publish_status],
+    )
+    refresh_publish_status_btn.click(
+        refresh_publish_status_ui,
+        inputs=publish_manifest_path,
+        outputs=[publish_result, publish_status],
+    )
 
     refresh_jobs_btn.click(refresh_job_list, inputs=active_job_id, outputs=job_selector)
     load_job_btn.click(

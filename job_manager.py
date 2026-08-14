@@ -851,5 +851,30 @@ class JobManager:
             thread.join(timeout=timeout)
         return self.get(job_id)
 
+    def prepare_publish(self, job_id: str, **kwargs) -> dict:
+        """Prepare publishing explicitly without changing the render stage."""
+        from publishing.pipeline import prepare_publish_jobs
+
+        with self._lock:
+            manifest = self._load(job_id)
+            if self._pipeline_version(manifest) != "v2":
+                raise ValueError("publishing preparation is supported only for v2 jobs")
+            if manifest.get("status") != "completed":
+                raise ValueError("publishing requires a completed render job")
+            run_dir = manifest["run_dir"]
+        return prepare_publish_jobs(run_dir, **kwargs)
+
+    def publish(self, job_id: str, *, manifest_path=None, **kwargs) -> dict:
+        """Execute an explicit publish action; never runs automatically after render."""
+        from publishing.pipeline import publish_prepared_jobs
+
+        with self._lock:
+            manifest = self._load(job_id)
+            if self._pipeline_version(manifest) != "v2":
+                raise ValueError("publishing is supported only for v2 jobs")
+            if manifest_path is None:
+                manifest_path = Path(manifest["run_dir"]) / "publishing" / "publish_manifest.v1.json"
+        return publish_prepared_jobs(manifest_path, **kwargs)
+
 
 JOB_MANAGER = JobManager()

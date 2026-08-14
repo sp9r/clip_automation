@@ -10,12 +10,15 @@ build/
 
 # 認証情報（絶対にコミットしない）
 credentials/
+data/credentials/
+data/tokens/
 *.env
 .env
 *_oauth.json
 *.json.secret
 client_secret*.json
 token.json
+*.oauth.json
 
 # 生成データ・キャッシュ（大容量バイナリ）
 data/clips/
