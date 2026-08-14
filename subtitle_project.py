@@ -3,6 +3,8 @@ import os
 import uuid
 from copy import deepcopy
 from pathlib import Path
+
+from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
 from ui_helpers import parse_font_weight
 
 
@@ -235,14 +237,21 @@ def create_caption_project(
     height: int = 1080,
     fps: int = 60,
     max_chars: int = 24,
+    max_lines: int = DEFAULT_MAX_LINES,
 ) -> dict:
+    max_chars = validate_max_chars(max_chars)
+    max_lines = validate_max_lines(max_lines)
     project = {
         "schema_version": PROJECT_SCHEMA_VERSION,
         "run_dir": str(run_dir),
         "source_path": str(source_path),
         "edl_path": str(edl_path),
         "output": {"width": int(width), "height": int(height), "fps": int(fps)},
-        "caption_settings": {"max_chars": int(max_chars)},
+        "caption_settings": {
+            "max_chars": max_chars,
+            "max_lines": max_lines,
+            "max_lines_application": "renderer_owned",
+        },
         "default_template_id": default_template_id,
         "captions": [],
     }
@@ -297,17 +306,18 @@ def update_project_from_rows(
     height: int,
     fps: int,
     max_chars: int,
+    max_lines: int = DEFAULT_MAX_LINES,
 ) -> dict:
     templates = load_templates()
     if default_template_id not in templates:
         raise ValueError("デフォルトテンプレートが見つかりません。")
-    width, height, fps, max_chars = int(width), int(height), int(fps), int(max_chars)
+    width, height, fps = int(width), int(height), int(fps)
+    max_chars = validate_max_chars(max_chars)
+    max_lines = validate_max_lines(max_lines)
     if width < 320 or height < 240:
         raise ValueError("解像度は320×240以上にしてください。")
     if not 1 <= fps <= 240:
         raise ValueError("FPSは1〜240で指定してください。")
-    if not 8 <= max_chars <= 80:
-        raise ValueError("字幕の文字数上限は8〜80で指定してください。")
 
     updated_captions = []
     for row_index, row in enumerate(rows or [], 1):
@@ -338,7 +348,11 @@ def update_project_from_rows(
     project["captions"] = updated_captions
     project["default_template_id"] = default_template_id
     project["output"] = {"width": width, "height": height, "fps": fps}
-    project["caption_settings"] = {"max_chars": max_chars}
+    project["caption_settings"] = {
+        "max_chars": max_chars,
+        "max_lines": max_lines,
+        "max_lines_application": "renderer_owned",
+    }
     return project
 
 

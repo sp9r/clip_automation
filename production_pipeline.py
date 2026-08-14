@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from caption import generate_subtitles
+from caption_settings import DEFAULT_MAX_LINES
 from download import download_video
 from job_control import raise_if_cancelled
 from jumpcut import generate_jumpcut_data
@@ -162,6 +163,7 @@ def run_v2_pipeline(
     output_height: int = 1080,
     output_fps: int = 60,
     max_chars: int = 32,
+    max_lines: int = DEFAULT_MAX_LINES,
     use_llm_captions: bool = True,
     caption_model: str = "qwen2.5:14b",
     default_template_id: str = "standard",
@@ -244,18 +246,20 @@ def run_v2_pipeline(
     else:
         _emit(progress_callback, "captions", 0.0, "字幕を生成中")
         caption_result = generate_subtitles(
-            str(clean_path), str(srt_path), use_llm=use_llm_captions, model=caption_model, max_chars=max_chars
+            str(clean_path), str(srt_path), use_llm=use_llm_captions, model=caption_model,
+            max_chars=max_chars, max_lines=max_lines,
         )
         caption_project = create_caption_project(
             captions=caption_result["captions"], source_path=str(source_path), edl_path=str(edl_path),
             run_dir=str(run_dir), default_template_id=default_template_id,
-            width=output_width, height=output_height, fps=output_fps, max_chars=max_chars,
+            width=output_width, height=output_height, fps=output_fps,
+            max_chars=max_chars, max_lines=max_lines,
         )
         save_caption_project(caption_project, caption_project_path)
         create_native_timeline_project(
             run_dir, captions=caption_project["captions"], source_path=str(source_path), edl_path=str(edl_path),
             default_template_id=default_template_id, width=output_width, height=output_height,
-            fps=output_fps, max_chars=max_chars,
+            fps=output_fps, max_chars=max_chars, max_lines=max_lines,
         )
         write_ass_subtitles(caption_project, ass_path)
         _emit(progress_callback, "captions", 1.0, "字幕成果物生成完了")

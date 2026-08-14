@@ -134,6 +134,7 @@ def run_project_pipeline(run_directory: Path, source_path: Path, settings: dict)
             output_height=int(settings["output_height"]),
             output_fps=int(settings["output_fps"]),
             max_chars=int(settings["max_chars"]),
+            max_lines=int(settings.get("max_lines", 2)),
             use_llm_captions=bool(settings["use_llm_captions"]),
             caption_model=str(settings["caption_model"]),
             default_template_id=str(settings["default_template_id"]),

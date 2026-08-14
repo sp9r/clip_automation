@@ -291,6 +291,7 @@ def _run_legacy_pipeline(
     output_height: int = 1080,
     output_fps: int = 60,
     max_chars: int = 32,
+    max_lines: int = 2,
     use_llm_captions: bool = True,
     caption_model: str = "qwen2.5:14b",
     default_template_id: str = "standard",
@@ -386,6 +387,7 @@ def _run_legacy_pipeline(
             use_llm=use_llm_captions,
             model=caption_model,
             max_chars=max_chars,
+            max_lines=max_lines,
         )
         caption_project = create_caption_project(
             captions=caption_result["captions"],
@@ -397,6 +399,7 @@ def _run_legacy_pipeline(
             height=output_height,
             fps=output_fps,
             max_chars=max_chars,
+            max_lines=max_lines,
         )
         save_caption_project(caption_project, caption_project_path)
         create_native_timeline_project(
@@ -410,6 +413,7 @@ def _run_legacy_pipeline(
             height=output_height,
             fps=output_fps,
             max_chars=max_chars,
+            max_lines=max_lines,
         )
         write_ass_subtitles(caption_project, ass_path)
         _emit(progress_callback, "captions", 1.0, "字幕生成完了")
@@ -576,6 +580,7 @@ def main():
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--max-chars", type=int, default=32)
+    parser.add_argument("--max-lines", type=int, default=2)
     parser.add_argument("--no-llm-captions", action="store_true")
     parser.add_argument("--caption-model", default="qwen2.5:14b")
     parser.add_argument(
@@ -604,6 +609,7 @@ def main():
             output_height=args.height,
             output_fps=args.fps,
             max_chars=args.max_chars,
+            max_lines=args.max_lines,
             use_llm_captions=not args.no_llm_captions,
             caption_model=args.caption_model,
             video_encoder=args.encoder,

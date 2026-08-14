@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
+
 from timeline_project import (
     _atomic_json_write,
     _normalize_text,
@@ -129,6 +131,7 @@ def create_native_timeline_project(
     height: int,
     fps: int,
     max_chars: int,
+    max_lines: int = DEFAULT_MAX_LINES,
     timeline_transcript_path: str | os.PathLike | None = None,
 ) -> dict:
     """新規runのcaption stageで、v1ファイルを経由せずv2を生成する。"""
@@ -137,6 +140,8 @@ def create_native_timeline_project(
     word_source_path = Path(timeline_transcript_path).resolve() if timeline_transcript_path else clean_path
     if not word_source_path.is_file():
         raise ValueError(f"timeline用文字起こしが見つかりません: {word_source_path.name}")
+    max_chars = validate_max_chars(max_chars)
+    max_lines = validate_max_lines(max_lines)
     words = build_transcript_words(_load_json(word_source_path))
     # migrate関数の厳密対応契約を共有するが、ディスク上のv1は入力にしない。
     in_memory_contract = {
@@ -145,7 +150,11 @@ def create_native_timeline_project(
         "source_path": str(source_path),
         "edl_path": str(edl_path),
         "output": {"width": int(width), "height": int(height), "fps": int(fps)},
-        "caption_settings": {"max_chars": int(max_chars)},
+        "caption_settings": {
+            "max_chars": max_chars,
+            "max_lines": max_lines,
+            "max_lines_application": "renderer_owned",
+        },
         "default_template_id": default_template_id,
         "captions": captions,
     }

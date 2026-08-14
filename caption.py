@@ -5,6 +5,7 @@ import re
 import urllib.error
 import urllib.request
 from caption_boundary_v2 import optimize_boundaries
+from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
 
 
 TARGET_MIN_CHARS = 4
@@ -742,11 +743,11 @@ def generate_subtitles(
     model: str = "qwen2.5:14b",
     timeout: int = 120,
     max_chars: int = HARD_MAX_CHARS,
+    max_lines: int = DEFAULT_MAX_LINES,
 ) -> dict:
     """Generate SRT captions with LLM-selected semantic boundaries."""
-    max_chars = int(max_chars)
-    if not 8 <= max_chars <= 80:
-        raise ValueError("字幕の文字数上限は8〜80で指定してください。")
+    max_chars = validate_max_chars(max_chars)
+    max_lines = validate_max_lines(max_lines)
     with open(clean_transcript_json, "r", encoding="utf-8") as file:
         segments = json.load(file)
 
@@ -788,7 +789,16 @@ def generate_subtitles(
         f"(区切り方式: {method})"
     )
     print(f" - 保存先: {output_srt}")
-    return {"blocks": len(subtitles), "method": method, "captions": subtitles}
+    return {
+        "blocks": len(subtitles),
+        "method": method,
+        "captions": subtitles,
+        "caption_settings": {
+            "max_chars": max_chars,
+            "max_lines": max_lines,
+            "max_lines_application": "renderer_owned",
+        },
+    }
 
 
 if __name__ == "__main__":
@@ -800,6 +810,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-llm", action="store_true")
     parser.add_argument("--model", default="qwen2.5:14b")
     parser.add_argument("--max-chars", type=int, default=HARD_MAX_CHARS)
+    parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
     args = parser.parse_args()
     generate_subtitles(
         args.clean_transcript_json,
@@ -807,4 +818,5 @@ if __name__ == "__main__":
         use_llm=not args.no_llm,
         model=args.model,
         max_chars=args.max_chars,
+        max_lines=args.max_lines,
     )

@@ -4,6 +4,8 @@ import uuid
 from copy import deepcopy
 from pathlib import Path
 
+from caption_settings import validate_max_chars, validate_max_lines
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_SETTINGS_TEMPLATE_PATH = PROJECT_ROOT / "data" / "user_project_settings.json"
@@ -16,6 +18,7 @@ BUILTIN_PROJECT_SETTINGS = {
         "output_height": 1080,
         "output_fps": 60,
         "max_chars": 32,
+        "max_lines": 2,
         "segmentation_mode": "llm",
         "caption_model": "qwen2.5:14b",
         "default_template_id": "standard",
@@ -28,6 +31,7 @@ BUILTIN_PROJECT_SETTINGS = {
         "output_height": 1920,
         "output_fps": 60,
         "max_chars": 20,
+        "max_lines": 2,
         "segmentation_mode": "llm",
         "caption_model": "qwen2.5:14b",
         "default_template_id": "standard",
@@ -40,6 +44,7 @@ BUILTIN_PROJECT_SETTINGS = {
         "output_height": 720,
         "output_fps": 30,
         "max_chars": 32,
+        "max_lines": 2,
         "segmentation_mode": "heuristic",
         "caption_model": "qwen2.5:14b",
         "default_template_id": "standard",
@@ -64,7 +69,8 @@ def validate_project_settings(settings: dict) -> dict:
         "output_width": int(settings.get("output_width", 1920)),
         "output_height": int(settings.get("output_height", 1080)),
         "output_fps": int(settings.get("output_fps", 60)),
-        "max_chars": int(settings.get("max_chars", 32)),
+        "max_chars": validate_max_chars(settings.get("max_chars")),
+        "max_lines": validate_max_lines(settings.get("max_lines")),
         "segmentation_mode": str(settings.get("segmentation_mode", "llm")),
         "caption_model": str(settings.get("caption_model", "qwen2.5:14b")),
         "default_template_id": str(settings.get("default_template_id", "standard")),
@@ -76,8 +82,6 @@ def validate_project_settings(settings: dict) -> dict:
         raise ValueError("解像度は320×240以上にしてください。")
     if not 1 <= normalized["output_fps"] <= 240:
         raise ValueError("FPSは1〜240で指定してください。")
-    if not 8 <= normalized["max_chars"] <= 80:
-        raise ValueError("字幕の文字数上限は8〜80で指定してください。")
     if normalized["segmentation_mode"] not in {"llm", "heuristic"}:
         raise ValueError("字幕区切り方式が不正です。")
     return normalized

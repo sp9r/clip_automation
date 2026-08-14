@@ -166,12 +166,13 @@ def _job_choices():
     return choices
 
 
-def _settings(width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+def _settings(width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder):
     return {
         "output_width": int(width),
         "output_height": int(height),
         "output_fps": int(fps),
         "max_chars": int(max_chars),
+        "max_lines": int(max_lines),
         "use_llm_captions": segmentation_mode == "llm",
         "caption_model": str(caption_model),
         "default_template_id": str(default_template_id),
@@ -195,7 +196,7 @@ def _extract_file_path(source):
     return str(source)
 
 
-def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+def _start_job(source, is_local, width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder):
     clean_source = _extract_file_path(source)
     if not clean_source:
         gr.Warning("動画またはURLを指定してください。")
@@ -220,6 +221,7 @@ def _start_job(source, is_local, width, height, fps, max_chars, segmentation_mod
                 height,
                 fps,
                 max_chars,
+                max_lines,
                 segmentation_mode,
                 caption_model,
                 default_template_id,
@@ -369,7 +371,7 @@ def resume_job(job_id):
         return _progress_card(None), f"再開失敗: {exc}"
 
 
-def rewind_and_start_job(job_id, stage_id, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+def rewind_and_start_job(job_id, stage_id, width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder):
     if not job_id:
         return _progress_card(None), "runを選択してください。"
     if not stage_id:
@@ -377,7 +379,7 @@ def rewind_and_start_job(job_id, stage_id, width, height, fps, max_chars, segmen
     try:
         JOB_MANAGER.update_settings(
             job_id,
-            _settings(width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder)
+            _settings(width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder)
         )
         manifest = JOB_MANAGER.rewind_and_start(job_id, stage_id)
         return _progress_card(manifest), manifest["message"]
@@ -701,7 +703,7 @@ def apply_template_to_caption(rows, caption_id, template_id):
     return updated, "指定した字幕IDが見つかりません。"
 
 
-def queue_edited_render(job_id, rows, default_template_id, width, height, fps, max_chars, encoder):
+def queue_edited_render(job_id, rows, default_template_id, width, height, fps, max_chars, max_lines, encoder):
     if not job_id:
         return "先にrunを選択してください。"
     try:
@@ -718,6 +720,7 @@ def queue_edited_render(job_id, rows, default_template_id, width, height, fps, m
             height=height,
             fps=fps,
             max_chars=max_chars,
+            max_lines=max_lines,
         )
         save_caption_project(project, project_path)
         write_ass_subtitles(project, run_dir / "captions.ass")
@@ -728,6 +731,7 @@ def queue_edited_render(job_id, rows, default_template_id, width, height, fps, m
                 "output_height": int(height),
                 "output_fps": int(fps),
                 "max_chars": int(max_chars),
+                "max_lines": int(max_lines),
                 "default_template_id": default_template_id,
                 "video_encoder": encoder,
             },
@@ -797,12 +801,13 @@ def delete_template_from_ui(template_id):
 def load_project_settings(preset_id):
     preset = load_project_settings_presets().get(preset_id)
     if not preset:
-        return [gr.update()] * 8 + ["プリセットが見つかりません。"]
+        return [gr.update()] * 9 + ["プリセットが見つかりません。"]
     return (
         preset["output_width"],
         preset["output_height"],
         preset["output_fps"],
         preset["max_chars"],
+        preset.get("max_lines", 2),
         preset["segmentation_mode"],
         preset["caption_model"],
         preset["default_template_id"],
@@ -811,7 +816,7 @@ def load_project_settings(preset_id):
     )
 
 
-def save_project_settings_from_ui(preset_id, name, width, height, fps, max_chars, segmentation_mode, caption_model, default_template_id, encoder):
+def save_project_settings_from_ui(preset_id, name, width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder):
     try:
         saved = save_project_settings_preset({
             "id": preset_id,
@@ -820,6 +825,7 @@ def save_project_settings_from_ui(preset_id, name, width, height, fps, max_chars
             "output_height": height,
             "output_fps": fps,
             "max_chars": max_chars,
+            "max_lines": max_lines,
             "segmentation_mode": segmentation_mode,
             "caption_model": caption_model,
             "default_template_id": default_template_id,
@@ -947,7 +953,8 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 value=1080, label="縦解像度（px）", minimum=240, maximum=7680
             )
             output_fps = gr.Number(value=60, label="FPS", minimum=1, maximum=240)
-            max_chars = gr.Number(value=32, label="字幕の文字数上限", minimum=8, maximum=80)
+            max_chars = gr.Number(value=32, label="字幕ブロックの文字数上限", minimum=8, maximum=80)
+            max_lines = gr.Number(value=2, label="字幕の最大行数", minimum=1, maximum=16, precision=0)
         with gr.Row():
             segmentation_mode = gr.Dropdown(
                 choices=[("高品質LLM自動分割（低速）", "llm"), ("ルールベース（高速）", "heuristic")],
@@ -1189,7 +1196,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             template_status = gr.Textbox(label="テンプレート状態")
 
     common_settings = [
-        output_width, output_height, output_fps, max_chars, segmentation_mode,
+        output_width, output_height, output_fps, max_chars, max_lines, segmentation_mode,
         caption_model, default_template, video_encoder,
     ]
     refresh_health_btn.click(
@@ -1333,7 +1340,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         queue_edited_render,
         inputs=[
             active_job_id, caption_table, default_template, output_width,
-            output_height, output_fps, max_chars, video_encoder,
+            output_height, output_fps, max_chars, max_lines, video_encoder,
         ],
         outputs=editor_status,
     )

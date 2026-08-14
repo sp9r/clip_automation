@@ -19,6 +19,7 @@ from pipeline import (
 )
 from subtitle_project import load_caption_project
 from errors import PipelineUserError
+from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
 
 
 MANIFEST_NAME = "job_manifest.json"
@@ -50,6 +51,7 @@ V2_STAGE_ARTIFACTS = {
 
 SETTING_STAGE = {
     "max_chars": "captions",
+    "max_lines": "captions",
     "use_llm_captions": "captions",
     "caption_model": "captions",
     "default_template_id": "captions",
@@ -61,6 +63,7 @@ SETTING_STAGE = {
 
 V2_SETTING_STAGE = {
     "max_chars": "captions",
+    "max_lines": "captions",
     "use_llm_captions": "captions",
     "caption_model": "captions",
     "default_template_id": "captions",
@@ -360,6 +363,11 @@ class JobManager:
     ) -> dict:
         with self._lock:
             stage_definitions_for(pipeline_version)
+            settings = dict(settings)
+            settings["max_chars"] = validate_max_chars(settings.get("max_chars"))
+            settings["max_lines"] = validate_max_lines(
+                settings.get("max_lines", DEFAULT_MAX_LINES)
+            )
             request_key = _request_key(str(source), is_local, settings, pipeline_version)
             for manifest_path in sorted(
                 self.runs_dir.glob(f"*/{MANIFEST_NAME}"), reverse=True
@@ -410,6 +418,7 @@ class JobManager:
             "output_height": 1080,
             "output_fps": 60,
             "max_chars": 32,
+            "max_lines": DEFAULT_MAX_LINES,
             "use_llm_captions": True,
             "caption_model": "qwen2.5:14b",
             "default_template_id": "standard",
@@ -425,6 +434,7 @@ class JobManager:
                         "output_height": int(project["output"]["height"]),
                         "output_fps": int(project["output"]["fps"]),
                         "max_chars": int(project["caption_settings"]["max_chars"]),
+                        "max_lines": int(project["caption_settings"].get("max_lines", DEFAULT_MAX_LINES)),
                         "default_template_id": project["default_template_id"],
                     }
                 )
@@ -554,6 +564,7 @@ class JobManager:
                 output_height=settings["output_height"],
                 output_fps=settings["output_fps"],
                 max_chars=settings["max_chars"],
+                max_lines=settings.get("max_lines", DEFAULT_MAX_LINES),
                 use_llm_captions=settings["use_llm_captions"],
                 caption_model=settings["caption_model"],
                 default_template_id=settings["default_template_id"],
@@ -793,6 +804,11 @@ class JobManager:
             active = self._active.get(job_id)
             if active and active["thread"].is_alive():
                 raise RuntimeError("実行中の設定は変更できません。先に停止してください。")
+            updates = dict(updates)
+            if "max_chars" in updates:
+                updates["max_chars"] = validate_max_chars(updates["max_chars"])
+            if "max_lines" in updates:
+                updates["max_lines"] = validate_max_lines(updates["max_lines"])
             changed = [key for key, value in updates.items() if manifest["settings"].get(key) != value]
             manifest["settings"].update(updates)
             if invalidate and changed:
