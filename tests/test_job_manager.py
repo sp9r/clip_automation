@@ -76,12 +76,14 @@ class JobManagerTests(unittest.TestCase):
                 is_local=False,
                 settings=self._settings(),
                 auto_start=False,
+                pipeline_version="legacy",
             )
             second = manager.create_job(
                 "https://example.com/video",
                 is_local=False,
                 settings=self._settings(),
                 auto_start=False,
+                pipeline_version="legacy",
             )
 
             self.assertEqual(first["job_id"], second["job_id"])
@@ -97,6 +99,7 @@ class JobManagerTests(unittest.TestCase):
                 is_local=False,
                 settings=self._settings(),
                 auto_start=False,
+                pipeline_version="legacy",
             )
             job_id = manifest["job_id"]
             stored = manager._load(job_id)
@@ -124,6 +127,7 @@ class JobManagerTests(unittest.TestCase):
                 is_local=False,
                 settings=self._settings(),
                 auto_start=False,
+                pipeline_version="legacy",
             )
             job_id = created["job_id"]
             run_dir = Path(created["run_dir"])
@@ -148,6 +152,7 @@ class JobManagerTests(unittest.TestCase):
             created = manager.create_job(
                 "https://example.com/video", is_local=False,
                 settings=self._settings(), auto_start=False,
+                pipeline_version="legacy",
             )
             stored = manager._load(created["job_id"])
             for stage in stored["stages"].values():
@@ -167,6 +172,7 @@ class JobManagerTests(unittest.TestCase):
             created = manager.create_job(
                 "https://example.com/video", is_local=False,
                 settings=self._settings(), auto_start=False,
+                pipeline_version="legacy",
             )
             path = manager._manifest_path(created["job_id"])
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -178,7 +184,7 @@ class JobManagerTests(unittest.TestCase):
 
             migrated = manager._load(created["job_id"])
 
-            self.assertEqual(migrated["schema_version"], 2)
+            self.assertEqual(migrated["schema_version"], 3)
             self.assertIn("input_fingerprint", migrated["stages"]["render"])
 
 
