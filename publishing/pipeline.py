@@ -282,7 +282,10 @@ def publish_prepared_jobs(
                 remote.update({"video_id": video_id, "url": response.get("url") or f"https://www.youtube.com/watch?v={video_id}"})
                 _save_state(path, manifest, clip_id, state="uploaded", remote=remote, error=None)
             else:
-                _save_state(path, manifest, clip_id, state="uploaded", remote=remote, error=None)
+                # A persisted remote ID is already the durable result. Avoid an
+                # unnecessary local atomic rewrite on the idempotent no-op path.
+                if item["state"] != "uploaded" or item.get("error") is not None:
+                    _save_state(path, manifest, clip_id, state="uploaded", remote=remote, error=None)
             thumbnail = item["thumbnail"]
             if thumbnail.get("path") and thumbnail.get("state") != "completed":
                 thumbnail_path = resolve_relative(thumbnail["path"], publishing_dir)
@@ -316,7 +319,7 @@ def publish_prepared_jobs(
                         _save_state(path, manifest, clip_id, state="canceled", remote=remote, error={"type": "Canceled", "message": "publish canceled", "clip_id": clip_id})
                         break
                     time.sleep(max(0.0, processing_interval))
-            elif manifest["clips"][[c["clip_id"] for c in manifest["clips"]].index(clip_id)]["state"] not in {"uploaded_with_thumbnail_error"}:
+            elif manifest["clips"][[c["clip_id"] for c in manifest["clips"]].index(clip_id)]["state"] not in {"uploaded", "uploaded_with_thumbnail_error"}:
                 _save_state(path, manifest, clip_id, state="uploaded", remote=remote, error=None)
         except PipelineCancelled:
             _save_state(
