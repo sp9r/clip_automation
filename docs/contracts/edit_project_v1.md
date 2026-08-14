@@ -61,7 +61,7 @@ clip_automation --write/validate--> edit_project.json --read/edit/render--> vide
 - `source_run_id`: 入力runを識別する非空文字列。
 - `writer_version`: writer実装を識別する非空文字列。
 - `schema_version`: トップレベルと同じ`edit_project.v1`。
-- `input_hashes`: 入力artifact名をkey、SHA-256 hex digestをvalueとする非空object。Phase 1ではcaption project、transcript words、EDL、edit regions、source mediaを記録する。
+- `input_hashes`: 実際に使用した入力artifact名をkey、SHA-256 hex digestをvalueとする非空object。legacy経路では`edit_regions.json`、planning経路では`derived:planning_regions.json`を記録し、存在するだけで未使用のlegacy artifactは混ぜない。
 - `source_media_probe`: source mediaの`duration`、`width`、`height`、`fps`を含むobject。各値は有限の正数とする。
 - `diagnostics`: writerが生成したwarning/unsupported/errorの配列。errorまたはunsupportedが残るprojectは公開しない。
 
@@ -233,7 +233,7 @@ source video/audioを参照する配列。
 - word timingはsource/original timeではなく最終sequence timelineである。jumpcut後のsequence時刻を記録し、source mappingを推測して追加しない。
 - display textがtranscript wordsの連結と一致しないcaptionは、caption自体を生成・render可能な状態で保持し、wordsだけを省略してwarning diagnosticを残す。
 - wordがkeep/delete境界を部分的に跨ぐ場合は、安全なword timingを作れないためbuild error `word_crosses_delete_boundary`とする。captionを不完全なwords付きで生成したり、比例推定で補正したりしない。
-- `words`の追加は`schema_version: edit_project.v1`のまま行うadditive optional metadataである。writer監査用`metadata.writer_version`は`clip_automation.edit_project_v1/2`へ更新する。
+- `words`の追加は`schema_version: edit_project.v1`のまま行うadditive optional metadataである。writer監査用`metadata.writer_version`は`clip_automation.edit_project_v1/3`へ更新する。
 - Phase 1 writerは`source_caption_id`、`source_word_ids`、`source_text`をcaptionの対応情報として保持する。`source`を保持できない不連続区間では、sequence時間を正本とし、diagnosticで理由を残す。
 - `style`の意味はvideo_editorが所有する。未知のstyle keyはreaderが保持できる限り保持し、renderできない場合はdiagnosticを出す。
 - `enabled=false`のcaptionはrender対象外だが、編集projectから自動削除しない。
@@ -248,6 +248,14 @@ source video/audioを参照する配列。
 - `display_text`（edit_projectでは`text`）: editorへ表示する値。
 
 共通のdisplay normalizationは`、。！？!?…・〜～`の連続だけを除去し、空白やその他の文字は変更しない。`as_transcribed`はsourceと同一、`display_normalized`はsourceへこのnormalizationを適用した値でなければならない。`manually_corrected`は保存済み表示を使うが、transcript word列から安全に再構成できないためoptional editor wordsを省略する。
+
+### zero-duration wordとplanning/adapter境界
+
+`transcript_words.json`のwordは`timeline_start == timeline_end`のpoint eventを取り得る。`end < start`だけを不正とし、同時刻のwordは入力順を保持する。planningではpointをその時刻を含むwindowへ所属させる（overlap windowでは重複し得る）。provenanceは元wordの安定ordinalを使い、同じ時刻・同じ本文でも別identityを統合しない。
+
+edit_project adapterはpoint wordをpositive-duration interval mapperへ渡さない。keep/delete regionsは半開区間 `[start, end)` として判定し、keepの直後にdeleteが始まる境界のpointはdelete、deleteの直後にkeepが始まる境界のpointはkeepとする。timeline末尾のpointだけは最終regionに所属させる。keepされたpoint wordはcaptionのsource ownershipと表示本文へ残すが、単語単位のsequence durationを作らない。
+
+point wordを含むcaptionはrender可能性を優先し、optionalなcaption `words` metadata全体を省略してwarning `caption_word_metadata_omitted_zero_duration_word`（source word IDと件数）を記録する。pointだけで構成されるcaption runは安全なtimeline durationを持たないため、`caption_zero_duration_only_run`でfail closedする。deleteされたpointは表示本文の再構成対象から除外する。`display_normalized`は各runのsource word本文へ同じnormalizationを適用し、`manually_corrected`が複数runへ分割される場合は文字単位の推定をせず`caption_split_unsafe`としてunsupportedにする。
 
 句読点だけのsource wordはownership範囲へ保持するが、display projectionで空のeditor wordを生成しない。adapterはwarningを残してwords全体を省略する。
 
