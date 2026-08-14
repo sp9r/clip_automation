@@ -87,6 +87,20 @@
 
 CLIは最初の`pending` sampleから表示し、保存後もpending順で再開する。`quit`しても未レビューsampleはpendingのまま残るため、次回同じコマンドで続きから再開できる。
 
+## Strict-clean human review
+
+`caption_diagnostics.v1`の`strict_review_eligible`を使うevaluation-only filterを利用できる。
+
+```powershell
+.venv\Scripts\python.exe caption_real_evaluation.py review data\evaluations\caption_quality_real_20260814\caption_review.v1.json --diagnostics data\evaluations\caption_quality_real_20260814\caption_diagnostics.v1.json --filter strict-clean
+```
+
+strict-cleanはgeneration成功、raw source fidelity exact、timestamp validのsampleだけを表示する。punctuation-only、generation-error、その他の除外sampleはartifactから削除せず、既存の`human_review`も変更しない。途中終了後は同じcommandでstrict対象の次のpendingから再開する。
+
+操作は`g=good`、`a=acceptable`、`b=bad`、`s=skip`、`q=quit`で、コンソールでは入力後Enterする。`bad`の場合だけboundary index、reason等を追加入力する。ratingは人間だけが入力する。
+
+review後のstrict対象集計は、同じdirectoryのignored `caption_human_review_summary.v1.json`へ保存する。summaryにはreviewed/pending、good/acceptable/bad、automatic acceptance rate、bad boundary/reason、caption length bucket × rating、duration bucket × ratingを含める。caption lengthはsample内の最大caption長、durationはsample内の最大caption durationで分類する。
+
 ## 禁止事項
 
 - LLMにgolden boundaryを自動生成させない

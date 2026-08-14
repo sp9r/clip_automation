@@ -639,37 +639,197 @@ def _parse_int_list(value: str) -> list[int]:
         raise ValueError("boundary indexはカンマ区切り整数です。") from exc
 
 
-def review_interactive(path: str | Path, *, limit: int | None = None) -> None:
+def _load_strict_clean_ids(path: str | Path) -> set[str]:
+    try:
+        with Path(path).open("r", encoding="utf-8") as file:
+            diagnostics = json.load(file)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"diagnostic artifactを読み込めません: {exc}") from exc
+    if not isinstance(diagnostics, dict) or diagnostics.get("artifact_type") != "caption_diagnostics.v1":
+        raise ValueError("caption_diagnostics.v1 artifactではありません。")
+    samples = diagnostics.get("samples")
+    if not isinstance(samples, list):
+        raise ValueError("diagnostic samplesが配列ではありません。")
+    strict_ids = set()
+    for sample in samples:
+        eligibility = sample.get("review_eligible_for_segmentation", {})
+        if eligibility.get("strict_review_eligible") is True:
+            sample_id = sample.get("sample_id")
+            if not isinstance(sample_id, str) or not sample_id:
+                raise ValueError("strict diagnostic sample_idが不正です。")
+            if sample_id in strict_ids:
+                raise ValueError(f"diagnostic sample_idが重複しています: {sample_id}")
+            strict_ids.add(sample_id)
+    expected = diagnostics.get("aggregate", {}).get("strict_review_eligible_count")
+    if isinstance(expected, int) and expected != len(strict_ids):
+        raise ValueError("diagnostic strict review件数とsample一覧が一致しません。")
+    return strict_ids
+
+
+def _review_length_bucket(length: int) -> str:
+    if length <= 12:
+        return "<=12"
+    if length <= 16:
+        return "13-16"
+    if length <= 20:
+        return "17-20"
+    if length <= 24:
+        return "21-24"
+    if length <= 28:
+        return "25-28"
+    if length <= 32:
+        return "29-32"
+    return "over_32"
+
+
+def _review_duration_bucket(duration: float) -> str:
+    if duration < 1:
+        return "<1s"
+    if duration < 2:
+        return "1-2s"
+    if duration < 3:
+        return "2-3s"
+    if duration < 4:
+        return "3-4s"
+    if duration < 5:
+        return "4-5s"
+    return "over_5s"
+
+
+def _review_summary(document: dict, sample_ids: set[str], *, filter_name: str) -> dict:
+    samples = [sample for sample in document["samples"] if sample.get("sample_id") in sample_ids]
+    ratings = {"good": 0, "acceptable": 0, "bad": 0}
+    reason_counts = Counter()
+    length_by_rating = defaultdict(lambda: {"good": 0, "acceptable": 0, "bad": 0})
+    duration_by_rating = defaultdict(lambda: {"good": 0, "acceptable": 0, "bad": 0})
+    bad_boundary_count = 0
+    reviewed = pending = 0
+    for sample in samples:
+        review = sample["human_review"]
+        if review["status"] == "reviewed":
+            reviewed += 1
+            rating = review.get("rating")
+            if rating in ratings:
+                ratings[rating] += 1
+            if rating == "bad":
+                bad_boundary_count += len(review.get("bad_boundaries", []))
+                reason_counts.update(review.get("reasons", []))
+            captions = sample.get("step2", {}).get("captions", [])
+            max_length = max((len(str(caption.get("text", ""))) for caption in captions), default=0)
+            max_duration = max((max(0.0, float(caption["end"]) - float(caption["start"])) for caption in captions), default=0.0)
+            if rating in ratings:
+                length_by_rating[_review_length_bucket(max_length)][rating] += 1
+                duration_by_rating[_review_duration_bucket(max_duration)][rating] += 1
+        else:
+            pending += 1
+    return {
+        "schema_version": 1,
+        "artifact_type": "caption_human_review_summary.v1",
+        "filter": filter_name,
+        "sample_count": len(samples),
+        "reviewed": reviewed,
+        "pending": pending,
+        "rating_counts": ratings,
+        "automatic_acceptance_count": ratings["good"] + ratings["acceptable"],
+        "automatic_acceptance_rate": ((ratings["good"] + ratings["acceptable"]) / reviewed) if reviewed else 0.0,
+        "bad_boundary_count": bad_boundary_count,
+        "bad_reason_counts": dict(sorted(reason_counts.items())),
+        "length_bucket_by_rating": {key: value for key, value in sorted(length_by_rating.items())},
+        "duration_bucket_by_rating": {key: value for key, value in sorted(duration_by_rating.items())},
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _write_review_summary(path: str | Path, summary: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def _print_review_sample(sample: dict) -> None:
+    captions = sample.get("step2", {}).get("captions", [])
+    ranges = _caption_ranges(sample.get("source_words", []), captions)
+    print(f"\n[{sample['sample_id']}] categories={','.join(sample.get('categories', []))}")
+    print(f"原文: {sample.get('source_text', '')}")
+    print("tokens: " + " ".join(f"[{index}:{word.get('word', '')}]" for index, word in enumerate(sample.get("source_words", []))))
+    print("current captions:")
+    for index, caption in enumerate(captions):
+        duration = max(0.0, float(caption["end"]) - float(caption["start"]))
+        word_range = ranges[index] if index < len(ranges) else None
+        range_text = f", words={word_range[0]}-{word_range[1]}" if word_range else ""
+        print(f"  {index}: {caption['text']} | {caption['start']:.3f}-{caption['end']:.3f}s | chars={len(str(caption['text']))} | duration={duration:.3f}s{range_text}")
+    print("boundaries:")
+    for boundary in sample.get("step2", {}).get("boundaries", []):
+        diagnostic = boundary.get("diagnostic", {})
+        print(
+            "  index={index} pause={pause:.3f} category={category} generic_protected={protected} forced={forced}".format(
+                index=boundary.get("boundary_index"),
+                pause=float(boundary.get("pause_after", boundary.get("pause_before", 0.0))),
+                category=diagnostic.get("category", "unknown"),
+                protected=diagnostic.get("generic_protected", False),
+                forced=boundary.get("forced_due_to_constraint", False),
+            )
+        )
+
+
+def review_interactive(
+    path: str | Path,
+    *,
+    limit: int | None = None,
+    diagnostics_path: str | Path | None = None,
+    review_filter: str = "all",
+    summary_output: str | Path | None = None,
+) -> dict:
     document = load_review_document(path)
+    if review_filter not in {"all", "strict-clean"}:
+        raise ValueError("review filterはallまたはstrict-cleanです。")
+    strict_ids = _load_strict_clean_ids(diagnostics_path) if review_filter == "strict-clean" else {
+        sample["sample_id"] for sample in document["samples"]
+    }
+    if review_filter == "strict-clean":
+        document_ids = {sample["sample_id"] for sample in document["samples"]}
+        missing = strict_ids - document_ids
+        if missing:
+            raise ValueError(f"diagnosticにreview artifactへ存在しないsampleがあります: {sorted(missing)}")
+    summary_path = Path(summary_output) if summary_output else Path(path).with_name("caption_human_review_summary.v1.json")
     reviewed = 0
+    print(f"review filter={review_filter} eligible={len(strict_ids)} reviewed={_review_summary(document, strict_ids, filter_name=review_filter)['reviewed']} pending={_review_summary(document, strict_ids, filter_name=review_filter)['pending']}")
     while True:
-        pending = [sample for sample in document["samples"] if sample["human_review"]["status"] == "pending"]
+        pending = [
+            sample for sample in document["samples"]
+            if sample["sample_id"] in strict_ids and sample["human_review"]["status"] == "pending"
+        ]
         if not pending or (limit is not None and reviewed >= limit):
             break
         sample = pending[0]
-        print(f"\n[{sample['sample_id']}] categories={','.join(sample.get('categories', []))}")
-        print(f"原文: {sample['source_text']}")
-        print("字幕:")
-        for index, caption in enumerate(sample["step2"]["captions"]):
-            print(f"  {index}: {caption['text']} ({caption['start']:.3f}-{caption['end']:.3f})")
-        print("rating: good / acceptable / bad / skip / quit")
+        _print_review_sample(sample)
+        print("rating: g=good / a=acceptable / b=bad / s=skip / q=quit")
         rating = input("> ").strip().lower()
-        if rating == "quit":
+        rating = {"g": "good", "a": "acceptable", "b": "bad"}.get(rating, rating)
+        if rating in {"q", "quit"}:
             break
-        if rating == "skip":
+        if rating in {"s", "skip"}:
             continue
         if rating not in RATINGS:
             print("不正なratingです。")
             continue
-        bad = _parse_int_list(input("bad boundary index (comma separated): "))
-        preferred = _parse_int_list(input("preferred boundary index (comma separated): "))
-        raw_reasons = input("reasons (comma separated): ").strip()
-        reasons = [item.strip() for item in raw_reasons.split(",") if item.strip()]
-        segmentation_bad = input("segmentation_bad? [y/N] ").strip().lower() == "y"
-        transcription_bad = input("transcription_bad? [y/N] ").strip().lower() == "y"
-        exclude = input("exclude from boundary evaluation? [y/N] ").strip().lower() == "y"
-        preferred_system = input("preferred system (heuristic/llm/tie/neither/blank): ").strip().lower() or None
-        notes = input("notes: ")
+        bad = preferred = []
+        reasons = []
+        segmentation_bad = transcription_bad = exclude = False
+        preferred_system = None
+        notes = ""
+        if rating == "bad":
+            bad = _parse_int_list(input("bad boundary index (comma separated, blank可): "))
+            preferred = _parse_int_list(input("preferred boundary index (comma separated, blank可): "))
+            raw_reasons = input("reasons (comma separated, blank可): ").strip()
+            reasons = [item.strip() for item in raw_reasons.split(",") if item.strip()]
+            segmentation_bad = input("segmentation_bad? [y/N] ").strip().lower() == "y"
+            transcription_bad = input("transcription_bad? [y/N] ").strip().lower() == "y"
+            exclude = input("exclude from boundary evaluation? [y/N] ").strip().lower() == "y"
+            preferred_system = input("preferred system (heuristic/llm/tie/neither/blank): ").strip().lower() or None
+            notes = input("notes: ")
         document = apply_review(
             document,
             sample["sample_id"],
@@ -685,7 +845,13 @@ def review_interactive(path: str | Path, *, limit: int | None = None) -> None:
         )
         write_review_document(path, document)
         reviewed += 1
-        print(f"保存しました。残りpending: {document['aggregate']['pending_review_count']}")
+        _write_review_summary(summary_path, _review_summary(document, strict_ids, filter_name=review_filter))
+        summary = _review_summary(document, strict_ids, filter_name=review_filter)
+        print(f"保存しました。scope reviewed={summary['reviewed']} pending={summary['pending']}")
+    summary = _review_summary(document, strict_ids, filter_name=review_filter)
+    _write_review_summary(summary_path, summary)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return summary
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -703,6 +869,9 @@ def _build_parser() -> argparse.ArgumentParser:
     review = subparsers.add_parser("review")
     review.add_argument("artifact")
     review.add_argument("--limit", type=int, default=None)
+    review.add_argument("--diagnostics", default=None)
+    review.add_argument("--filter", dest="review_filter", choices=("all", "strict-clean"), default="all")
+    review.add_argument("--summary-output", default=None)
     return parser
 
 
@@ -733,7 +902,15 @@ def main(argv: list[str] | None = None) -> int:
         document = load_review_document(args.artifact)
         print(json.dumps({"valid": True, "pending_review_count": document["aggregate"]["pending_review_count"]}, ensure_ascii=False))
         return 0
-    review_interactive(args.artifact, limit=args.limit)
+    if args.review_filter == "strict-clean" and not args.diagnostics:
+        raise SystemExit("strict-clean filterには--diagnosticsが必要です。")
+    review_interactive(
+        args.artifact,
+        limit=args.limit,
+        diagnostics_path=args.diagnostics,
+        review_filter=args.review_filter,
+        summary_output=args.summary_output,
+    )
     return 0
 
 

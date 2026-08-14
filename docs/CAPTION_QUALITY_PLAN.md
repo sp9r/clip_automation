@@ -274,6 +274,18 @@ Step 3の100sampleをread-onlyで再診断し、元の`caption_review.v1.json`�
 
 字幕の区切り自然さを人手で確認する最初の候補は、元artifactを削除せず、strict clean 74件から開始する。句読点のみ25件はraw/normalized方針を決定していないため別subsetとして扱い、generation error 1件は自然さreviewの母集団へ混ぜない。既存review CLIのdefault挙動と`human_review` statusは維持する。
 
+## Step 3.2: Strict-Clean Human Boundary Review
+
+Step 3.1のdiagnostic artifactを使い、`strict_review_eligible=74`のsampleだけを人手review対象にする。punctuation-only 25件とgeneration-error 1件は表示対象から除外するが、元の100sample artifactから削除せず、既存`human_review`も変更しない。今回の作業ではratingを入力せず、production字幕アルゴリズム、optimizer、LLM、renderer、`video_editor`を変更しない。
+
+review CLIは次で起動する。`g/a/b/s/q`の1文字入力（コンソールではEnter確定）に対応し、`bad`の場合だけboundary indexとreasonを追加で聞く。tokens、current captions、boundary index、caption start/end、文字数、duration、pause、category、generic protected、forced constraintを表示する。strict対象のpendingだけを順に処理し、quit後は同じcommandで次のpendingから再開する。
+
+```powershell
+.venv\Scripts\python.exe caption_real_evaluation.py review data\evaluations\caption_quality_real_20260814\caption_review.v1.json --diagnostics data\evaluations\caption_quality_real_20260814\caption_diagnostics.v1.json --filter strict-clean
+```
+
+review結果はignored `caption_human_review_summary.v1.json`へ保存する。summaryの正本項目はstrict clean total、reviewed、pending、good、acceptable、bad、`(good + acceptable) / reviewed`、bad boundary count、bad reason、length bucket × rating、duration bucket × ratingである。length bucketは`<=12`、`13-16`、`17-20`、`21-24`、`25-28`、`29-32`、duration bucketは`<1s`、`1-2s`、`2-3s`、`3-4s`、`4-5s`を使う。threshold変更やStep 4移行の判断はこのreview完了後に別途行う。
+
 ## Step 1で解決していない問題
 
 - `max_lines=2` の視覚結果は、現時点では `clip_automation` のSRT本文だけでは保証しない。
