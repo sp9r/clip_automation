@@ -1,9 +1,11 @@
 import copy
 import math
 import unittest
+from decimal import Decimal
 
 from edit_project import (
     EditProjectValidationError,
+    _decimal_seconds,
     build_sequence_clip_mappings,
     build_source_timeline_mapping,
     map_timeline_interval_to_sequence,
@@ -211,6 +213,60 @@ class ValidatorTests(unittest.TestCase):
             invalid = copy.deepcopy(project)
             mutation(invalid["captions"][0])
             self.assertTrue(validate_edit_project(invalid), invalid)
+
+    def test_caption_word_decimal_adjacency_does_not_create_float_overlap(self):
+        caption = {
+            "id": "caption_1", "track_id": "C1", "text": "AB", "timeline": {"start": 13.88, "duration": 0.52},
+            "enabled": True, "words": [
+                {"id": "source-word:1", "text": "A", "timeline": {"start": 13.88, "duration": 0.32}},
+                {"id": "source-word:2", "text": "B", "timeline": {"start": 14.2, "duration": 0.2}},
+            ], "source_word_ids": [1, 2]
+        }
+        self.assertEqual(validate_edit_project(_project(clips=[], captions=[caption], duration=14.4)), [])
+
+    def test_caption_word_true_submicrosecond_overlap_is_rejected(self):
+        caption = {
+            "id": "caption_1", "track_id": "C1", "text": "AB", "timeline": {"start": 13.88, "duration": 0.52},
+            "enabled": True, "words": [
+                {"id": "source-word:1", "text": "A", "timeline": {"start": 13.88, "duration": 0.320000000000001}},
+                {"id": "source-word:2", "text": "B", "timeline": {"start": 14.2, "duration": 0.2}},
+            ], "source_word_ids": [1, 2]
+        }
+        issues = validate_edit_project(_project(clips=[], captions=[caption], duration=14.4))
+        self.assertIn("captions[0].words[1] overlaps or reverses the previous word", issues)
+
+    def test_caption_word_true_microsecond_overlap_is_rejected(self):
+        caption = {
+            "id": "caption_1", "track_id": "C1", "text": "AB", "timeline": {"start": 13.88, "duration": 0.52},
+            "enabled": True, "words": [
+                {"id": "source-word:1", "text": "A", "timeline": {"start": 13.88, "duration": 0.320001}},
+                {"id": "source-word:2", "text": "B", "timeline": {"start": 14.2, "duration": 0.2}},
+            ], "source_word_ids": [1, 2]
+        }
+        issues = validate_edit_project(_project(clips=[], captions=[caption], duration=14.4))
+        self.assertIn("captions[0].words[1] overlaps or reverses the previous word", issues)
+
+    def test_caption_word_decimal_exact_end_and_overrun(self):
+        exact = {
+            "id": "caption_1", "track_id": "C1", "text": "AB", "timeline": {"start": 13.88, "duration": 0.52},
+            "enabled": True, "words": [
+                {"id": "source-word:1", "text": "A", "timeline": {"start": 13.88, "duration": 0.32}},
+                {"id": "source-word:2", "text": "B", "timeline": {"start": 14.2, "duration": 0.2}},
+            ], "source_word_ids": [1, 2]
+        }
+        self.assertEqual(validate_edit_project(_project(clips=[], captions=[exact], duration=14.4)), [])
+        overrun = copy.deepcopy(exact)
+        overrun["words"][1]["timeline"]["duration"] = 0.200001
+        issues = validate_edit_project(_project(clips=[], captions=[overrun], duration=14.4))
+        self.assertIn("captions[0].words[1] ends after the caption", issues)
+
+    def test_decimal_seconds_uses_string_semantics_without_quantization(self):
+        self.assertEqual(_decimal_seconds(13.88, "time"), Decimal("13.88"))
+        self.assertEqual(_decimal_seconds("14.200001", "time"), Decimal("14.200001"))
+        with self.assertRaises(EditProjectValidationError):
+            _decimal_seconds(float("nan"), "time")
+        with self.assertRaises(EditProjectValidationError):
+            _decimal_seconds(float("inf"), "time")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 
@@ -65,6 +66,18 @@ def _finite_number(value: Any, label: str, *, minimum: float | None = None) -> f
         raise EditProjectValidationError(f"{label} must be a finite number")
     if minimum is not None and number < minimum - TIME_EPSILON:
         raise EditProjectValidationError(f"{label} must be >= {minimum}")
+    return number
+
+
+def _decimal_seconds(value: Any, label: str) -> Decimal:
+    """Parse serialized seconds without reintroducing binary float artifacts."""
+
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise EditProjectValidationError(f"{label} must be a finite number") from error
+    if not number.is_finite():
+        raise EditProjectValidationError(f"{label} must be a finite number")
     return number
 
 
@@ -517,14 +530,15 @@ def _validate_caption_words(words: Any, label: str, caption_text: Any, timeline:
         return
     word_ids: set[str] = set()
     texts: list[str] = []
-    previous_end: float | None = None
-    caption_start: float | None = None
-    caption_end: float | None = None
+    previous_end: Decimal | None = None
+    caption_start: Decimal | None = None
+    caption_end: Decimal | None = None
     if isinstance(timeline, dict):
         try:
-            caption_start = float(timeline["start"])
-            caption_end = caption_start + float(timeline["duration"])
-        except (KeyError, TypeError, ValueError):
+            caption_start = _decimal_seconds(timeline["start"], f"{label}.timeline.start")
+            caption_duration = _decimal_seconds(timeline["duration"], f"{label}.timeline.duration")
+            caption_end = caption_start + caption_duration
+        except (EditProjectValidationError, KeyError, TypeError, ValueError):
             pass
     for index, word in enumerate(words):
         word_label = f"{label}.words[{index}]"
@@ -547,8 +561,9 @@ def _validate_caption_words(words: Any, label: str, caption_text: Any, timeline:
         word_timeline = word.get("timeline")
         if isinstance(word_timeline, dict):
             try:
-                start = float(word_timeline["start"])
-                end = start + float(word_timeline["duration"])
+                start = _decimal_seconds(word_timeline["start"], f"{word_label}.timeline.start")
+                duration = _decimal_seconds(word_timeline["duration"], f"{word_label}.timeline.duration")
+                end = start + duration
                 if caption_start is not None and start < caption_start:
                     issues.append(f"{word_label} starts before the caption")
                 if caption_end is not None and end > caption_end:
@@ -556,7 +571,7 @@ def _validate_caption_words(words: Any, label: str, caption_text: Any, timeline:
                 if previous_end is not None and start < previous_end:
                     issues.append(f"{word_label} overlaps or reverses the previous word")
                 previous_end = end
-            except (KeyError, TypeError, ValueError):
+            except (EditProjectValidationError, KeyError, TypeError, ValueError):
                 pass
     if isinstance(caption_text, str) and "".join(texts) != caption_text:
         issues.append(f"{label}.words text does not reconstruct caption.text")
