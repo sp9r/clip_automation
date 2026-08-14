@@ -51,7 +51,7 @@ class YouTubePublisher(Publisher):
         service=None,
         credentials=None,
         credential_paths: CredentialPaths | None = None,
-        include_readonly: bool = False,
+        include_readonly: bool = True,
         max_retries: int = 5,
         sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] | None = None,
@@ -63,8 +63,15 @@ class YouTubePublisher(Publisher):
         self.max_retries = max(0, int(max_retries))
         self._sleep = sleep
         self._log = log or (lambda _message: None)
-        secret = getattr(credentials, "token", None) if credentials is not None else None
-        self.secret_values = (str(secret),) if secret else ()
+        self.secret_values = tuple(
+            str(value)
+            for value in (
+                getattr(credentials, "token", None) if credentials is not None else None,
+                getattr(credentials, "refresh_token", None) if credentials is not None else None,
+                getattr(credentials, "client_secret", None) if credentials is not None else None,
+            )
+            if value
+        )
 
     def credentials_available(self) -> bool:
         return self.credentials is not None or credentials_files_available(self.credential_paths)
@@ -120,24 +127,31 @@ class YouTubePublisher(Publisher):
             request = self._service().videos().insert(part="snippet,status", body=body, media_body=media)
             response = None
             last_error = None
+            retry_count = 0
             cancel_event = _kwargs.get("cancel_event")
-            for attempt in range(self.max_retries + 1):
+            while response is None:
+                # The Google client may block inside one HTTP request; cancellation
+                # is therefore checked at resumable chunk boundaries. A successful
+                # chunk is progress, not a retry attempt, regardless of its count.
+                if cancel_event is not None and cancel_event.is_set():
+                    raise PipelineCancelled("publishing was canceled")
                 try:
-                    # The Google client may block inside one HTTP request; cancellation
-                    # is therefore checked at resumable chunk boundaries.
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise PipelineCancelled("publishing was canceled")
                     _status, response = request.next_chunk()
+                    retry_count = 0
                     if cancel_event is not None and cancel_event.is_set():
                         raise PipelineCancelled("publishing was canceled")
-                    if response is not None:
-                        break
+                except PipelineCancelled:
+                    raise
                 except Exception as error:
                     last_error = error
                     status = _status_code(error)
-                    if status not in RETRIABLE_STATUS_CODES or attempt >= self.max_retries:
+                    if status not in RETRIABLE_STATUS_CODES:
                         raise
-                    self._sleep(min(60.0, 2 ** attempt))
+                    retry_count += 1
+                    if retry_count > self.max_retries:
+                        raise
+                    self._log(f"upload: retry {retry_count}/{self.max_retries}")
+                    self._sleep(min(60.0, 2 ** (retry_count - 1)))
             if not response or not response.get("id"):
                 raise last_error or RuntimeError("YouTube upload returned no video ID")
             video_id = str(response["id"])
