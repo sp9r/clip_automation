@@ -904,7 +904,8 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
             )
             video_encoder = gr.Dropdown(
                 choices=[("自動（NVENC優先）", "auto"), ("GPU NVENC", "h264_nvenc"), ("CPU libx264", "libx264")],
-                value="auto", label="動画エンコーダー",
+                value="auto", label="動画エンコーダー（旧legacy経路のみ）",
+                info="Phase 6 v2 productionではvideo_editor側がencoderを決定します。",
             )
 
     gr.Markdown("## ② 処理と進捗")
