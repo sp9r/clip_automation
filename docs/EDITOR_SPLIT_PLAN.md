@@ -1,5 +1,7 @@
 # Editor分割・移行計画
 
+> **Current checkpoint (2026-08-15):** Phase 3.4 is CLOSED. The subtitle-words bridge through `edit_project.v1` is accepted, and `video_editor` is the manual subtitle editing authority. The next work is Step 3.5A Timeline-first Subtitle Editing; Step 3.5A-1 only visualizes existing subtitle word timing and does not add split, drag, or ownership-edit interaction.
+
 ## 1. 目的
 
 `clip_automation`の解析・自動化機能と、汎用動画編集機能を分離する。今回の計画は安全な移行準備であり、旧editorの削除や大規模なコード移植は含まない。

@@ -1,5 +1,14 @@
 # clip_automation 開発引き継ぎ
 
+## Phase 3.4 CLOSED / Step 3.5A checkpoint (2026-08-15)
+
+- Accepted branch/HEAD at checkpoint start: `refactor/split-video-editor` / `708bacc55592d53f585c0669d8584c21e7c992d6`.
+- The `edit_project.v1` subtitle-words bridge is established; `caption_project.v2` and `transcript_words.json` remain analysis-side models, with optional caption `words[]` in the contract.
+- Accepted Phase 3.4 coverage includes explicit caption ownership, zero-duration source-word policy, decimal-seconds validation, subtitle split/merge with Undo/Redo, Save/reload, FFmpeg render, accurate preview, and `word_timing_overrides` parity.
+- The standalone `video_editor` is the future manual subtitle editor authority. The legacy `editor_frontend` / editor API path remains frozen as reference and is not a runtime dependency of `video_editor`.
+- Latest accepted clip_automation checks: targeted Step 3.4.13 tests `41 PASS`; full unittest `178 discovered / 171 PASS / 7 existing faster_whisper import errors`; compileall and editor frontend build PASS. Do not describe this as 178 tests all passing.
+- Next scope is Step 3.5A Timeline-first Subtitle Editing in `video_editor`; Step 3.5A-1 is read-only word timing visualization only.
+
 最終更新: 2026-08-12 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
 ブランチ / 監査開始HEAD: `dev` / `5a2238d`（Phase A〜D core実装は`bcb15ef`）

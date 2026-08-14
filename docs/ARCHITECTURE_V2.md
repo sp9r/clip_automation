@@ -1,5 +1,7 @@
 # clip_automation / video_editor 分割アーキテクチャ v2
 
+> **Current checkpoint (2026-08-15):** Phase 3.4 is CLOSED. The `edit_project.v1` subtitle-words bridge, optional caption `words[]`, zero-duration source-word policy, decimal-seconds validation, subtitle split/merge with Undo/Redo, Save/reload, FFmpeg render, accurate preview, and `word_timing_overrides` parity are accepted. `video_editor` is the future manual subtitle editor authority; the legacy `clip_automation` editor is frozen/reference-only. The next scope is Step 3.5A Timeline-first Subtitle Editing, beginning with read-only subtitle word timing visualization.
+
 ## 1. 目的と決定事項
 
 最終的な処理は、長尺動画またはYouTube動画を入力として、次の順で自動化する。
