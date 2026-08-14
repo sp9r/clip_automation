@@ -80,7 +80,7 @@ def _infer_root(command: Sequence[str]) -> Path | None:
     if len(command) < 2:
         return None
     script = Path(command[1])
-    if script.name != "video-editor.mjs":
+    if script.name != "video-editor.mjs" or script.parent.name != "scripts":
         return None
     return script.resolve().parent.parent
 
@@ -230,13 +230,19 @@ class VideoEditorRunner:
     def preflight(self) -> None:
         executable = self.config.command[0] if self.config.command else ""
         if not executable or not _executable_available(executable):
-            raise VideoEditorNotFoundError(f"Node executable was not found: {executable}")
-        if len(self.config.command) < 2:
-            raise VideoEditorNotFoundError("video_editor command must include scripts/video-editor.mjs")
-        script = Path(self.config.command[1])
-        if script.name == "video-editor.mjs" and not script.is_file():
-            raise VideoEditorNotFoundError(f"video_editor launcher was not found: {script}")
+            raise VideoEditorNotFoundError(f"external renderer executable was not found: {executable}")
+
         root = self.config.video_editor_root or _infer_root(self.config.command)
+        strict_wrapper = self.config.source in {"root", "sibling"}
+        known_wrapper = _infer_root(self.config.command) is not None
+        if strict_wrapper or known_wrapper:
+            if len(self.config.command) < 2:
+                raise VideoEditorNotFoundError(
+                    "video_editor root/sibling command must include scripts/video-editor.mjs"
+                )
+            script = Path(self.config.command[1])
+            if script.name != "video-editor.mjs" or script.parent.name != "scripts" or not script.is_file():
+                raise VideoEditorNotFoundError(f"video_editor launcher was not found: {script}")
         if self.config.require_built_artifact and root:
             artifact = root / "out" / "cli" / "video-editor.js"
             if not artifact.is_file():
