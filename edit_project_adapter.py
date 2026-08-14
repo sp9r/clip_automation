@@ -21,7 +21,7 @@ from edit_project import (
     require_valid_edit_project,
 )
 from caption_text import normalize_caption_display_text
-from timeline_project import validate_timeline_project, validate_transcript_words
+from timeline_project import _effective_word_timing, validate_timeline_project, validate_transcript_words
 
 
 WRITER_VERSION = "clip_automation.edit_project_v1/3"
@@ -190,9 +190,10 @@ def _audio_clip(mapping: SequenceClipMapping, index: int, media_id: str) -> dict
     }
 
 
-def _word_timing(word: dict, caption: dict) -> tuple[float, float]:
+def _word_timing(word: dict, caption: dict, words: list[dict]) -> tuple[float, float]:
+    start, end = _effective_word_timing(caption, int(word["word_id"]), words)
     offset = float(caption.get("position_offset", 0.0) or 0.0)
-    return float(word["timeline_start"]) + offset, float(word["timeline_end"]) + offset
+    return start + offset, end + offset
 
 
 def _pieces_duration(pieces: tuple[dict[str, float], ...]) -> float:
@@ -213,6 +214,7 @@ def _point_region_mode(point: float, regions: list[dict[str, Any]]) -> str | Non
 
 def _caption_word_entries(
     run_words: list[dict],
+    all_words: list[dict],
     caption: dict,
     caption_start: float,
     caption_duration: float,
@@ -227,7 +229,7 @@ def _caption_word_entries(
     zero_word_ids = [
         int(word["word_id"])
         for word in run_words
-        if abs(_word_timing(word, caption)[1] - _word_timing(word, caption)[0]) <= TIME_EPSILON
+        if abs(_word_timing(word, caption, all_words)[1] - _word_timing(word, caption, all_words)[0]) <= TIME_EPSILON
     ]
     if zero_word_ids:
         diagnostics.append(
@@ -244,7 +246,7 @@ def _caption_word_entries(
     word_ids: set[str] = set()
     previous_end: float | None = None
     for word in run_words:
-        word_start, word_end = _word_timing(word, caption)
+        word_start, word_end = _word_timing(word, caption, all_words)
         pieces = map_timeline_interval_to_sequence(word_start, word_end, mappings)
         kept_duration = _pieces_duration(pieces)
         if not pieces or abs(kept_duration - (word_end - word_start)) > 1e-6:
@@ -318,7 +320,7 @@ def _caption_runs(
     caption_words = words[start_id : end_id + 1]
     states: list[tuple[dict, tuple[dict[str, float], ...], bool]] = []
     for index, word in enumerate(caption_words):
-        word_start, word_end = _word_timing(word, caption)
+        word_start, word_end = _word_timing(word, caption, words)
         is_zero_duration = abs(word_end - word_start) <= TIME_EPSILON
         if is_zero_duration:
             point_mode = _point_region_mode(word_start, regions)
@@ -356,7 +358,7 @@ def _caption_runs(
     previous_word_end: float | None = None
     previous_kept = False
     for word, pieces, kept in states:
-        word_start, word_end = _word_timing(word, caption)
+        word_start, word_end = _word_timing(word, caption, words)
         is_zero_duration = abs(word_end - word_start) <= TIME_EPSILON
         joins_previous = False
         if is_zero_duration and kept:
@@ -422,7 +424,7 @@ def _caption_entries(
         for part_index, (run_words, pieces) in enumerate(runs, 1):
             if not pieces:
                 if any(
-                    abs(_word_timing(word, caption)[1] - _word_timing(word, caption)[0]) <= TIME_EPSILON
+                    abs(_word_timing(word, caption, words)[1] - _word_timing(word, caption, words)[0]) <= TIME_EPSILON
                     for word in run_words
                 ):
                     diagnostics.append(
@@ -469,6 +471,7 @@ def _caption_entries(
             }
             word_entries = _caption_word_entries(
                 run_words,
+                words,
                 caption,
                 sequence_start,
                 timeline_duration,
