@@ -238,6 +238,21 @@ source video/audioを参照する配列。
 - `style`の意味はvideo_editorが所有する。未知のstyle keyはreaderが保持できる限り保持し、renderできない場合はdiagnosticを出す。
 - `enabled=false`のcaptionはrender対象外だが、編集projectから自動削除しない。
 
+### caption_project.v2からのword ownership
+
+字幕生成の最終出力は、表示文字列からword範囲を再推測せず、次の4項目を明示する。
+
+- `start_word_id` / `end_word_id`: `transcript_words.json`の連続したinclusive範囲。単語途中の境界は禁止する。
+- `source_text`: 範囲内のsource word本文をそのまま連結した値。word正本との不一致は生成エラーとする。
+- `text_status`: `as_transcribed`、`display_normalized`、`manually_corrected`のいずれか。
+- `display_text`（edit_projectでは`text`）: editorへ表示する値。
+
+共通のdisplay normalizationは`、。！？!?…・〜～`の連続だけを除去し、空白やその他の文字は変更しない。`as_transcribed`はsourceと同一、`display_normalized`はsourceへこのnormalizationを適用した値でなければならない。`manually_corrected`は保存済み表示を使うが、transcript word列から安全に再構成できないためoptional editor wordsを省略する。
+
+句読点だけのsource wordはownership範囲へ保持するが、display projectionで空のeditor wordを生成しない。adapterはwarningを残してwords全体を省略する。
+
+fresh native v2生成はこの明示ownershipを正本として使い、表示文字列からの範囲推測を行わない。ownershipがない旧fixture・旧呼び出しだけは`migrate_v1_project()`のlegacy互換経路を使う。旧migrationでstatus意味を安全に確定できない場合、statusを付与せず既存projectを壊さない。
+
 ## 5. 最小の完全例
 
 ```json
