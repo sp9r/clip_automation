@@ -290,12 +290,24 @@ def optimize_boundaries(
             duration = float(words[end]["end"]) - float(words[start]["start"])
             if chars > max_chars or duration > max_duration:
                 break
+            # Whisperのpoint/zero-duration語では、表示時間が短くても
+            # max_chars/max_durationを満たす完全経路が存在し得る。ここを
+            # hard pruneすると、feasibleな入力でも終端へ到達できず、旧来の
+            # ``[count - 1]`` 不正fallbackへ落ちる。最小表示時間は品質上の
+            # preferenceとしてのみ扱い、hard constraintは文字数とdurationに
+            # 限定する。
+            short_duration_penalty = 0.0
             if duration < min_duration and end < count - 1:
-                continue
+                short_duration_penalty = (min_duration - duration) * 4.0
             # 日本語字幕は短い意味単位を優先する。ただし語尾・助詞・
             # 活用途中の境界は上のboundary scoreで十分強く抑制する。
             length_cost = abs(chars - min(target_chars, max_chars)) * 0.22
-            cost = best[start] + length_cost - _boundary_score(words, end)
+            cost = (
+                best[start]
+                + length_cost
+                + short_duration_penalty
+                - _boundary_score(words, end)
+            )
             if _is_forced_boundary(words, end):
                 cost -= 200.0
             if end == count - 1:
@@ -308,7 +320,10 @@ def optimize_boundaries(
                 best[end + 1] = cost
                 previous[end + 1] = start
     if previous[count] is None:
-        return [count - 1]
+        raise ValueError(
+            "字幕制約を満たす境界経路を生成できません。"
+            "単語自体がmax_charsを超えるか、max_durationが短すぎます。"
+        )
     breaks = []
     cursor = count
     while cursor:

@@ -47,6 +47,29 @@ class CaptionBoundaryV2Tests(unittest.TestCase):
         self.assertNotIn(12, breaks)  # フォロ｜バ
         self.assertEqual(breaks[-1], len(words) - 1)
 
+    def test_compressed_timestamps_keep_a_valid_complete_path(self):
+        words = [
+            {"word": "あ", "start": index * 0.001, "end": index * 0.001 + 0.001}
+            for index in range(66)
+        ]
+
+        breaks = optimize_boundaries(words, max_chars=32, max_duration=5.0)
+
+        self.assertGreater(len(breaks), 1)
+        self.assertEqual(breaks[-1], len(words) - 1)
+        start = 0
+        for end in breaks:
+            block = words[start : end + 1]
+            self.assertLessEqual(len("".join(item["word"] for item in block)), 32)
+            self.assertLessEqual(block[-1]["end"] - block[0]["start"], 5.0)
+            start = end + 1
+
+    def test_impossible_hard_constraints_fail_closed(self):
+        words = [{"word": "あ" * 33, "start": 0.0, "end": 0.1}]
+
+        with self.assertRaisesRegex(ValueError, "境界経路"):
+            optimize_boundaries(words, max_chars=32, max_duration=5.0)
+
 
 if __name__ == "__main__":
     unittest.main()

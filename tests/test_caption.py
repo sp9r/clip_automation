@@ -85,6 +85,29 @@ class CaptionTests(unittest.TestCase):
         self.assertIn("ちょっと今日は新聞のニュースネタでも", output)
         self.assertIn("拾ってみようと思いました", output)
 
+    def test_heuristic_generation_does_not_publish_oversized_fallback(self):
+        words = [
+            {"word": "あ", "start": index * 0.001, "end": index * 0.001 + 0.001}
+            for index in range(66)
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript = Path(temp_dir) / "clean.json"
+            srt = Path(temp_dir) / "captions.srt"
+            transcript.write_text(
+                json.dumps(
+                    [{"start": 0.0, "end": 0.1, "text": "あ" * 66, "words": words}],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            result = generate_subtitles(
+                str(transcript), str(srt), use_llm=False, max_chars=32
+            )
+
+        self.assertGreater(result["blocks"], 1)
+        self.assertTrue(all(len(item["text"]) <= 32 for item in result["captions"]))
+        self.assertEqual("".join(item["text"] for item in result["captions"]), "あ" * 66)
+
 
 if __name__ == "__main__":
     unittest.main()
