@@ -9,6 +9,11 @@
 - Latest accepted clip_automation checks: targeted Step 3.4.13 tests `41 PASS`; full unittest `178 discovered / 171 PASS / 7 existing faster_whisper import errors`; compileall and editor frontend build PASS. Do not describe this as 178 tests all passing.
 - Next scope is Step 3.5A Timeline-first Subtitle Editing in `video_editor`; Step 3.5A-1 is read-only word timing visualization only.
 
+## 2026-08-15 Step 3.5A-1 handoff
+
+- `clip_automation` production code remains unchanged. The read-only Timeline word timing visualization was implemented and pushed in the standalone `video_editor` as `01a9985`.
+- `video_editor` check is `32 files / 169 tests PASS`, build and Electron startup smoke PASS. Step 3.5A-2/3 are intentionally not started.
+
 最終更新: 2026-08-12 JST
 リポジトリ: `C:\Storage\30_Software\90_Self_Made\Apps\clip_automation`
 ブランチ / 監査開始HEAD: `dev` / `5a2238d`（Phase A〜D core実装は`bcb15ef`）
