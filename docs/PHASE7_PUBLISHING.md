@@ -39,6 +39,8 @@ prepared → uploading → uploaded → thumbnail_setting → processing → com
 
 `remote.video_id`が保存済みなら通常retryは`videos.insert`を再実行しない。明示的な`force_reupload=True` / `--force-reupload`だけが例外である。partial failureでも後続clipを継続する。
 
+再prepareはlocal preparationだけを再生成し、同一`clip_id`・同一video SHA-256・同一platformのremote identityをmergeして保持する。upload済み後のmetadata変更は`metadata_changed_after_upload`として診断記録するだけで、Phase 7.1ではremote metadataを自動更新しない。render SHA-256が変わった場合は旧`remote.video_id`を新renderへ継承せず、旧remoteは`previous_remote`へ監査用に保持し、`needs_republish_confirmation`で停止する。新renderの投稿には`--confirm-changed-render`が必要である。Local preparation may be recreated; remote identity must never be silently discarded.
+
 ## Metadata and privacy
 
 AI生成は行わない。CLI/UI入力またはclip_idからのdeterministic defaultを使う。既定privacyは`private`で、`private` / `unlisted` / `public`だけを受け付ける。title、description、tags、category_id、made_for_kidsをlocal validationする。
@@ -58,8 +60,9 @@ OOB/manual copy-pasteは使わない。client secretsは`data/credentials/youtub
 
 scopeは最小化する。
 
-- upload / video insert / thumbnail: `https://www.googleapis.com/auth/youtube.upload`
-- processing status / channel identityを確認する場合だけ追加: `https://www.googleapis.com/auth/youtube.readonly`
+- Phase 7標準auth: `https://www.googleapis.com/auth/youtube.upload` + `https://www.googleapis.com/auth/youtube.readonly`
+- `youtube.upload`は動画管理、`youtube.readonly`はアカウント参照に使用する。processingDetailsは所有者向け`videos.list`で取得するため、statusを標準機能として提供するPhase 7では最初から両方を要求する。
+- installed appではincremental authorizationを利用しない。既存tokenのgranted scopeが不足する場合は`InsufficientOAuthScopeError`でAPI実行前に停止し、tokenは削除しない。
 
 OAuth方針は[OAuth 2.0 for Mobile & Desktop Apps](https://developers.google.com/youtube/v3/guides/auth/installed-apps)、upload/resumable uploadは[Upload a Video](https://developers.google.com/youtube/v3/guides/uploading_a_video)と[Resumable Uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol)を参照する。
 
@@ -72,10 +75,11 @@ upload成功条件はAPI responseのvideo ID取得である。processingはbound
 ## CLI and dry-run
 
 ```powershell
-python upload.py auth [--include-readonly]
+python upload.py auth
 python upload.py prepare <run_dir> --title "..." --privacy private
 python upload.py publish <run_dir> --dry-run
 python upload.py publish <publish_manifest.v1.json>
+python upload.py publish <publish_manifest.v1.json> --confirm-changed-render
 python upload.py status <publish_manifest.v1.json>
 ```
 
