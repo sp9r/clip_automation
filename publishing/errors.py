@@ -50,6 +50,10 @@ class AuthorizationError(PublishingError):
     pass
 
 
+class InsufficientOAuthScopeError(AuthorizationError):
+    """The persisted grant cannot satisfy the requested YouTube operations."""
+
+
 class MetadataValidationError(PublishingError):
     pass
 

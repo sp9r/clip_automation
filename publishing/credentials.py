@@ -7,11 +7,46 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import AuthorizationError, CredentialsMissingError
+from .errors import AuthorizationError, CredentialsMissingError, InsufficientOAuthScopeError
 
 
 YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
 YOUTUBE_READONLY_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
+DEFAULT_YOUTUBE_SCOPES = (YOUTUBE_UPLOAD_SCOPE, YOUTUBE_READONLY_SCOPE)
+
+
+def required_youtube_scopes(*, include_readonly: bool = True) -> tuple[str, ...]:
+    """Return scopes for the standard upload + owner processing-status flow."""
+    return DEFAULT_YOUTUBE_SCOPES if include_readonly else (YOUTUBE_UPLOAD_SCOPE,)
+
+
+def _scope_set(credentials, info: dict | None = None) -> set[str]:
+    if info:
+        if "scopes" in info or "scope" in info:
+            value = info.get("scopes", info.get("scope"))
+            if isinstance(value, str):
+                return {item for item in value.split() if item}
+            if isinstance(value, (list, tuple, set)):
+                return {str(item) for item in value if item}
+            return set()
+    granted = getattr(credentials, "granted_scopes", None)
+    if granted is not None:
+        return {str(item) for item in granted}
+    scopes = getattr(credentials, "scopes", None)
+    if scopes:
+        return {str(item) for item in scopes}
+    return set()
+
+
+def ensure_required_scopes(credentials, required: tuple[str, ...], *, granted_info: dict | None = None):
+    granted = _scope_set(credentials, granted_info)
+    missing = [scope for scope in required if scope not in granted]
+    if missing:
+        raise InsufficientOAuthScopeError(
+            "YouTube OAuth grant is missing required scopes: " + ", ".join(missing) + "; authをやり直してください",
+            user_action="upload + processing status用のscopeでauthをやり直してください。",
+        )
+    return credentials
 
 
 @dataclass(frozen=True)
@@ -48,7 +83,7 @@ def _save_token(credentials, path: Path) -> None:
 def authorize_youtube(
     paths: CredentialPaths | None = None,
     *,
-    include_readonly: bool = False,
+    include_readonly: bool = True,
     open_browser: bool = True,
 ):
     selected = paths or CredentialPaths.from_env()
@@ -64,9 +99,7 @@ def authorize_youtube(
             "google-auth-oauthlib is not installed",
             user_action="requirements.txtのGoogle OAuth依存をインストールしてください。",
         ) from error
-    scopes = [YOUTUBE_UPLOAD_SCOPE]
-    if include_readonly:
-        scopes.append(YOUTUBE_READONLY_SCOPE)
+    scopes = list(required_youtube_scopes(include_readonly=include_readonly))
     try:
         flow = InstalledAppFlow.from_client_secrets_file(
             str(selected.client_secrets), scopes=scopes, autogenerate_code_verifier=True
@@ -74,8 +107,11 @@ def authorize_youtube(
         credentials = flow.run_local_server(
             host="127.0.0.1", port=0, open_browser=open_browser, authorization_prompt_message="{url}"
         )
+        ensure_required_scopes(credentials, tuple(scopes))
         _save_token(credentials, selected.token_file)
         return credentials
+    except InsufficientOAuthScopeError:
+        raise
     except Exception as error:
         raise AuthorizationError("YouTube OAuth authorization failed", user_action="ブラウザ認証を再実行してください。") from error
 
@@ -83,13 +119,11 @@ def authorize_youtube(
 def load_youtube_credentials(
     paths: CredentialPaths | None = None,
     *,
-    include_readonly: bool = False,
+    include_readonly: bool = True,
     authorize_if_missing: bool = False,
 ):
     selected = paths or CredentialPaths.from_env()
-    scopes = [YOUTUBE_UPLOAD_SCOPE]
-    if include_readonly:
-        scopes.append(YOUTUBE_READONLY_SCOPE)
+    scopes = required_youtube_scopes(include_readonly=include_readonly)
     try:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
@@ -101,7 +135,11 @@ def load_youtube_credentials(
     credentials = None
     if selected.token_file.is_file():
         try:
-            credentials = Credentials.from_authorized_user_file(str(selected.token_file), scopes=scopes)
+            info = json.loads(selected.token_file.read_text(encoding="utf-8"))
+            if not isinstance(info, dict):
+                raise ValueError("token file must contain an object")
+            credentials = Credentials.from_authorized_user_info(info)
+            ensure_required_scopes(credentials, scopes, granted_info=info)
         except (OSError, ValueError) as error:
             raise AuthorizationError("YouTube token file is invalid") from error
     if credentials and credentials.valid:
