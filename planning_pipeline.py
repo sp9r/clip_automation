@@ -9,6 +9,7 @@ from typing import Any
 
 from edit_project_adapter import EditProjectBuildError, build_edit_project_from_artifacts
 from edit_project_io import write_edit_project
+from job_control import raise_if_cancelled
 from planning_artifacts import artifact_hash, sha256_file, write_artifact
 from planning_core import (
     CandidateProvider,
@@ -85,6 +86,8 @@ def run_planning(
     score_weights: dict[str, float] | None = None,
     target_output: dict[str, Any] | None = None,
     output_preset: dict[str, Any] | None = None,
+    progress_callback=None,
+    cancel_event=None,
 ) -> PlanningRunResult:
     """Run Phase 2 into an explicit evaluation/planning directory.
 
@@ -117,6 +120,9 @@ def run_planning(
     )
     manifest_path = output_dir / "job_manifest.json"
 
+    raise_if_cancelled(cancel_event)
+    if progress_callback:
+        progress_callback(0.05, "候補を生成中")
     candidates = generate_candidates(transcript, input_hashes=input_hashes, provider=candidate_provider, config=chunking)
     candidates_path = output_dir / "highlight_candidates.v1.json"
     write_artifact(candidates_path, "candidates", candidates)
@@ -130,6 +136,9 @@ def run_planning(
     )
     write_manifest(manifest_path, manifest)
 
+    raise_if_cancelled(cancel_event)
+    if progress_callback:
+        progress_callback(0.25, "候補を評価中")
     if candidates["status"] == "failed":
         evaluations = _failed_evaluations({"highlight_candidates.v1.json": artifact_hash(candidates)}, "candidate generation failed")
     else:
@@ -151,6 +160,9 @@ def run_planning(
     )
     write_manifest(manifest_path, manifest)
 
+    raise_if_cancelled(cancel_event)
+    if progress_callback:
+        progress_callback(0.45, "採否を決定中")
     if evaluations["status"] == "failed":
         raise PlanningRunError("candidate evaluation failed", manifest)
     decision = decide_clips(
@@ -170,6 +182,9 @@ def run_planning(
     )
     write_manifest(manifest_path, manifest)
 
+    raise_if_cancelled(cancel_event)
+    if progress_callback:
+        progress_callback(0.65, "クリップ計画を生成中")
     plans = plan_clips(
         candidates,
         decision,
@@ -179,6 +194,7 @@ def run_planning(
     )
     plan_paths: list[Path] = []
     for plan in plans:
+        raise_if_cancelled(cancel_event)
         plan_path = output_dir / "clips" / plan["clip_id"] / "clip_plan.v1.json"
         write_artifact(plan_path, "plan", plan)
         plan_paths.append(plan_path)
@@ -203,6 +219,7 @@ def run_planning(
     edit_projects: list[dict[str, Any]] = []
     contract_entries: list[dict[str, Any]] = []
     for plan in plans:
+        raise_if_cancelled(cancel_event)
         edit_project_path = output_dir / "clips" / plan["clip_id"] / "edit_project.json"
         try:
             result = build_edit_project_from_artifacts(
@@ -234,6 +251,8 @@ def run_planning(
                 schema_version="edit_project.v1",
             )
             write_manifest(manifest_path, manifest)
+            if progress_callback:
+                progress_callback(0.65 + 0.35 * (len(edit_projects) / max(1, len(plans))), f"contract {len(edit_projects)}/{len(plans)}")
         except (EditProjectBuildError, ValueError) as error:
             contract_entries.append(
                 {

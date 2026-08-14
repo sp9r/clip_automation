@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from job_control import PipelineCancelled
+
 
 class VideoEditorRunnerError(RuntimeError):
     """Base class for renderer discovery and execution errors."""
@@ -204,6 +206,7 @@ class RenderInvocation:
     staging_path: Path
     stdout_log_path: Path
     stderr_log_path: Path
+    cancel_event: Any | None = None
 
 
 @dataclass(frozen=True)
@@ -275,7 +278,24 @@ class VideoEditorRunner:
                     stderr=stderr,
                     shell=False,
                 )
-                exit_code = int(process.wait())
+                if invocation.cancel_event is None:
+                    exit_code = int(process.wait())
+                else:
+                    while True:
+                        polled = process.poll()
+                        if polled is not None:
+                            exit_code = int(polled)
+                            break
+                        if invocation.cancel_event.is_set():
+                            process.terminate()
+                            try:
+                                exit_code = int(process.wait(timeout=2.0))
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                exit_code = int(process.wait())
+                            invocation.staging_path.unlink(missing_ok=True)
+                            raise PipelineCancelled("動画レンダリングを停止しました。")
+                        invocation.cancel_event.wait(0.05)
         except OSError as error:
             invocation.staging_path.unlink(missing_ok=True)
             raise VideoEditorRenderError(self._error_message(invocation, None, str(error))) from error

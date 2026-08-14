@@ -39,6 +39,24 @@ STAGE_DEFINITIONS = [
     ("highlight", "ハイライト抽出", 0.05),
 ]
 
+LEGACY_STAGE_DEFINITIONS = tuple(STAGE_DEFINITIONS)
+V2_STAGE_DEFINITIONS = [
+    ("acquire", "動画取得", 0.10),
+    ("transcribe", "文字起こし", 0.25),
+    ("jumpcut", "無音・フィラー解析", 0.05),
+    ("captions", "字幕生成", 0.10),
+    ("planning", "候補選定・編集計画", 0.15),
+    ("render", "動画レンダリング", 0.35),
+]
+
+
+def stage_definitions_for(pipeline_version: str):
+    if pipeline_version == "legacy":
+        return LEGACY_STAGE_DEFINITIONS
+    if pipeline_version == "v2":
+        return V2_STAGE_DEFINITIONS
+    raise ValueError(f"unsupported pipeline_version: {pipeline_version}")
+
 
 def _create_run_dir(base_dir: str | os.PathLike | None = None) -> Path:
     data_dir = Path(base_dir) if base_dir else PROJECT_ROOT / "data"
@@ -184,6 +202,8 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         "highlight": run_path / "highlight.json",
         "highlights": run_path / "highlights.json",
         "edit_regions": run_path / "edit_regions.json",
+        "planning_manifest": run_path / "planning" / "job_manifest.json",
+        "render_manifest": run_path / "planning" / "render_manifest.v1.json",
     }
     completed = {
         "acquire": source is not None,
@@ -202,11 +222,39 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         "highlights": _highlights_is_valid(paths["highlights"], paths["clean_transcript"]),
         "edit_regions": _json_is_valid(paths["edit_regions"], nonempty_list=True),
     }
+    v2_detected = paths["planning_manifest"].is_file() or paths["render_manifest"].is_file()
+    v2_planning_state = None
+    v2_render_summary = None
+    v2_clips = []
+    if v2_detected:
+        try:
+            from planning_manifest import load_manifest as load_planning_manifest
+            from render_manifest import load_manifest as load_render_manifest
+
+            planning_manifest = load_planning_manifest(paths["planning_manifest"])
+            v2_planning_state = planning_manifest.get("stages", {}).get("contract_generation", {}).get("state")
+            if paths["render_manifest"].is_file():
+                render_manifest = load_render_manifest(paths["render_manifest"])
+                v2_render_summary = render_manifest.get("summary")
+                v2_clips = render_manifest.get("clips", [])
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            v2_planning_state = "invalid"
+
+    if v2_detected:
+        completed["planning"] = v2_planning_state == "completed"
+        completed["render"] = bool(v2_render_summary) and v2_render_summary.get("failed", 0) == 0 and v2_render_summary.get("skipped", 0) == 0
+
     return {
         "run_dir": str(run_path),
+        "pipeline_version": "v2" if v2_detected else "legacy",
         "source_path": str(source) if source else None,
         "paths": {key: str(value) for key, value in paths.items()},
         "completed": completed,
+        "planning_manifest_path": str(paths["planning_manifest"]) if v2_detected else None,
+        "render_manifest_path": str(paths["render_manifest"]) if v2_detected else None,
+        "planning_state": v2_planning_state,
+        "render_summary": v2_render_summary,
+        "clip_outputs": v2_clips,
     }
 
 
@@ -232,7 +280,7 @@ def _emit(callback, stage_id: str, progress: float, message: str):
         callback(stage_id, max(0.0, min(1.0, float(progress))), message)
 
 
-def run_pipeline(
+def _run_legacy_pipeline(
     video_source: str,
     is_local_file: bool = False,
     base_dir: str | os.PathLike | None = None,
@@ -502,6 +550,24 @@ def run_pipeline(
     }
 
 
+def run_legacy_pipeline(*args, **kwargs):
+    """Explicit compatibility entry point for the pre-Phase-6 pipeline."""
+
+    return _run_legacy_pipeline(*args, **kwargs)
+
+
+def run_pipeline(*args, pipeline_version: str = "v2", **kwargs):
+    """Dispatch new production jobs and preserve the legacy implementation."""
+
+    if pipeline_version == "legacy":
+        return _run_legacy_pipeline(*args, **kwargs)
+    if pipeline_version == "v2":
+        from production_pipeline import run_v2_pipeline
+
+        return run_v2_pipeline(*args, **kwargs)
+    raise ValueError(f"unsupported pipeline_version: {pipeline_version}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="YouTube Clip Automation Pipeline")
     parser.add_argument("source", help="YouTube video URL or Local file path")
@@ -516,13 +582,24 @@ def main():
         "--encoder", choices=["auto", "h264_nvenc", "libx264"], default="auto"
     )
     parser.add_argument("--resume-run")
+    parser.add_argument("--pipeline-version", choices=["v2", "legacy"], default=None)
     args = parser.parse_args()
+    pipeline_version = args.pipeline_version
+    if pipeline_version is None and args.resume_run:
+        manifest_path = Path(args.resume_run) / "job_manifest.json"
+        try:
+            stored_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            pipeline_version = stored_manifest.get("pipeline_version") or "legacy"
+        except (OSError, ValueError, json.JSONDecodeError):
+            pipeline_version = "legacy"
+    pipeline_version = pipeline_version or "v2"
     try:
         run_pipeline(
             args.source,
             is_local_file=args.local,
             existing_run_dir=args.resume_run,
             resume=bool(args.resume_run),
+            pipeline_version=pipeline_version,
             output_width=args.width,
             output_height=args.height,
             output_fps=args.fps,

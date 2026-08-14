@@ -9,6 +9,7 @@ from typing import Any, Sequence
 
 from planning_pipeline import PlanningRunResult, run_planning
 from planning_manifest import load_manifest as load_planning_manifest
+from job_control import raise_if_cancelled
 from render_manifest import (
     load_manifest,
     new_render_manifest,
@@ -94,6 +95,8 @@ def render_planning_outputs(
     explicit_command: Sequence[str] | None = None,
     video_editor_root: str | Path | None = None,
     repo_root: str | Path | None = None,
+    progress_callback=None,
+    cancel_event=None,
 ) -> RenderPlanningResult:
     """Render every completed contract in planning order, never concatenate them."""
 
@@ -118,7 +121,10 @@ def render_planning_outputs(
     write_manifest(manifest_path, manifest)
     results: list[RenderResult] = []
 
-    for artifact in _contract_entries(planning_root):
+    artifacts = _contract_entries(planning_root)
+    total = len(artifacts)
+    for index, artifact in enumerate(artifacts, start=1):
+        raise_if_cancelled(cancel_event)
         clip_id = str(artifact.get("clip_id") or "")
         edit_project_path = _absolute_path(str(artifact.get("path", "")), planning_root)
         clip_dir = planning_root / "clips" / clip_id
@@ -146,6 +152,8 @@ def render_planning_outputs(
                 ),
             )
             write_manifest(manifest_path, manifest)
+            if progress_callback:
+                progress_callback(index / max(1, total), f"クリップ {index}/{total} はplanning失敗のためskip")
             continue
 
         if not edit_project_path.is_file():
@@ -168,6 +176,7 @@ def render_planning_outputs(
                 staging_path=staging_path,
                 stdout_log_path=stdout_log_path,
                 stderr_log_path=stderr_log_path,
+                cancel_event=cancel_event,
             )
             upsert_clip(
                 manifest,
@@ -185,6 +194,8 @@ def render_planning_outputs(
             write_manifest(manifest_path, manifest)
             try:
                 result = runner.render(invocation)
+            except PipelineCancelled:
+                raise
             except Exception as error:  # each clip is isolated; later clips still run
                 result = RenderResult(
                     clip_id=clip_id,
@@ -213,6 +224,8 @@ def render_planning_outputs(
             ),
         )
         write_manifest(manifest_path, manifest)
+        if progress_callback:
+            progress_callback(index / max(1, total), f"クリップ {index}/{total} を処理しました")
 
     return RenderPlanningResult(planning_root, manifest_path, load_manifest(manifest_path), tuple(results))
 
@@ -231,12 +244,14 @@ def run_phase5(
 ) -> tuple[PlanningRunResult, RenderPlanningResult]:
     """Run deterministic planning first, then independent external renders."""
 
+    cancel_event = planning_options.pop("cancel_event", None)
     planning_result = run_planning(
         run_dir,
         planning_dir=planning_dir,
         source_media_probe=source_media_probe,
         candidate_provider=candidate_provider,
         evaluator_provider=evaluator_provider,
+        cancel_event=cancel_event,
         **planning_options,
     )
     render_result = render_planning_outputs(
@@ -244,5 +259,6 @@ def run_phase5(
         explicit_command=explicit_command,
         video_editor_root=video_editor_root,
         repo_root=repo_root,
+        cancel_event=cancel_event,
     )
     return planning_result, render_result

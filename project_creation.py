@@ -129,6 +129,7 @@ def run_project_pipeline(run_directory: Path, source_path: Path, settings: dict)
             str(source_path),
             is_local_file=True,
             existing_run_dir=run_directory,
+            pipeline_version="legacy",
             output_width=int(settings["output_width"]),
             output_height=int(settings["output_height"]),
             output_fps=int(settings["output_fps"]),
