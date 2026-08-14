@@ -6,6 +6,8 @@ YouTube動画またはローカル動画を、文字起こし、無音・フィ�
 
 利用者はこのファイルを読んでください。開発状況や次の実装作業は [HANDOFF.md](HANDOFF.md) に分離しています。
 
+Phase 5の外部`video_editor` headless render連携の仕様・CLI・manifest・再実行方針は、[docs/PHASE5_HEADLESS_RENDER.md](docs/PHASE5_HEADLESS_RENDER.md)を参照してください。
+
 > **Timeline Editorは開発中ですが、既存runとNew Projectの編集導線を提供しています。** 通常利用はFastAPIのproduction配信（8766）を使います。Previewは未レンダーのソース動画へ字幕を重ねて表示し、動画エンコードは最終Export時だけ実行します。複数トラック、実波形、標準Trim/Ripple/Slip/Slide、エフェクトなどは未実装です。
 
 ## 1. 一番簡単な起動方法

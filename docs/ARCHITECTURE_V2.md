@@ -263,3 +263,19 @@ Phase 2では旧pipelineのstage順を変更していない。旧runのresume互
 - 実runを直接変更する受入は、元runのhashと評価copyを先に固定する。
 - commit前に`git diff --cached --name-only`で対象ファイルだけを確認する。
 - remoteが存在する場合は正常なcommitをpushする。remoteが存在しない場合は、push不能を報告し、勝手にremote URLを推測・追加しない。
+
+## 8. Phase 5: external headless render integration
+
+Phase 5では、planningで生成済みの各`clips/<clip_id>/edit_project.json`を、外部リポジトリ`video_editor`の公開CLIへ一方向に渡す。clip_automationはeditor内部のTypeScript、UI、HTTP、DB、undo history、FFmpeg graphをimportしない。
+
+```text
+planning/clips/clip_000001/edit_project.json
+  -> node <video_editor>/scripts/video-editor.mjs render <project> -o <staging.mp4>
+  -> clips/clip_000001/automation/rendered.mp4
+```
+
+command解決は、明示argv、`VIDEO_EDITOR_COMMAND_JSON`、`VIDEO_EDITOR_ROOT`、兄弟ディレクトリ自動検出の順で行う。実行は常にargv配列と`shell=False`を使い、パスをshell文字列へ変換しない。launcher、Node、`out/cli/video-editor.js`をpreflightで確認し、未build時はbuild方法を含む診断を返す。
+
+出力はclipごとにautomation所有の`rendered.mp4`へ一時ファイルからatomic promoteする。既存の正常出力は失敗した再実行で上書きしない。clip間のconcatは行わず、途中失敗後も後続clipを処理する。`render_manifest.v1.json`は各clipのstate、edit project hash、output hash/size、ログ、stdout、exit code、error、renderer provenanceを記録し、各clip完了後にatomic更新する。
+
+詳細なCLI、path解決、provenance、fake runner、実動画E2Eは`docs/PHASE5_HEADLESS_RENDER.md`に定義する。

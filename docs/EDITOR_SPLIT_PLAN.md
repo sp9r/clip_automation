@@ -108,3 +108,11 @@ Phase 1では上記を実装済みである。`edit_project.py`のmappingは、s
 - 旧editorをfallbackとして残したまま、同等の作業を新editorで再現できる。
 - `clip_automation`から`video_editor`への呼び出しがcontractと公開CLI/APIだけになっている。
 - 既存`caption_project.v2.json`と`transcript_words.json`を破壊していない。
+
+## 7. Phase 5実装境界
+
+Phase 5の実装では、`clip_automation`側に公開CLI bridge（`video_editor_runner.py`）、planning成果物を順に処理するorchestrator（`render_pipeline.py`）、および`render_manifest.v1` IOを置く。これは`video_editor`の内部実装を再利用するものではなく、`edit_project.v1`と公開CLIだけを知る外部process adapterである。
+
+1候補につき1つの`edit_project.json`と1つの独立renderを作る。複数clipを連結せず、renderは`clips/<clip_id>/automation/`だけへ出力する。投稿処理へ渡すのはatomic promoteと検証を完了した出力だけであり、部分失敗はmanifestへ残して後続clipと将来のretryを妨げない。
+
+Phase 5はPhase 6の投稿接続・旧editor縮小・pipeline全体のstage順変更を含まない。
