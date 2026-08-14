@@ -182,6 +182,59 @@ Step 2はprecisionを改善した一方、保護結合により字幕数が減�
 
 開発fixtureとholdoutの最終評価では、許容集合外・保護境界違反は0件だった。したがって「失敗ゼロ」はこの2つの評価copyに対する結果であり、実Whisper tokenization全般の保証ではない。実データでは、形態素解析なしのsuffix heuristicが長い字幕を作る可能性と、`max_lines`の視覚適用がrenderer-ownedである点が残る。
 
+## Step 3: Real Whisper Evaluation + Human Review Dataset
+
+### 方針
+
+Step 2のsynthetic development/holdout 100%はproduction品質100%を意味しない。Step 3では、既存runの`transcript.json` / `clean_transcript.json`をread-onlyで読み、現在の`use_llm=False` heuristic Step 2を評価する。production boundary algorithm、LLM prompt/default、renderer、`video_editor`は変更しない。
+
+実発話本文を含むartifactは `data/evaluations/` 配下だけに保存し、`.gitignore`でGit外へ隔離する。tracked側には評価tool、schema、tests、匿名化された集計結果だけを置く。source pathや実動画名はartifact schemaへ保存しない。
+
+### Human review schema / tool
+
+`docs/contracts/caption_review_v1.md` と `caption_real_evaluation.py` を正本とする。artifactの`human_review`は次を分離する。
+
+- `rating`: `good` / `acceptable` / `bad`
+- `bad_boundaries` / `preferred_boundaries` / `reasons`
+- `segmentation_bad`
+- `transcription_bad`
+- `exclude_from_boundary_evaluation`
+- heuristic / LLM / tie等の人間選択
+
+文字起こし自体の誤りと字幕境界の誤りを混同しない。LLM候補はgolden labelではなく、比較候補としてのみ扱う。人手ratingは自動入力しない。
+
+reviewはCLIでpending順に再開できる。
+
+```powershell
+.venv\Scripts\python.exe caption_real_evaluation.py review data\evaluations\caption_quality_real_20260814\caption_review.v1.json
+```
+
+### 初回real corpus結果
+
+2026-08-14時点で、重複source hashを除いた5 runから100 utterancesをstratified samplingし、実Whisper token 1,325件を評価artifactへ保存した。全100件が`pending`であり、human-ratedは0件である。評価前後のsource artifact SHA-256は5/5 runで一致し、source mutationは0件だった。
+
+自動pre-analysisはnaturalness scoreとは呼ばない。
+
+| 指標 | real Step 3 |
+|---|---:|
+| sampled runs / utterances / tokens | 5 / 100 / 1,325 |
+| generation error | 1 |
+| average / median chars | 10.52 / 12.0 |
+| P75 / P90 / max chars | 14.0 / 16.0 / 30 |
+| exact source fidelity | 74 / 100 |
+| timestamp preserved | 99 / 100 |
+| generic protected boundary | 0 |
+| forced constraint boundary | 5 |
+| human-rated / pending | 0 / 100 |
+
+length bucketsは`8-12: 52`, `13-16: 59`, `17-20: 11`, `21-24: 1`, `25-28: 0`, `29-32: 1`。duration bucketsは`under_1s: 52`, `1-2s: 89`, `2-3s: 20`, `3-4s: 7`, `4-5s: 2`, `over_5s: 1`である。bucketはcaption単位のため合計はsample utterance数とは一致しない。
+
+generation error 1件は、実runの長いsegmentで現行heuristicが`max_chars=32`の完全なbreak経路を作れなかったもの。sourceを変更せず、error sampleとしてhuman review artifactへ残した。fidelity 74/100は、実token列での字幕連結とproduction後処理の差分を含むため、Step 2 synthetic結果と同一視しない。
+
+LLM-assisted comparisonは今回未実行。prompt、model、production defaultを変更していない。`max_lines=2`は引き続きrenderer-ownedで、visual enforcementは未検証である。
+
+次の操作は、まず上記review commandを実行し、`real_0001`からratingとboundary annotationを人間入力すること。人手評価完了前に自然さの合否やproduction algorithm変更を行わない。
+
 代表的な9件は baseline JSON に word index、出力文字列、分類を含める。現在のfixtureから機械的に再現できるものだけを記録し、未計測の失敗を追加で捏造しない。
 
 ## Step 1で解決していない問題
@@ -193,7 +246,7 @@ Step 2はprecisionを改善した一方、保護結合により字幕数が減�
 - 句読点除去後のsource fidelityをどう定義するかは、実Whisperデータでの方針決定が必要。
 - font、pixel幅、ASS/libassの視覚line countは `video_editor` のrenderer acceptanceで評価する。
 
-## 次の候補（Step 3以降）
+## 次の候補（Step 4以降）
 
 Step 2以降は、baselineとの差分を先に確認してから、次の候補を小さく比較する。
 
@@ -203,4 +256,4 @@ Step 2以降は、baselineとの差分を先に確認してから、次の候補
 4. renderer-owned `max_lines` の実装責務を `video_editor` contractと合意し、同一fixtureで視覚line-countを測る。
 5. 実データから匿名化した評価copyを追加し、fixture overfitを避ける。
 
-Step 3以降で、実データから匿名化した評価copyの追加、LLM提案境界の診断、renderer-owned `max_lines` の視覚評価を検討する。phrase-specificな新しい例外規則、字幕本文の書換え、rendererの二重実装は引き続き行わない。
+Step 4以降で、human review結果に基づく改善候補、LLM-assisted比較、renderer-owned `max_lines` の視覚評価を検討する。phrase-specificな新しい例外規則、字幕本文の書換え、rendererの二重実装は引き続き行わない。
