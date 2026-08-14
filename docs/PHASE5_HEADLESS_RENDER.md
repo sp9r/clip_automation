@@ -32,7 +32,15 @@ node <video_editor_root>/scripts/video-editor.mjs render <edit_project.json> -o 
 3. `VIDEO_EDITOR_ROOT`（またはAPIのroot指定）から`node`とlauncherを組み立てる
 4. `clip_automation`の兄弟`video_editor`ディレクトリ
 
-パスに空白、日本語、括弧があってもargvの各要素を保持する。実行は`shell=False`、`stdin=DEVNULL`、stdout/stderrファイル分離で行う。preflightではNode、`scripts/video-editor.mjs`、通常運用で必要な`out/cli/video-editor.js`を確認する。build成果物がない場合は、`video_editorをbuildしてください`に相当する明示的なエラーにする。
+パスに空白、日本語、括弧があってもargvの各要素を保持する。実行は`shell=False`、`stdin=DEVNULL`、stdout/stderrファイル分離で行う。
+
+preflightはcommand source/typeごとに分かれる。
+
+- root/sibling discovery: clip_automationが構築した既知の`node + scripts/video-editor.mjs`をstrictに検証し、Node、launcher、通常運用で必要な`out/cli/video-editor.js`を確認する。
+- explicit command / `VIDEO_EDITOR_COMMAND_JSON`: arbitrary external argv prefixとして扱い、commandが空でないことと`command[0]`のexecutable解決だけを必須にする。`["video-editor"]`、`["C:\\Tools\\video-editor.exe"]`、`["custom-wrapper", "--profile", "spectra"]`のようなcommandを許容し、`command[1]`をscript pathとは解釈しない。
+- explicit/envでも`node .../scripts/video-editor.mjs`という既知wrapper形式を検出できる場合だけ、launcherとbuild artifactの追加検証を行う。
+
+build成果物がない既知wrapperの場合は、`video_editorをbuildしてください`に相当する明示的なエラーにする。generic external CLIではpackage version、git commit、wrapper SHA-256などが取得できなくてもnullを許容する。provenanceの`node_version`は既存manifest互換のため維持し、実際にはcommand executableのversionを意味する。
 
 ## outputと再実行
 

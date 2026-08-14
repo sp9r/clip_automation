@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from planning_manifest import new_manifest, record_stage, write_manifest
 from render_manifest import load_manifest
@@ -155,15 +156,54 @@ class Phase5RenderTests(unittest.TestCase):
         launcher = root / "scripts" / "video-editor.mjs"
         launcher.parent.mkdir(parents=True)
         launcher.write_text("", encoding="utf-8")
-        config = VideoEditorConfig(
-            command=("node", str(launcher)),
-            source="test",
-            video_editor_root=root,
+        config = resolve_video_editor_config(
+            explicit_command=["node", str(launcher)],
             require_built_artifact=True,
         )
         with self.assertRaises(VideoEditorNotBuiltError) as context:
             VideoEditorRunner(config).preflight()
         self.assertIn("Build video_editor before rendering", str(context.exception))
+
+    def test_explicit_single_element_command_is_generic(self):
+        config = VideoEditorConfig(command=("video-editor",), source="explicit")
+        with patch("video_editor_runner.shutil.which", return_value="C:/Tools/video-editor.exe"):
+            VideoEditorRunner(config).preflight()
+
+    def test_env_single_element_command_is_generic(self):
+        config = resolve_video_editor_config(
+            env={"VIDEO_EDITOR_COMMAND_JSON": '["video-editor"]'},
+        )
+        self.assertEqual(config.source, "env")
+        with patch("video_editor_runner.shutil.which", return_value="C:/Tools/video-editor.exe"):
+            VideoEditorRunner(config).preflight()
+
+    def test_single_element_missing_command_is_rejected(self):
+        config = VideoEditorConfig(command=("missing-video-editor",), source="explicit")
+        with patch("video_editor_runner.shutil.which", return_value=None):
+            with self.assertRaises(VideoEditorNotFoundError):
+                VideoEditorRunner(config).preflight()
+
+    def test_known_node_wrapper_keeps_launcher_and_build_validation(self):
+        root = self.root / "known video_editor root"
+        launcher = root / "scripts" / "video-editor.mjs"
+        artifact = root / "out" / "cli" / "video-editor.js"
+        launcher.parent.mkdir(parents=True)
+        artifact.parent.mkdir(parents=True)
+        launcher.write_text("", encoding="utf-8")
+        artifact.write_text("", encoding="utf-8")
+        config = resolve_video_editor_config(
+            explicit_command=["node", str(launcher)],
+            require_built_artifact=True,
+        )
+        VideoEditorRunner(config).preflight()
+
+    def test_custom_multi_argument_prefix_does_not_treat_command_one_as_script(self):
+        config = VideoEditorConfig(
+            command=("custom-editor", "--profile", "spectra"),
+            source="explicit",
+        )
+        with patch("video_editor_runner.shutil.which", return_value="C:/Tools/custom-editor.exe"):
+            VideoEditorRunner(config).preflight()
 
     def test_rerun_updates_automation_only_and_preserves_spectra(self):
         self._write_planning_manifest({"clip_000001": "completed"})
