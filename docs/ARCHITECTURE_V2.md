@@ -300,6 +300,6 @@ run_dir/planning/job_manifest.json        # planning_manifest.v1
 run_dir/planning/render_manifest.v1.json  # external render execution
 ```
 
-v2のoutput settings変更は`planning`以降、caption settings変更は`captions`以降をinvalidateする。`video_encoder`はlegacy-onlyでv2には流さない。render-only retryはplanningとedit_projectを保持し、planning retryはplanning/renderだけを再生成する。partial renderはtop-level jobをcompletedにせず、成功MP4だけを保持する。
+v2のoutput settings変更は`planning`以降、caption settings変更は`captions`以降をinvalidateする。v2のoutput settings authorityはJobManager/current run argumentsであり、caption project checkpointの古いoutput値で上書きしない。`video_encoder`はlegacy-onlyでv2には流さない。render-only retryはplanningとedit_projectを保持し、render manifestのexecution stateだけを再生成する。正常な自動rendered.mp4は事前削除せず、外部runnerのatomic promoteへ委ねるため、失敗・キャンセル時も旧成果物を保持する。planning結果が0 selected clipsの場合は、v2では代表動画を作らないcompleted no-opとして扱う。
 
 Phase 6の実装詳細と受入条件は`docs/PHASE6_PRODUCTION_PIPELINE.md`を正本とする。

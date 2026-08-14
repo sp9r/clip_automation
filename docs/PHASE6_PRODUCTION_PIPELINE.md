@@ -105,14 +105,18 @@ v2 invalidation:
 
 planning以降をinvalidateするとclip plan/projectとautomation outputを再生成対象にするが、human-owned `*.spectra`は触らない。
 
+v2のoutput settings（`output_width`、`output_height`、`output_fps`）のauthorityは、JobManagerが現在のrunへ渡す値である。`caption_project.json`と`caption_project.v2.json`は字幕stageのcheckpointであり、resume/replan時に保存済みの古いoutput値をcurrent settingsへ復元しない。したがって、output settingsを変更した場合もcaptionsは保持し、planningが現在値の`target_output`を受け取って新しい`edit_project.v1`を生成する。
+
 ## Resume, retry, cancellation
 
 - captionsまで完了しplanning未完了なら、resumeはplanningから続ける。
 - planningが完了してrenderが未完了なら、planningを再実行せずrenderから続ける。
 - 完全なrender manifestと出力がある場合、通常resumeは既存renderを再利用する。
-- render-only retryはplanning manifestと各`edit_project.json`を変更せず、render manifest/outputだけを再生成する。
+- render-only retryはplanning manifestと各`edit_project.json`を変更せず、render manifestのexecution stateだけを無効化する。既存の正常な`planning/clips/*/automation/rendered.mp4`、`*.spectra`、human exportは事前削除しない。新出力はvideo_editor runnerのstaging→検証→`os.replace`でatomic promoteし、失敗・キャンセル時は旧MP4を保持する。
 - partial renderは後続clipを継続し、top-level statusを`failed`にする。成功MP4は保持する。
 - cancelはstage境界、planning substage境界、clip境界で確認する。外部video_editor中は対象processだけをterminateし、grace period後に必要ならkillする。stagingだけを削除し、既存valid outputを保持する。
+
+候補が0件で`clip_decision`が正常完了した場合は、v2では「出力0件のcompleted」を正当なno-op結果として扱う。`planning`のcontract artifact配列と`render`のsummary.totalは0件になり、単一の代表動画を捏造しない。候補選択を必須とするproduction policyへ変更する場合は、別途readiness条件とテストを更新する。
 
 ## Legacy isolation
 

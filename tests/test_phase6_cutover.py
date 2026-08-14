@@ -1,6 +1,8 @@
 import json
+import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,9 +12,11 @@ from unittest.mock import patch
 from job_manager import JobManager
 from job_control import PipelineCancelled
 from planning_core import ChunkingConfig, DecisionSettings
+from planning_manifest import new_manifest, record_stage, write_manifest as write_planning_manifest
 from planning_providers import DeterministicCandidateProvider, DeterministicEvaluationProvider
-from pipeline import inspect_run
+from pipeline import inspect_run, run_pipeline
 from production_pipeline import run_v2_pipeline
+from render_pipeline import render_planning_outputs
 from video_editor_runner import RenderInvocation, VideoEditorConfig, VideoEditorRunner
 
 
@@ -26,6 +30,56 @@ REAL_PHASE6_AVAILABLE = bool(
     and (VIDEO_EDITOR_ROOT / "scripts" / "video-editor.mjs").is_file()
     and (VIDEO_EDITOR_ROOT / "out" / "cli" / "video-editor.js").is_file()
 )
+
+
+def _write_planning_contract_fixture(run_dir: Path) -> tuple[Path, Path, Path]:
+    planning_dir = run_dir / "planning"
+    project_path = planning_dir / "clips" / "clip_000001" / "edit_project.json"
+    output_path = planning_dir / "clips" / "clip_000001" / "automation" / "rendered.mp4"
+    project_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    project_path.write_text("{}", encoding="utf-8")
+    planning_manifest = new_manifest(input_fingerprint="a" * 64)
+    record_stage(
+        planning_manifest,
+        "contract_generation",
+        state="completed",
+        artifacts=[
+            {
+                "clip_id": "clip_000001",
+                "path": str(project_path),
+                "schema_version": "edit_project.v1",
+                "state": "completed",
+            }
+        ],
+        schema_version="edit_project.v1",
+    )
+    write_planning_manifest(planning_dir / "job_manifest.json", planning_manifest)
+    return planning_dir, project_path, output_path
+
+
+def _fake_runner(*, exit_code: int, payload: bytes | None = None) -> VideoEditorRunner:
+    class Process:
+        def poll(self):
+            return exit_code
+
+        def wait(self, timeout=None):
+            return exit_code
+
+    def popen(argv, **kwargs):
+        staging_path = Path(argv[argv.index("-o") + 1])
+        if payload is not None:
+            staging_path.write_bytes(payload)
+        kwargs["stdout"].write(b'{"ok":true}')
+        kwargs["stderr"].write(b"")
+        return Process()
+
+    config = VideoEditorConfig(
+        command=(sys.executable, "-c", "pass"),
+        source="test",
+        require_built_artifact=False,
+    )
+    return VideoEditorRunner(config, popen_factory=popen)
 
 
 def _write_deterministic_transcript(path: Path) -> None:
@@ -156,6 +210,101 @@ class Phase6ProductionE2ETests(unittest.TestCase):
                 project_hashes,
                 {item["clip_id"]: Path(item["edit_project_path"]).read_bytes() for item in resumed["clips"]},
             )
+
+    def test_v2_replanning_uses_changed_output_settings_in_contract_and_render(self):
+        with tempfile.TemporaryDirectory(prefix="phase61-output-settings-") as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            generated = subprocess.run(
+                [
+                    FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-t", "6", str(source),
+                ], check=False, capture_output=True, shell=False,
+            )
+            self.assertEqual(generated.returncode, 0, generated.stderr.decode("utf-8", errors="replace"))
+
+            provider = DeterministicCandidateProvider(
+                selector=lambda _chunk: [{"start": 0.0, "end": 1.0, "reason": "output-settings"}]
+            )
+
+            def fake_transcribe(_source, output_json, **_kwargs):
+                _write_deterministic_transcript(Path(output_json))
+
+            def runner(source_value, **kwargs):
+                kwargs.update(
+                    {
+                        "candidate_provider": provider,
+                        "evaluator_provider": DeterministicEvaluationProvider(),
+                        "planning_options": {
+                            "chunking": ChunkingConfig(max_duration=10.0, overlap_duration=0.0),
+                            "decision_settings": DecisionSettings(max_selected_clips=1, min_duration=0.5),
+                        },
+                        "video_editor_root": VIDEO_EDITOR_ROOT,
+                        "repo_root": REPOSITORY_ROOT,
+                    }
+                )
+                return run_pipeline(source_value, **kwargs)
+
+            with patch("production_pipeline.transcribe_video", side_effect=fake_transcribe), \
+                 patch("production_pipeline.generate_jumpcut_data", side_effect=_fake_jumpcut), \
+                 patch("production_pipeline.generate_subtitles", side_effect=_fake_subtitles), \
+                 patch("pipeline.create_clip", side_effect=AssertionError("legacy renderer called")), \
+                 patch("highlight.analyze_highlights", side_effect=AssertionError("legacy highlight called")):
+                manager = JobManager(root / "runs", pipeline_runner=runner)
+                created = manager.create_job(
+                    str(source), is_local=True,
+                    settings={
+                        "output_width": 320, "output_height": 180, "output_fps": 30,
+                        "max_chars": 32, "use_llm_captions": False,
+                        "caption_model": "deterministic", "default_template_id": "standard",
+                        "video_encoder": "auto",
+                    },
+                )
+                initial = manager.wait(created["job_id"], timeout=120)
+                self.assertEqual(initial["status"], "completed", initial)
+                initial_project = Path(initial["results"]["clips"][0]["edit_project_path"])
+                initial_data = json.loads(initial_project.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    (initial_data["sequence"]["width"], initial_data["sequence"]["height"], initial_data["sequence"]["fps"]),
+                    (320, 180, 30),
+                )
+
+                updated = manager.update_settings(
+                    created["job_id"],
+                    {"output_width": 720, "output_height": 1280, "output_fps": 60},
+                )
+                self.assertEqual(updated["stages"]["captions"]["status"], "completed")
+                self.assertEqual(updated["stages"]["planning"]["status"], "pending")
+                self.assertEqual(updated["stages"]["render"]["status"], "pending")
+                caption_project = Path(updated["run_dir"]) / "caption_project.json"
+                old_caption = json.loads(caption_project.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    (old_caption["output"]["width"], old_caption["output"]["height"], old_caption["output"]["fps"]),
+                    (320, 180, 30),
+                )
+
+                replanned = manager.start(created["job_id"], resume=True)
+                finished = manager.wait(created["job_id"], timeout=120)
+                self.assertEqual(finished["status"], "completed", finished)
+                project_path = Path(finished["results"]["clips"][0]["edit_project_path"])
+                project = json.loads(project_path.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    (project["sequence"]["width"], project["sequence"]["height"], project["sequence"]["fps"]),
+                    (720, 1280, 60),
+                )
+                output_path = Path(finished["results"]["completed_outputs"][0])
+                probed = subprocess.run(
+                    [
+                        FFPROBE, "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=width,height,avg_frame_rate", "-of", "json", str(output_path),
+                    ], check=True, capture_output=True, text=True, shell=False,
+                )
+                stream = json.loads(probed.stdout)["streams"][0]
+                self.assertEqual((int(stream["width"]), int(stream["height"])), (720, 1280))
+                self.assertEqual(stream["avg_frame_rate"], "60/1")
+                self.assertEqual(replanned["pipeline_version"], "v2")
 
 
 class Phase6JobManagerRoutingTests(unittest.TestCase):
@@ -296,6 +445,132 @@ class Phase6CancellationTests(unittest.TestCase):
             with self.assertRaises(PipelineCancelled):
                 VideoEditorRunner(config, popen_factory=popen).render(invocation)
             self.assertEqual(output.read_bytes(), b"previous")
+            self.assertTrue(process.terminated)
+
+
+class Phase61RerenderTests(unittest.TestCase):
+    @staticmethod
+    def _settings():
+        return {
+            "output_width": 320, "output_height": 180, "output_fps": 30,
+            "max_chars": 32, "use_llm_captions": False,
+            "caption_model": "deterministic", "default_template_id": "standard",
+            "video_encoder": "auto",
+        }
+
+    def _create_fixture(self, root: Path):
+        manager = JobManager(root / "runs")
+        created = manager.create_job(
+            "source.mp4", is_local=True, settings=self._settings(),
+            auto_start=False, pipeline_version="v2",
+        )
+        run_dir = Path(created["run_dir"])
+        planning_dir, project_path, output_path = _write_planning_contract_fixture(run_dir)
+        output_path.write_bytes(b"old")
+        (planning_dir / "render_manifest.v1.json").write_text("old-manifest", encoding="utf-8")
+        spectra_path = project_path.parent / "manual.spectra"
+        spectra_path.write_text("human", encoding="utf-8")
+        return manager, created["job_id"], project_path, output_path, spectra_path
+
+    def test_successful_v2_rerender_preserves_inputs_and_atomically_replaces_output(self):
+        with tempfile.TemporaryDirectory(prefix="phase61-rerender-success-") as temp_dir:
+            manager, job_id, project_path, output_path, spectra_path = self._create_fixture(Path(temp_dir))
+            project_hash = hashlib.sha256(project_path.read_bytes()).hexdigest()
+            updated = manager.request_rerender(job_id, auto_start=False)
+
+            self.assertEqual(updated["pipeline_version"], "v2")
+            self.assertEqual(output_path.read_bytes(), b"old")
+            self.assertFalse((output_path.parents[3] / "render_manifest.v1.json").exists())
+            self.assertEqual(hashlib.sha256(project_path.read_bytes()).hexdigest(), project_hash)
+            self.assertEqual(spectra_path.read_text(encoding="utf-8"), "human")
+
+            invocation = RenderInvocation(
+                "clip_000001", project_path, output_path,
+                output_path.with_name(".render-success.mp4"),
+                output_path.with_name("render.stdout.log"),
+                output_path.with_name("render.stderr.log"),
+            )
+            result = _fake_runner(exit_code=0, payload=b"new").render(invocation)
+            self.assertEqual(result.state, "completed")
+            self.assertEqual(output_path.read_bytes(), b"new")
+            self.assertFalse(invocation.staging_path.exists())
+
+    def test_failed_v2_rerender_keeps_old_output_and_records_failed_manifest(self):
+        with tempfile.TemporaryDirectory(prefix="phase61-rerender-failed-") as temp_dir:
+            manager, job_id, _project_path, output_path, _spectra_path = self._create_fixture(Path(temp_dir))
+            manager.request_rerender(job_id, auto_start=False)
+            planning_dir = output_path.parents[3]
+            result = render_planning_outputs(
+                planning_dir,
+                runner=_fake_runner(exit_code=1),
+            )
+
+            self.assertEqual(result.manifest["summary"]["failed"], 1)
+            self.assertEqual(result.manifest["clips"][0]["state"], "failed")
+            self.assertEqual(output_path.read_bytes(), b"old")
+            self.assertFalse(list(output_path.parent.glob(".render-*.mp4")))
+
+    def test_failed_v2_rerender_marks_job_failed_without_deleting_old_output(self):
+        with tempfile.TemporaryDirectory(prefix="phase61-rerender-job-failed-") as temp_dir:
+            manager, job_id, _project_path, output_path, _spectra_path = self._create_fixture(Path(temp_dir))
+
+            def runner(_source, **kwargs):
+                rendered = render_planning_outputs(
+                    Path(kwargs["existing_run_dir"]) / "planning",
+                    runner=_fake_runner(exit_code=1),
+                )
+                failed = [
+                    {"clip_id": item["clip_id"], "state": item["state"]}
+                    for item in rendered.manifest["clips"]
+                    if item["state"] != "completed"
+                ]
+                return {
+                    "pipeline_version": "v2",
+                    "status": "failed",
+                    "clips": rendered.manifest["clips"],
+                    "completed_outputs": [],
+                    "failed_outputs": failed,
+                }
+
+            manager._pipeline_runner = runner
+            manager.request_rerender(job_id, auto_start=True)
+            finished = manager.wait(job_id, timeout=10)
+            render_manifest = Path(finished["run_dir"]) / "planning" / "render_manifest.v1.json"
+            render_data = json.loads(render_manifest.read_text(encoding="utf-8"))
+
+            self.assertEqual(finished["status"], "failed")
+            self.assertEqual(render_data["summary"]["failed"], 1)
+            self.assertEqual(output_path.read_bytes(), b"old")
+
+    def test_canceled_v2_rerender_keeps_old_output_and_removes_staging(self):
+        with tempfile.TemporaryDirectory(prefix="phase61-rerender-canceled-") as temp_dir:
+            manager, job_id, project_path, output_path, _spectra_path = self._create_fixture(Path(temp_dir))
+            manager.request_rerender(job_id, auto_start=False)
+            cancel_event = threading.Event()
+            cancel_event.set()
+            process = _CancelableProcess()
+
+            def popen(_argv, **kwargs):
+                kwargs["stdout"].write(b'{"ok":true}')
+                kwargs["stderr"].write(b"cancelled")
+                return process
+
+            invocation = RenderInvocation(
+                "clip_000001", project_path, output_path,
+                output_path.with_name(".render-cancel.mp4"),
+                output_path.with_name("render.stdout.log"),
+                output_path.with_name("render.stderr.log"),
+                cancel_event,
+            )
+            config = VideoEditorConfig(
+                command=(sys.executable, "-c", "pass"),
+                source="test",
+                require_built_artifact=False,
+            )
+            with self.assertRaises(PipelineCancelled):
+                VideoEditorRunner(config, popen_factory=popen).render(invocation)
+            self.assertEqual(output_path.read_bytes(), b"old")
+            self.assertFalse(invocation.staging_path.exists())
             self.assertTrue(process.terminated)
 
 
