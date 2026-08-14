@@ -85,6 +85,12 @@ python upload.py status <publish_manifest.v1.json>
 
 `dry-run`はrender output/hash、metadata、thumbnail、credential file availability、planned clipsを表示するが、`videos.insert` / `thumbnails.set` / status network callを0件にする。live YouTube testは`SPECTRA_YOUTUBE_LIVE_TEST=1`などのexplicit opt-inを別途要求し、private固定とする。通常unit testはfake publisherだけを使う。
 
+## Phase 7.2 private acceptance
+
+実アカウント受入では、FFmpeg生成の640x360 / 30fps / 4秒 / generated video + 440Hz AAC audioを1 clipだけ使用した。`Spectra Phase 7.2 Private Upload Test`、privacy `private`、dry-runのremote call 0件、render hash検証、1280x720未満のJPEG thumbnail設定を確認した。実YouTubeの`videos.insert`でvideo IDを取得し、remote `privacyStatus=private`、processing `succeeded`、thumbnail `completed`を確認した。
+
+同一manifestの再publish、同一runのreprepare後publishともremote video identityを保持し、重複uploadを発生させなかった。acceptance中にWindowsの不要なmanifest再書込みで一時的なPermissionErrorが出たため、remote IDが保存済みで状態が`uploaded`のidempotent no-opではmanifestを書き換えない最小修正を追加し、Phase 7回帰テストを再実行した。test videoは自動削除していない。
+
 JobManagerの通常stageはPhase 6のまま維持し、explicit `prepare_publish(job_id)` / `publish(job_id, ...)`だけを追加する。UIはタイトル・説明・tags・privacyを確認してから投稿準備、dry-run、YouTube投稿、processing status更新を個別に押す。publicへの暗黙切替は行わない。
 
 ## Security and acceptance
