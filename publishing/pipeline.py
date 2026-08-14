@@ -14,6 +14,7 @@ from job_control import PipelineCancelled
 from .errors import PublishPreparationError, PublishingError, redact_text
 from .manifest import (
     SCHEMA_VERSION,
+    _summary,
     atomic_write_manifest,
     load_manifest,
     portable_relative,
@@ -50,6 +51,60 @@ def _verify_render_source(planning_dir: Path, render_manifest_path: Path) -> dic
     return render_manifest
 
 
+def _empty_remote() -> dict[str, Any]:
+    return {"video_id": None, "url": None, "processing_status": None, "channel_id": None, "channel_title": None}
+
+
+def _merge_existing_clip(entry: dict[str, Any], existing: dict[str, Any] | None, *, explicit_thumbnail: bool) -> dict[str, Any]:
+    """Rebuild local preparation while retaining durable remote identity."""
+    if not existing:
+        return entry
+    if existing.get("platform", "youtube") != "youtube":
+        raise PublishPreparationError(f"unsupported existing publish platform: {existing.get('platform')}")
+    same_video = existing.get("video", {}).get("sha256") == entry["video"]["sha256"]
+    existing_remote = dict(existing.get("remote") or {})
+    if not same_video:
+        if existing_remote.get("video_id"):
+            entry["previous_remote"] = existing_remote
+            entry["state"] = "needs_republish_confirmation"
+            entry["error"] = {
+                "type": "NeedsRepublishConfirmation",
+                "message": "rendered video hash changed; explicit confirmation is required before new upload",
+                "clip_id": entry["clip_id"],
+            }
+        return entry
+
+    if existing.get("state") == "needs_republish_confirmation" and existing.get("previous_remote"):
+        entry["previous_remote"] = dict(existing["previous_remote"])
+        entry["state"] = "needs_republish_confirmation"
+        entry["error"] = dict(existing.get("error") or {
+            "type": "NeedsRepublishConfirmation",
+            "message": "explicit confirmation is required before new upload",
+            "clip_id": entry["clip_id"],
+        })
+        return entry
+
+    # Remote identity is the durable external side effect. It is never replaced
+    # by a newly generated local preparation for the same clip and video hash.
+    if existing_remote.get("video_id"):
+        entry["remote"] = existing_remote
+        if existing.get("previous_remote"):
+            entry["previous_remote"] = existing["previous_remote"]
+        diagnostics = dict(existing.get("diagnostics") or {})
+        if existing.get("metadata") != entry.get("metadata"):
+            diagnostics["metadata_changed_after_upload"] = True
+        if diagnostics:
+            entry["diagnostics"] = diagnostics
+        if not explicit_thumbnail and existing.get("thumbnail", {}).get("path"):
+            entry["thumbnail"] = dict(existing["thumbnail"])
+        old_thumbnail = existing.get("thumbnail", {})
+        new_thumbnail = entry.get("thumbnail", {})
+        thumbnail_changed = bool(new_thumbnail.get("sha256")) and new_thumbnail.get("sha256") != old_thumbnail.get("sha256")
+        entry["state"] = "uploaded" if thumbnail_changed else existing.get("state", "uploaded")
+        entry["error"] = None if not diagnostics else existing.get("error")
+    return entry
+
+
 def prepare_publish_jobs(
     run_dir: str | Path,
     *,
@@ -65,7 +120,13 @@ def prepare_publish_jobs(
     render_manifest_path = planning_dir / "render_manifest.v1.json"
     render_manifest = _verify_render_source(planning_dir, render_manifest_path)
     publishing_dir = run_root / "publishing"
+    target = run_root / "publishing" / "publish_manifest.v1.json"
+    existing_manifest = load_manifest(target) if target.is_file() else None
+    if existing_manifest is not None and existing_manifest.get("platform") != platform:
+        raise PublishPreparationError("existing publish manifest platform does not match")
+    existing_by_clip = {item["clip_id"]: item for item in (existing_manifest or {}).get("clips", [])}
     entries = []
+    current_clip_ids: set[str] = set()
     metadata_by_clip = metadata_by_clip or {}
     thumbnail_by_clip = thumbnail_by_clip or {}
     thumbnail_timestamps = thumbnail_timestamps or {}
@@ -73,6 +134,7 @@ def prepare_publish_jobs(
         if render_clip.get("state") != "completed":
             continue
         clip_id = str(render_clip["clip_id"])
+        current_clip_ids.add(clip_id)
         video_path = (planning_dir / render_clip["output"]["path"]).resolve()
         metadata_input = metadata_by_clip.get(clip_id, metadata_by_clip.get("default", _default_metadata(clip_id)))
         metadata = validate_metadata(metadata_input).as_dict()
@@ -93,20 +155,33 @@ def prepare_publish_jobs(
                 "mime_type": info["mime_type"],
                 "state": "prepared",
             }
-        entries.append(
-            {
-                "clip_id": clip_id,
-                "state": "prepared",
-                "video": {
-                    "path": portable_relative(video_path, publishing_dir),
-                    "sha256": sha256_file(video_path),
-                },
-                "metadata": metadata,
-                "thumbnail": thumbnail_info,
-                "remote": {"video_id": None, "url": None, "processing_status": None, "channel_id": None, "channel_title": None},
-                "error": None,
-            }
-        )
+        entry = {
+            "clip_id": clip_id,
+            "state": "prepared",
+            "video": {
+                "path": portable_relative(video_path, publishing_dir),
+                "sha256": sha256_file(video_path),
+            },
+            "metadata": metadata,
+            "thumbnail": thumbnail_info,
+            "remote": _empty_remote(),
+            "error": None,
+        }
+        entries.append(_merge_existing_clip(entry, existing_by_clip.get(clip_id), explicit_thumbnail=(clip_id in thumbnail_by_clip or clip_id in thumbnail_timestamps)))
+
+    # Do not silently drop a remote identity if a clip disappeared from the new
+    # render manifest. Keep it auditable and non-publishable instead.
+    for clip_id, existing in existing_by_clip.items():
+        if clip_id in current_clip_ids or not existing.get("remote", {}).get("video_id"):
+            continue
+        orphan = dict(existing)
+        orphan["state"] = "orphaned"
+        orphan["error"] = {
+            "type": "OrphanedRemoteClip",
+            "message": "clip is absent from the current render manifest; remote identity retained and publishing disabled",
+            "clip_id": clip_id,
+        }
+        entries.append(orphan)
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "platform": "youtube",
@@ -117,10 +192,7 @@ def prepare_publish_jobs(
         "clips": entries,
         "summary": {"total": 0, "prepared": 0, "uploaded": 0, "completed": 0, "failed": 0},
     }
-    manifest["summary"] = {
-        "total": len(entries), "prepared": len(entries), "uploaded": 0, "completed": 0, "failed": 0,
-    }
-    target = publishing_dir / "publish_manifest.v1.json"
+    manifest["summary"] = _summary(entries)
     atomic_write_manifest(target, manifest)
     manifest["manifest_path"] = str(target)
     return manifest
@@ -156,6 +228,7 @@ def publish_prepared_jobs(
     publisher: Publisher | None = None,
     dry_run: bool = False,
     force_reupload: bool = False,
+    confirm_changed_render: bool = False,
     wait_processing: bool = False,
     processing_timeout: float = 0.0,
     processing_interval: float = 2.0,
@@ -185,10 +258,15 @@ def publish_prepared_jobs(
         raise PublishPreparationError("source render manifest hash mismatch; publish is blocked")
     for item in manifest["clips"]:
         clip_id = item["clip_id"]
+        if item["state"] == "orphaned":
+            continue
+        if item["state"] == "needs_republish_confirmation" and not confirm_changed_render:
+            continue
         if cancel_event is not None and cancel_event.is_set():
             _save_state(path, manifest, clip_id, state="canceled", error={"type": "Canceled", "message": "publish canceled", "clip_id": clip_id})
             continue
-        if item["state"] == "completed" and not force_reupload:
+        thumbnail_requires_work = bool(item["thumbnail"].get("path")) and item["thumbnail"].get("state") != "completed"
+        if item["state"] == "completed" and not force_reupload and not thumbnail_requires_work:
             continue
         video_path = resolve_relative(item["video"]["path"], publishing_dir)
         if not video_path.is_file() or sha256_file(video_path) != item["video"]["sha256"]:

@@ -41,7 +41,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Explicit YouTube publishing foundation")
     sub = parser.add_subparsers(dest="command", required=True)
     auth = sub.add_parser("auth", help="Authorize YouTube using desktop loopback OAuth + PKCE")
-    auth.add_argument("--include-readonly", action="store_true")
+    auth.add_argument("--include-readonly", action="store_true", help=argparse.SUPPRESS)
     prepare = sub.add_parser("prepare", help="Prepare publish manifest without remote mutation")
     prepare.add_argument("run_dir")
     prepare.add_argument("--title", default=None)
@@ -55,12 +55,13 @@ def main(argv=None) -> int:
     publish.add_argument("manifest")
     publish.add_argument("--dry-run", action="store_true")
     publish.add_argument("--force-reupload", action="store_true")
+    publish.add_argument("--confirm-changed-render", action="store_true", help="explicitly approve upload after rendered video hash changed")
     publish.add_argument("--wait-processing", action="store_true")
     status = sub.add_parser("status", help="Recheck processing status from a prepared manifest")
     status.add_argument("manifest")
     args = parser.parse_args(argv)
     if args.command == "auth":
-        authorize_youtube(CredentialPaths.from_env(), include_readonly=args.include_readonly)
+        authorize_youtube(CredentialPaths.from_env(), include_readonly=True)
         print(json.dumps({"authorized": True}, ensure_ascii=False))
         return 0
     if args.command == "prepare":
@@ -80,6 +81,7 @@ def main(argv=None) -> int:
     if args.command == "publish":
         result = publish_prepared_jobs(
             manifest_path, dry_run=args.dry_run, force_reupload=args.force_reupload,
+            confirm_changed_render=args.confirm_changed_render,
             wait_processing=args.wait_processing,
         )
         print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -17,6 +17,7 @@ SCHEMA_VERSION = "publish_manifest.v1"
 CLIP_STATES = {
     "prepared", "uploading", "uploaded", "thumbnail_setting", "processing",
     "completed", "uploaded_with_thumbnail_error", "processing_pending", "failed", "canceled",
+    "needs_republish_confirmation", "orphaned",
 }
 
 
@@ -115,6 +116,12 @@ def validate_manifest(manifest: dict[str, Any]) -> None:
         remote = item.get("remote")
         if not isinstance(remote, dict):
             raise ValueError(f"remote entry is invalid: {item['clip_id']}")
+        previous_remote = item.get("previous_remote")
+        if previous_remote is not None and not isinstance(previous_remote, dict):
+            raise ValueError(f"previous_remote entry is invalid: {item['clip_id']}")
+        diagnostics = item.get("diagnostics")
+        if diagnostics is not None and not isinstance(diagnostics, dict):
+            raise ValueError(f"diagnostics entry is invalid: {item['clip_id']}")
         error = item.get("error")
         if error is not None and not isinstance(error, dict):
             raise ValueError(f"error entry is invalid: {item['clip_id']}")
