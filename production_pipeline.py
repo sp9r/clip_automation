@@ -260,10 +260,11 @@ def run_v2_pipeline(
         write_ass_subtitles(caption_project, ass_path)
         _emit(progress_callback, "captions", 1.0, "字幕成果物生成完了")
 
+    # v2の出力設定authorityはJobManagerから渡されたcurrent settingsである。
+    # caption_project.jsonは字幕stageのcheckpointであり、過去のoutput値を
+    # resume/replan時の設定へ復元してはならない。legacy pipelineの挙動は
+    # pipeline.py側に隔離して維持する。
     caption_project = load_caption_project(caption_project_path)
-    output_width = int(caption_project["output"]["width"])
-    output_height = int(caption_project["output"]["height"])
-    output_fps = int(caption_project["output"]["fps"])
     source_probe = probe_source_media(source_path)
     planning_dir = run_dir / "planning"
     planning_options = dict(planning_options or {})

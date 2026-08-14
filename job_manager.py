@@ -734,8 +734,17 @@ class JobManager:
             pipeline_version = self._pipeline_version(manifest)
             stages = ("render",) if pipeline_version == "v2" else ("render", "highlight")
             for stage_id in stages:
-                for path in self._stage_artifact_paths(manifest, stage_id):
-                    path.unlink(missing_ok=True)
+                if pipeline_version == "v2" and stage_id == "render":
+                    # render-only retryは同じedit_projectのexecution retryである。
+                    # 既存の正常MP4を先に削除すると、rendererのstaging -> validate
+                    # -> atomic replaceによる失敗時保持契約を壊してしまう。
+                    # 新しいrender manifestはrender実行開始時にatomicに再生成する。
+                    (Path(manifest["run_dir"]) / "planning" / "render_manifest.v1.json").unlink(
+                        missing_ok=True
+                    )
+                else:
+                    for path in self._stage_artifact_paths(manifest, stage_id):
+                        path.unlink(missing_ok=True)
                 manifest["stages"][stage_id].update(
                     {
                         "status": "pending",
