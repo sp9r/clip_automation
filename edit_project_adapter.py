@@ -19,6 +19,7 @@ from edit_project import (
     map_timeline_interval_to_sequence,
     require_valid_edit_project,
 )
+from caption_text import normalize_caption_display_text
 from timeline_project import validate_timeline_project, validate_transcript_words
 
 
@@ -210,6 +211,7 @@ def _caption_word_entries(
     """Build optional editor word metadata from already validated sequence mappings."""
 
     entries: list[dict[str, Any]] = []
+    text_status = caption.get("text_status")
     word_ids: set[str] = set()
     previous_end: float | None = None
     for word in run_words:
@@ -234,9 +236,28 @@ def _caption_word_entries(
             return None
         word_ids.add(word_id)
         previous_end = sequence_end
+        raw_text = str(word.get("text", word.get("word", "")))
+        if text_status == "display_normalized":
+            display_word_text = normalize_caption_display_text(raw_text)
+        elif text_status == "as_transcribed":
+            display_word_text = raw_text
+        else:
+            # manually_correctedはtranscript word列から安全に再構成できない。
+            display_word_text = raw_text
+        if not display_word_text:
+            diagnostics.append(
+                Diagnostic(
+                    "warning",
+                    "caption_word_metadata_omitted_empty_display_word",
+                    "A source punctuation-only word has no display token; editor word metadata was omitted.",
+                    diagnostic_path,
+                    {"word_id": int(word["word_id"])},
+                )
+            )
+            return None
         entries.append({
             "id": word_id,
-            "text": str(word.get("text", word.get("word", ""))),
+            "text": display_word_text,
             "timeline": {
                 "start": sequence_start,
                 "duration": _round_time(sequence_end - sequence_start),
@@ -346,8 +367,11 @@ def _caption_entries(
             if not pieces:
                 continue
             source_text = "".join(str(word.get("text", word.get("word", ""))) for word in run_words)
-            if caption.get("text_status") == "as_transcribed" or kept_word_count < caption_word_count or len(runs) > 1:
+            text_status = caption.get("text_status")
+            if text_status == "as_transcribed" or kept_word_count < caption_word_count or len(runs) > 1:
                 display_text = source_text
+            elif text_status == "display_normalized":
+                display_text = normalize_caption_display_text(source_text)
             else:
                 display_text = str(caption.get("display_text", source_text))
             sequence_start = pieces[0]["sequence_start"]

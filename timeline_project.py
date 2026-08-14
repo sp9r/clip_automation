@@ -11,6 +11,8 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
+from caption_text import TEXT_STATUSES, normalize_caption_display_text
+
 
 V2_SCHEMA_VERSION = 2
 
@@ -119,7 +121,7 @@ def validate_transcript_words(words: list[dict]) -> list[str]:
 def _caption_from_word_range(v1_caption: dict, caption_number: int, start_id: int, end_id: int, words: list[dict]) -> dict:
     source_text = "".join(_word_text(word) for word in words[start_id : end_id + 1])
     display_text = str(v1_caption.get("text", "")).strip()
-    return {
+    result = {
         "id": f"cap_{caption_number:06d}",
         "start_word_id": start_id,
         "end_word_id": end_id,
@@ -127,11 +129,15 @@ def _caption_from_word_range(v1_caption: dict, caption_number: int, start_id: in
         "end": words[end_id]["timeline_end"],
         "source_text": source_text,
         "display_text": display_text,
-        "text_status": "as_transcribed",
         "timing_mode": "word_bound",
         "word_timing_overrides": [],
         "template_id": str(v1_caption.get("template_id") or ""),
     }
+    # Legacy v1 may trim leading whitespace while retaining it in source words.
+    # Such projects remain loadable without claiming the new status semantics.
+    if display_text == source_text:
+        result["text_status"] = "as_transcribed"
+    return result
 
 
 def migrate_v1_project(v1_project: dict, words: list[dict]) -> dict:
@@ -179,6 +185,78 @@ def migrate_v1_project(v1_project: dict, words: list[dict]) -> dict:
     return project
 
 
+def build_native_v2_project(native_project: dict, words: list[dict]) -> dict:
+    """明示されたcaption word ownershipからnative v2 projectを構築する。
+
+    production caption経路では、表示文字列から範囲を再推測しない。
+    ``start_word_id``/``end_word_id``と``source_text``を入力正本として検証する。
+    """
+    word_issues = validate_transcript_words(words)
+    if word_issues:
+        raise ValueError("word schemaが不正です: " + "; ".join(word_issues))
+    captions = native_project.get("captions")
+    if not isinstance(captions, list) or not captions:
+        raise ValueError("native字幕プロジェクトに字幕がありません。")
+
+    native_captions = []
+    expected_word_id = 0
+    for index, caption in enumerate(captions, 1):
+        try:
+            start_id = int(caption["start_word_id"])
+            end_id = int(caption["end_word_id"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"native字幕{index}に明示的なword範囲がありません。") from error
+        if start_id != expected_word_id or start_id < 0 or end_id < start_id or end_id >= len(words):
+            raise ValueError(f"native字幕{index}のword範囲が連続していません。")
+        source_text = "".join(_word_text(word) for word in words[start_id : end_id + 1])
+        if caption.get("source_text") != source_text:
+            raise ValueError(f"native字幕{index}のsource_textがword正本と一致しません。")
+        display_text = str(caption.get("text", caption.get("display_text", "")))
+        if not display_text:
+            raise ValueError(f"native字幕{index}のdisplay_textが空です。")
+        status = caption.get("text_status")
+        if status not in TEXT_STATUSES:
+            raise ValueError(f"native字幕{index}のtext_statusが不正です。")
+        if status == "as_transcribed" and display_text != source_text:
+            raise ValueError(f"native字幕{index}のas_transcribed表示がsourceと一致しません。")
+        if status == "display_normalized" and display_text != normalize_caption_display_text(source_text):
+            raise ValueError(f"native字幕{index}のdisplay_normalized表示がsourceから導出できません。")
+        native_captions.append(
+            {
+                "id": f"cap_{index:06d}",
+                "start_word_id": start_id,
+                "end_word_id": end_id,
+                "start": words[start_id]["timeline_start"],
+                "end": words[end_id]["timeline_end"],
+                "source_text": source_text,
+                "display_text": display_text,
+                "text_status": status,
+                "timing_mode": "word_bound",
+                "word_timing_overrides": [],
+                "template_id": str(caption.get("template_id") or ""),
+            }
+        )
+        expected_word_id = end_id + 1
+    if expected_word_id != len(words):
+        raise ValueError("native字幕で末尾のwordが未割当です。")
+
+    project = {
+        "schema_version": V2_SCHEMA_VERSION,
+        "revision": 0,
+        "run_dir": str(native_project.get("run_dir", "")),
+        "source_path": str(native_project.get("source_path", "")),
+        "edl_path": str(native_project.get("edl_path", "")),
+        "output": deepcopy(native_project.get("output", {})),
+        "caption_settings": deepcopy(native_project.get("caption_settings", {})),
+        "default_template_id": str(native_project.get("default_template_id", "standard")),
+        "captions": native_captions,
+    }
+    issues = validate_timeline_project(project, words)
+    if issues:
+        raise ValueError("native v2生成結果が不正です: " + "; ".join(issues))
+    return project
+
+
 def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
     issues = validate_transcript_words(words)
     if project.get("schema_version") != V2_SCHEMA_VERSION:
@@ -217,6 +295,14 @@ def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
             issues.append(f"字幕{index}のsource_textがword正本と一致しません")
         if not str(caption.get("display_text", "")).strip():
             issues.append(f"字幕{index}のdisplay_textが空です")
+        text_status = caption.get("text_status")
+        if text_status is not None:
+            if text_status not in TEXT_STATUSES:
+                issues.append(f"字幕{index}のtext_statusが不正です")
+            elif text_status == "as_transcribed" and caption.get("display_text") != expected_source:
+                issues.append(f"字幕{index}のas_transcribed表示がsourceと一致しません")
+            elif text_status == "display_normalized" and caption.get("display_text") != normalize_caption_display_text(expected_source):
+                issues.append(f"字幕{index}のdisplay_normalized表示がsourceから導出できません")
         try:
             overrides = list(_iter_timing_overrides(caption))
         except (KeyError, TypeError, ValueError):

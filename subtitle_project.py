@@ -265,6 +265,11 @@ def create_caption_project(
                 "end": round(float(caption["end"]), 3),
                 "text": str(caption["text"]),
                 "template_id": caption.get("template_id") or "",
+                **{
+                    key: caption[key]
+                    for key in ("start_word_id", "end_word_id", "source_text", "text_status")
+                    if key in caption
+                },
             }
         )
     return project

@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 from caption_boundary_v2 import optimize_boundaries
 from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
+from caption_text import align_caption_word_ownership, normalize_caption_display_text
 
 
 TARGET_MIN_CHARS = 4
@@ -123,6 +124,7 @@ def _flatten_words(segments: list[dict]) -> list[dict]:
                     character_count += 1
 
         for index, item in enumerate(segment_words):
+            item["word_id"] = len(words)
             item["segment_end"] = index == len(segment_words) - 1
             item["sentence_end"] = index in sentence_end_indices
             words.append(item)
@@ -772,7 +774,11 @@ def generate_subtitles(
 
     # 字幕から無駄な記号（句読点、感嘆符、疑問符、中黒、三点リーダー、波ダッシュなど）を取り除く
     for subtitle in subtitles:
-        subtitle["text"] = re.sub(r"[、。！？!?…・〜～]+", "", subtitle["text"])
+        subtitle["text"] = normalize_caption_display_text(subtitle["text"])
+
+    # 表示文字列を後からword列へ推測で戻さず、最終captionへsource ownershipを
+    # 明示的に固定する。ここで失敗した場合はword途中境界を黙って生成しない。
+    subtitles = align_caption_word_ownership(subtitles, words)
 
     os.makedirs(os.path.dirname(output_srt) or ".", exist_ok=True)
     with open(output_srt, "w", encoding="utf-8") as file:

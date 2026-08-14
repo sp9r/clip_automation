@@ -11,6 +11,7 @@ from timeline_project import (
     _atomic_json_write,
     _normalize_text,
     _word_text,
+    build_native_v2_project,
     build_transcript_words,
     migrate_v1_project,
     validate_timeline_project,
@@ -143,7 +144,7 @@ def create_native_timeline_project(
     max_chars = validate_max_chars(max_chars)
     max_lines = validate_max_lines(max_lines)
     words = build_transcript_words(_load_json(word_source_path))
-    # migrate関数の厳密対応契約を共有するが、ディスク上のv1は入力にしない。
+    # native production経路は、caption生成時に確定したword ownershipを使う。
     in_memory_contract = {
         "schema_version": 1,
         "run_dir": str(directory),
@@ -158,7 +159,13 @@ def create_native_timeline_project(
         "default_template_id": default_template_id,
         "captions": captions,
     }
-    project = migrate_v1_project(in_memory_contract, words)
+    # 旧単体呼び出し（ownershipがないfixture等）だけは、legacy v1 migration
+    # を互換経路として残す。fresh production outputはこの分岐に入らず、
+    # 明示ownershipからbuild_native_v2_projectへ進む。
+    if any("start_word_id" not in caption for caption in captions):
+        project = migrate_v1_project(in_memory_contract, words)
+    else:
+        project = build_native_v2_project(in_memory_contract, words)
     issues = validate_timeline_project(project, words)
     if issues:
         raise ValueError("Timeline v2のネイティブ生成に失敗しました: " + "; ".join(issues))

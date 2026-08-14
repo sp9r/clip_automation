@@ -134,6 +134,26 @@ class EditProjectAdapterTests(unittest.TestCase):
         self.assertEqual(first.project["captions"][0]["words"], second.project["captions"][0]["words"])
         self.assertEqual(first.project["metadata"]["writer_version"], "clip_automation.edit_project_v1/2")
 
+    def test_display_normalized_caption_projects_each_word_without_punctuation_tokens(self):
+        transcript_path = self.run / "transcript_words.json"
+        transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+        transcript[2]["text"] = "う、"
+        transcript_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
+        caption_path = self.run / "caption_project.v2.json"
+        caption_project = json.loads(caption_path.read_text(encoding="utf-8"))
+        caption_project["captions"][1]["source_text"] = "う、え"
+        caption_project["captions"][1]["display_text"] = "うえ"
+        caption_project["captions"][1]["text_status"] = "display_normalized"
+        caption_path.write_text(json.dumps(caption_project, ensure_ascii=False), encoding="utf-8")
+        (self.run / "edit_regions.json").write_text(
+            json.dumps([{"id": "keep_all", "start": 0.0, "end": 4.0, "mode": "keep"}]),
+            encoding="utf-8",
+        )
+
+        result = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        self.assertEqual([word["text"] for word in result.project["captions"][1]["words"]], ["う", "え"])
+        self.assertEqual("".join(word["text"] for word in result.project["captions"][1]["words"]), "うえ")
+
     def test_partial_word_crossing_deleted_interval_remains_an_error(self):
         (self.run / "edit_regions.json").write_text(json.dumps([
             {"id": "keep_head", "start": 0.0, "end": 0.5, "mode": "keep"},
