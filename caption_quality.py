@@ -5,21 +5,35 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+from statistics import median
 from typing import Iterable
 
 from caption_settings import validate_max_chars, validate_max_lines
+
+
+SHORT_CAPTION_DURATION_SECONDS = 0.55
 
 
 @dataclass(frozen=True)
 class CaptionQualityMetrics:
     caption_count: int
     source_word_count: int
+    actual_boundary_count: int
+    acceptable_boundary_count: int
+    boundary_precision: float
+    allowed_boundary_recall: float
     empty_caption_count: int
     max_chars_violation_count: int
     max_lines_violation_count: int
     timing_mismatch_count: int
     omitted_character_count: int
     duplicated_character_count: int
+    average_char_count: float
+    median_char_count: float
+    min_char_count: int
+    max_char_count: int
+    average_duration_seconds: float
+    short_caption_count: int
     order_preserved: bool
     exact_source_fidelity: bool
     timestamp_preserved: bool
@@ -166,16 +180,33 @@ def evaluate_caption_quality(
     allowed_hits = actual_boundaries & allowed
     bad_boundaries = actual_boundaries - allowed if allowed else set()
     protected_violations = actual_boundaries & protected
+    lengths = [len(str(caption.get("text", ""))) for caption in captions]
+    durations = [
+        max(0.0, float(caption.get("end", 0.0)) - float(caption.get("start", 0.0)))
+        for caption in captions
+    ]
+    actual_boundary_count = len(actual_boundaries)
+    acceptable_boundary_count = len(allowed_hits)
 
     return CaptionQualityMetrics(
         caption_count=len(captions),
         source_word_count=len(source_words),
+        actual_boundary_count=actual_boundary_count,
+        acceptable_boundary_count=acceptable_boundary_count,
+        boundary_precision=(acceptable_boundary_count / actual_boundary_count) if actual_boundary_count else 1.0,
+        allowed_boundary_recall=(acceptable_boundary_count / len(allowed)) if allowed else 1.0,
         empty_caption_count=empty_count,
         max_chars_violation_count=max_chars_violations,
         max_lines_violation_count=max_lines_violations,
         timing_mismatch_count=timing_mismatches,
         omitted_character_count=omitted,
         duplicated_character_count=duplicated,
+        average_char_count=(sum(lengths) / len(lengths)) if lengths else 0.0,
+        median_char_count=float(median(lengths)) if lengths else 0.0,
+        min_char_count=min(lengths) if lengths else 0,
+        max_char_count=max(lengths) if lengths else 0,
+        average_duration_seconds=(sum(durations) / len(durations)) if durations else 0.0,
+        short_caption_count=sum(duration < SHORT_CAPTION_DURATION_SECONDS for duration in durations),
         order_preserved=order_preserved,
         exact_source_fidelity=rendered_text == source_text,
         timestamp_preserved=timing_mismatches == 0,
@@ -186,4 +217,3 @@ def evaluate_caption_quality(
         protected_boundary_violation_count=len(protected_violations),
         max_lines_application="renderer_owned",
     )
-

@@ -21,6 +21,48 @@ FIXTURE_PATH = Path(__file__).parent / "fixtures" / "caption_quality_horizontal_
 
 
 class CaptionQualityStep1Tests(unittest.TestCase):
+    def test_boundary_metric_names_have_explicit_precision_semantics(self):
+        words = [
+            {"word": "A", "start": 0.0, "end": 0.5},
+            {"word": "B", "start": 0.5, "end": 1.0},
+            {"word": "C", "start": 1.0, "end": 1.5},
+        ]
+        captions = [
+            {"text": "AB", "start": 0.0, "end": 1.0},
+            {"text": "C", "start": 1.0, "end": 1.5},
+        ]
+        metrics = evaluate_caption_quality(
+            words, captions, max_chars=32, max_lines=2,
+            allowed_break_after={1, 2},
+        )
+        self.assertEqual(metrics.actual_boundary_count, 1)
+        self.assertEqual(metrics.acceptable_boundary_count, 1)
+        self.assertEqual(metrics.boundary_precision, 1.0)
+        self.assertAlmostEqual(metrics.allowed_boundary_recall, 0.5)
+        self.assertEqual(metrics.allowed_boundary_hit_rate, metrics.boundary_precision)
+
+    def test_length_distribution_is_recorded_for_anti_length_hacking_gate(self):
+        words = [
+            {"word": "あ", "start": 0.0, "end": 0.2},
+            {"word": "いう", "start": 0.2, "end": 1.0},
+            {"word": "えお", "start": 1.0, "end": 2.0},
+        ]
+        metrics = evaluate_caption_quality(
+            words,
+            [
+                {"text": "あ", "start": 0.0, "end": 0.2},
+                {"text": "いうえお", "start": 0.2, "end": 2.0},
+            ],
+            max_chars=32, max_lines=2,
+        )
+        self.assertEqual(metrics.caption_count, 2)
+        self.assertEqual(metrics.average_char_count, 2.5)
+        self.assertEqual(metrics.median_char_count, 2.5)
+        self.assertEqual(metrics.min_char_count, 1)
+        self.assertEqual(metrics.max_char_count, 4)
+        self.assertAlmostEqual(metrics.average_duration_seconds, 1.0)
+        self.assertEqual(metrics.short_caption_count, 1)
+
     def test_settings_validation_rejects_non_positive_and_bool_values(self):
         self.assertEqual(validate_max_chars(32), 32)
         self.assertEqual(validate_max_lines(2), 2)
