@@ -12,6 +12,7 @@ from job_control import PipelineCancelled
 from pipeline import (
     PROJECT_ROOT,
     STAGE_DEFINITIONS,
+    stage_definitions_for,
     _create_run_dir,
     inspect_run,
     run_pipeline,
@@ -21,7 +22,7 @@ from errors import PipelineUserError
 
 
 MANIFEST_NAME = "job_manifest.json"
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 3
 
 STAGE_ARTIFACTS = {
     "acquire": (),
@@ -30,6 +31,21 @@ STAGE_ARTIFACTS = {
     "captions": ("captions.srt", "captions.ass", "caption_project.json"),
     "render": ("final_jumpcut_video.mp4",),
     "highlight": ("highlight.json",),
+}
+
+V2_STAGE_ARTIFACTS = {
+    "acquire": (),
+    "transcribe": ("transcript.json",),
+    "jumpcut": ("edl.json", "clean_transcript.json"),
+    "captions": (
+        "captions.srt", "captions.ass", "caption_project.json",
+        "caption_project.v2.json", "transcript_words.json", "migration_report.json",
+    ),
+    "planning": (
+        "planning/job_manifest.json", "planning/highlight_candidates.v1.json",
+        "planning/highlight_evaluations.v1.json", "planning/clip_decision.v1.json",
+    ),
+    "render": ("planning/render_manifest.v1.json",),
 }
 
 SETTING_STAGE = {
@@ -41,6 +57,16 @@ SETTING_STAGE = {
     "output_height": "render",
     "output_fps": "render",
     "video_encoder": "render",
+}
+
+V2_SETTING_STAGE = {
+    "max_chars": "captions",
+    "use_llm_captions": "captions",
+    "caption_model": "captions",
+    "default_template_id": "captions",
+    "output_width": "planning",
+    "output_height": "planning",
+    "output_fps": "planning",
 }
 
 
@@ -70,7 +96,7 @@ def _atomic_write(path: Path, data: dict):
         raise last_error
 
 
-def _new_stages() -> dict:
+def _new_stages(pipeline_version: str = "legacy") -> dict:
     return {
         stage_id: {
             "label": label,
@@ -83,7 +109,7 @@ def _new_stages() -> dict:
             "input_fingerprint": None,
             "artifact_fingerprint": None,
         }
-        for stage_id, label, weight in STAGE_DEFINITIONS
+        for stage_id, label, weight in stage_definitions_for(pipeline_version)
     }
 
 
@@ -109,12 +135,12 @@ def _calculate_overall(stages: dict) -> float:
     )
 
 
-def _stage_number(stage_id: str | None) -> int:
-    ids = [item[0] for item in STAGE_DEFINITIONS]
+def _stage_number(stage_id: str | None, pipeline_version: str = "legacy") -> int:
+    ids = [item[0] for item in stage_definitions_for(pipeline_version)]
     return ids.index(stage_id) + 1 if stage_id in ids else 0
 
 
-def _request_key(source: str, is_local: bool, settings: dict) -> str:
+def _request_key(source: str, is_local: bool, settings: dict, pipeline_version: str = "v2") -> str:
     source_text = str(source or "").strip()
     if is_local and source_text:
         source_text = os.path.normcase(os.path.abspath(source_text))
@@ -122,6 +148,7 @@ def _request_key(source: str, is_local: bool, settings: dict) -> str:
         "source": source_text,
         "is_local": bool(is_local),
         "settings": settings,
+        "pipeline_version": pipeline_version,
     }
     encoded = json.dumps(
         payload,
@@ -133,7 +160,7 @@ def _request_key(source: str, is_local: bool, settings: dict) -> str:
 
 
 class JobManager:
-    def __init__(self, runs_dir: str | os.PathLike | None = None):
+    def __init__(self, runs_dir: str | os.PathLike | None = None, *, pipeline_runner=None):
         self.runs_dir = (
             Path(runs_dir).resolve()
             if runs_dir
@@ -142,7 +169,32 @@ class JobManager:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._active: dict[str, dict] = {}
+        self._pipeline_runner = pipeline_runner
         self._recover_stale_manifests()
+
+    @staticmethod
+    def _pipeline_version(manifest: dict) -> str:
+        version = manifest.get("pipeline_version")
+        return version if version in {"v2", "legacy"} else "legacy"
+
+    @classmethod
+    def _stage_definitions(cls, manifest: dict):
+        return stage_definitions_for(cls._pipeline_version(manifest))
+
+    @classmethod
+    def _stage_artifact_paths(cls, manifest: dict, stage_id: str) -> list[Path]:
+        run_dir = Path(manifest["run_dir"])
+        version = cls._pipeline_version(manifest)
+        table = V2_STAGE_ARTIFACTS if version == "v2" else STAGE_ARTIFACTS
+        paths = [run_dir / item for item in table.get(stage_id, ())]
+        if version == "v2" and stage_id in {"planning", "render"}:
+            planning_dir = run_dir / "planning"
+            if stage_id == "planning":
+                paths.extend(planning_dir.glob("clips/*/clip_plan.v1.json"))
+                paths.extend(planning_dir.glob("clips/*/edit_project.json"))
+            else:
+                paths.extend(planning_dir.glob("clips/*/automation/rendered.mp4"))
+        return paths
 
     def _recover_stale_manifests(self):
         for path in self.runs_dir.glob(f"*/{MANIFEST_NAME}"):
@@ -176,6 +228,10 @@ class JobManager:
         schema_version = int(manifest.get("schema_version", 1))
         if schema_version > MANIFEST_SCHEMA_VERSION:
             raise ValueError("未対応のジョブマニフェストです。")
+        migrated = schema_version != MANIFEST_SCHEMA_VERSION or "pipeline_version" not in manifest
+        manifest.setdefault("pipeline_version", "legacy")
+        if manifest["pipeline_version"] not in {"v2", "legacy"}:
+            raise ValueError("未対応のpipeline_versionです。")
         manifest["schema_version"] = MANIFEST_SCHEMA_VERSION
         for stage in manifest.get("stages", {}).values():
             stage.setdefault("input_fingerprint", None)
@@ -186,6 +242,7 @@ class JobManager:
                 manifest.get("source", ""),
                 bool(manifest.get("is_local")),
                 manifest.get("settings", {}),
+                manifest.get("pipeline_version", "legacy"),
             ),
         )
         manifest.setdefault(
@@ -193,6 +250,8 @@ class JobManager:
             float(manifest.get("overall_progress", 0.0)),
         )
         manifest.setdefault("progress_rate_per_second", None)
+        if migrated:
+            self._save(manifest)
         return manifest
 
     def _save(self, manifest: dict):
@@ -207,19 +266,22 @@ class JobManager:
         source: str,
         is_local: bool,
         settings: dict,
+        pipeline_version: str = "v2",
     ) -> dict:
+        stage_definitions_for(pipeline_version)
         return {
             "schema_version": MANIFEST_SCHEMA_VERSION,
+            "pipeline_version": pipeline_version,
             "job_id": job_id,
             "run_dir": str((self.runs_dir / job_id).resolve()),
             "status": "pending",
             "source": source,
             "is_local": bool(is_local),
             "settings": settings,
-            "request_key": _request_key(source, is_local, settings),
+            "request_key": _request_key(source, is_local, settings, pipeline_version),
             "current_stage": None,
             "stage_number": 0,
-            "stage_count": len(STAGE_DEFINITIONS),
+            "stage_count": len(stage_definitions_for(pipeline_version)),
             "stage_progress": 0.0,
             "overall_progress": 0.0,
             "message": "開始待ち",
@@ -231,7 +293,7 @@ class JobManager:
             "eta_seconds": None,
             "attempt_started_progress": 0.0,
             "progress_rate_per_second": None,
-            "stages": _new_stages(),
+            "stages": _new_stages(pipeline_version),
             "artifacts": {},
             "results": None,
             "error": None,
@@ -239,12 +301,12 @@ class JobManager:
         }
 
     def _invalidate_from(self, manifest: dict, stage_id: str):
-        stage_ids = [item[0] for item in STAGE_DEFINITIONS]
+        pipeline_version = self._pipeline_version(manifest)
+        stage_ids = [item[0] for item in stage_definitions_for(pipeline_version)]
         target_index = stage_ids.index(stage_id)
-        run_dir = Path(manifest["run_dir"])
         for current in stage_ids[target_index:]:
-            for filename in STAGE_ARTIFACTS[current]:
-                (run_dir / filename).unlink(missing_ok=True)
+            for path in self._stage_artifact_paths(manifest, current):
+                path.unlink(missing_ok=True)
             manifest["stages"][current].update(
                 {
                     "status": "pending", "progress": 0.0, "message": "待機中",
@@ -255,23 +317,26 @@ class JobManager:
         manifest.update(
             {
                 "status": "pending", "current_stage": stage_id,
-                "stage_number": _stage_number(stage_id), "stage_progress": 0.0,
+                "stage_number": _stage_number(stage_id, pipeline_version), "stage_progress": 0.0,
                 "results": None, "error": None, "eta_seconds": None,
             }
         )
 
     def _record_fingerprints(self, manifest: dict):
         run_dir = Path(manifest["run_dir"])
+        pipeline_version = self._pipeline_version(manifest)
+        stage_definitions = stage_definitions_for(pipeline_version)
+        setting_stage = V2_SETTING_STAGE if pipeline_version == "v2" else SETTING_STAGE
         previous = hashlib.sha256(
             json.dumps(
                 {"source": manifest.get("source"), "is_local": manifest.get("is_local")},
                 sort_keys=True,
             ).encode("utf-8")
         ).hexdigest()
-        for stage_id, _, _ in STAGE_DEFINITIONS:
+        for stage_id, _, _ in stage_definitions:
             relevant_settings = {
                 key: value for key, value in manifest["settings"].items()
-                if SETTING_STAGE.get(key) == stage_id
+                if setting_stage.get(key) == stage_id
             }
             input_digest = hashlib.sha256(
                 json.dumps(
@@ -279,7 +344,7 @@ class JobManager:
                     ensure_ascii=False, sort_keys=True,
                 ).encode("utf-8")
             ).hexdigest()
-            artifact = _file_fingerprint([run_dir / name for name in STAGE_ARTIFACTS[stage_id]])
+            artifact = _file_fingerprint(self._stage_artifact_paths(manifest, stage_id))
             manifest["stages"][stage_id]["input_fingerprint"] = input_digest
             manifest["stages"][stage_id]["artifact_fingerprint"] = artifact
             previous = artifact or input_digest
@@ -291,9 +356,11 @@ class JobManager:
         is_local: bool,
         settings: dict,
         auto_start: bool = True,
+        pipeline_version: str = "v2",
     ) -> dict:
         with self._lock:
-            request_key = _request_key(str(source), is_local, settings)
+            stage_definitions_for(pipeline_version)
+            request_key = _request_key(str(source), is_local, settings, pipeline_version)
             for manifest_path in sorted(
                 self.runs_dir.glob(f"*/{MANIFEST_NAME}"), reverse=True
             ):
@@ -316,6 +383,7 @@ class JobManager:
                 source=str(source),
                 is_local=is_local,
                 settings=settings,
+                pipeline_version=pipeline_version,
             )
             self._save(manifest)
             if auto_start:
@@ -368,8 +436,10 @@ class JobManager:
             source=source,
             is_local=True,
             settings=settings,
+            pipeline_version="legacy",
         )
-        for stage_id, completed in snapshot["completed"].items():
+        for stage_id, _, _ in stage_definitions_for("legacy"):
+            completed = snapshot["completed"].get(stage_id, False)
             if completed:
                 stage = manifest["stages"][stage_id]
                 stage.update(
@@ -383,14 +453,14 @@ class JobManager:
         first_incomplete = next(
             (
                 stage_id
-                for stage_id, _, _ in STAGE_DEFINITIONS
-                if not snapshot["completed"][stage_id]
+                for stage_id, _, _ in stage_definitions_for("legacy")
+                if not snapshot["completed"].get(stage_id, False)
             ),
             None,
         )
         manifest["status"] = "completed" if first_incomplete is None else "canceled"
         manifest["current_stage"] = first_incomplete
-        manifest["stage_number"] = _stage_number(first_incomplete)
+        manifest["stage_number"] = _stage_number(first_incomplete, "legacy")
         manifest["stage_progress"] = 0.0
         manifest["message"] = (
             "既存runは完了済みです。"
@@ -415,7 +485,7 @@ class JobManager:
                 stage["finished_at"] = now
             manifest["status"] = "running"
             manifest["current_stage"] = stage_id
-            manifest["stage_number"] = _stage_number(stage_id)
+            manifest["stage_number"] = _stage_number(stage_id, self._pipeline_version(manifest))
             manifest["stage_progress"] = round(stage["progress"] * 100, 2)
             manifest["message"] = message
             if manifest["started_at"]:
@@ -473,10 +543,12 @@ class JobManager:
             self._save(manifest)
         try:
             settings = manifest["settings"]
-            results = run_pipeline(
+            pipeline_runner = self._pipeline_runner or run_pipeline
+            results = pipeline_runner(
                 manifest["source"],
                 is_local_file=manifest["is_local"],
                 existing_run_dir=manifest["run_dir"],
+                pipeline_version=manifest.get("pipeline_version", "legacy"),
                 resume=resume,
                 output_width=settings["output_width"],
                 output_height=settings["output_height"],
@@ -534,21 +606,35 @@ class JobManager:
         else:
             with self._lock:
                 manifest = self._load(job_id)
+                pipeline_version = self._pipeline_version(manifest)
+                stage_definitions = stage_definitions_for(pipeline_version)
+                result_status = results.get("status") if isinstance(results, dict) else None
+                final_status = "failed" if result_status == "failed" else "completed"
+                if final_status == "failed":
+                    manifest["stages"][stage_definitions[-1][0]].update(
+                        {"status": "failed", "message": "一部のクリップが失敗しました。"}
+                    )
                 manifest.update(
                     {
-                        "status": "completed",
-                        "current_stage": "highlight",
-                        "stage_number": len(STAGE_DEFINITIONS),
-                        "stage_progress": 100.0,
-                        "overall_progress": 100.0,
-                        "message": "全処理が完了しました。",
+                        "status": final_status,
+                        "current_stage": stage_definitions[-1][0],
+                        "stage_number": len(stage_definitions),
+                        "stage_progress": 100.0 if final_status == "completed" else manifest.get("stage_progress", 0.0),
+                        "overall_progress": 100.0 if final_status == "completed" else _calculate_overall(manifest["stages"]),
+                        "message": "全処理が完了しました。" if final_status == "completed" else "一部のクリップが失敗しました。成功した出力は保持されています。",
                         "results": results,
                         "finished_at": _now_iso(),
                         "eta_seconds": 0.0,
                         "force_render_pending": False,
                     }
                 )
-                manifest["artifacts"] = inspect_run(manifest["run_dir"])["paths"]
+                inspected = inspect_run(manifest["run_dir"])
+                manifest["artifacts"] = inspected.get("paths", {})
+                if pipeline_version == "v2":
+                    manifest["artifacts"].update({
+                        "planning_manifest": inspected.get("planning_manifest_path"),
+                        "render_manifest": inspected.get("render_manifest_path"),
+                    })
                 self._record_fingerprints(manifest)
                 self._save(manifest)
         finally:
@@ -604,7 +690,8 @@ class JobManager:
             if active and active["thread"].is_alive():
                 raise RuntimeError("実行中のジョブはやり直せません。先に停止してください。")
             
-            stage_ids = [item[0] for item in STAGE_DEFINITIONS]
+            pipeline_version = self._pipeline_version(manifest)
+            stage_ids = [item[0] for item in stage_definitions_for(pipeline_version)]
             if stage_id not in stage_ids:
                 raise ValueError(f"無効な段階IDです: {stage_id}")
             if stage_id == "acquire":
@@ -612,20 +699,9 @@ class JobManager:
             
             target_index = stage_ids.index(stage_id)
             
-            files_to_delete = {
-                "transcribe": ["transcript.json"],
-                "jumpcut": ["edl.json", "clean_transcript.json"],
-                "captions": ["captions.srt", "captions.ass", "caption_project.json"],
-                "render": ["final_jumpcut_video.mp4"],
-                "highlight": ["highlight.json"],
-            }
-            
-            run_dir = Path(manifest["run_dir"])
-            
             for i, s_id in enumerate(stage_ids):
                 if i >= target_index:
-                    for filename in files_to_delete.get(s_id, []):
-                        path = run_dir / filename
+                    for path in self._stage_artifact_paths(manifest, s_id):
                         path.unlink(missing_ok=True)
                     
                     manifest["stages"][s_id].update({
@@ -655,10 +731,11 @@ class JobManager:
             if active and active["thread"].is_alive():
                 raise RuntimeError("実行中のジョブは再レンダリングできません。先に停止してください。")
 
-            run_dir = Path(manifest["run_dir"])
-            for filename in ("final_jumpcut_video.mp4", "highlight.json"):
-                (run_dir / filename).unlink(missing_ok=True)
-            for stage_id in ("render", "highlight"):
+            pipeline_version = self._pipeline_version(manifest)
+            stages = ("render",) if pipeline_version == "v2" else ("render", "highlight")
+            for stage_id in stages:
+                for path in self._stage_artifact_paths(manifest, stage_id):
+                    path.unlink(missing_ok=True)
                 manifest["stages"][stage_id].update(
                     {
                         "status": "pending",
@@ -672,7 +749,7 @@ class JobManager:
                 {
                     "status": "pending",
                     "current_stage": "render",
-                    "stage_number": _stage_number("render"),
+                    "stage_number": _stage_number("render", pipeline_version),
                     "stage_progress": 0.0,
                     "message": "字幕編集を反映する再レンダリング待ち",
                     "eta_seconds": None,
@@ -710,8 +787,10 @@ class JobManager:
             changed = [key for key, value in updates.items() if manifest["settings"].get(key) != value]
             manifest["settings"].update(updates)
             if invalidate and changed:
-                stage_ids = [item[0] for item in STAGE_DEFINITIONS]
-                affected = [SETTING_STAGE[key] for key in changed if key in SETTING_STAGE]
+                pipeline_version = self._pipeline_version(manifest)
+                stage_ids = [item[0] for item in stage_definitions_for(pipeline_version)]
+                setting_stage = V2_SETTING_STAGE if pipeline_version == "v2" else SETTING_STAGE
+                affected = [setting_stage[key] for key in changed if key in setting_stage]
                 if affected:
                     first_stage = min(affected, key=stage_ids.index)
                     self._invalidate_from(manifest, first_stage)
@@ -720,6 +799,7 @@ class JobManager:
                 manifest.get("source", ""),
                 bool(manifest.get("is_local")),
                 manifest["settings"],
+                self._pipeline_version(manifest),
             )
             self._save(manifest)
             return manifest

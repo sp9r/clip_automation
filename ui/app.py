@@ -13,7 +13,7 @@ from feedback import record_feedback
 from diagnostics import run_preflight
 from job_manager import JOB_MANAGER
 from ollama_service import check_ollama, start_ollama
-from pipeline import PROJECT_ROOT, STAGE_DEFINITIONS, video_is_valid
+from pipeline import PROJECT_ROOT, STAGE_DEFINITIONS, stage_definitions_for, video_is_valid
 from preview import (
     PREVIEW_CSS_TEMPLATE,
     PREVIEW_HTML_TEMPLATE,
@@ -37,6 +37,7 @@ from subtitle_project import (
     update_project_from_rows,
     write_ass_subtitles,
 )
+from render_manifest import load_manifest as load_render_manifest
 from ui_helpers import (
     RESOLUTION_CHOICES,
     apply_resolution_preset,
@@ -132,21 +133,18 @@ def _stage_rows(manifest: dict | None) -> list[list]:
     if not manifest:
         return []
     rows = []
-    for stage_id, label, _ in STAGE_DEFINITIONS:
+    definitions = stage_definitions_for(manifest.get("pipeline_version", "legacy"))
+    for index, (stage_id, label, _) in enumerate(definitions, start=1):
         stage = manifest["stages"][stage_id]
         rows.append(
             [
-                f"{_stage_index(stage_id)}/6 {label}",
+                f"{index}/{len(definitions)} {label}",
                 STATUS_LABELS.get(stage["status"], stage["status"]),
                 f"{float(stage['progress']) * 100:.1f}%",
                 stage.get("message", ""),
             ]
         )
     return rows
-
-
-def _stage_index(stage_id):
-    return [item[0] for item in STAGE_DEFINITIONS].index(stage_id) + 1
 
 
 def _job_choices():
@@ -329,6 +327,41 @@ def rewind_and_start_job(job_id, stage_id, width, height, fps, max_chars, segmen
 
 def _manifest_results(manifest):
     run_dir = Path(manifest["run_dir"])
+    if manifest.get("pipeline_version") == "v2":
+        planning_dir = run_dir / "planning"
+        render_manifest_path = planning_dir / "render_manifest.v1.json"
+        clips = []
+        if render_manifest_path.is_file():
+            try:
+                render_manifest = load_render_manifest(render_manifest_path)
+                for entry in render_manifest.get("clips", []):
+                    output = entry.get("output", {})
+                    edit_project = entry.get("edit_project", {})
+                    clips.append(
+                        {
+                            "clip_id": entry.get("clip_id"),
+                            "state": entry.get("state"),
+                            "edit_project_path": str((planning_dir / edit_project["path"]).resolve()),
+                            "rendered_video_path": str((planning_dir / output["path"]).resolve()),
+                            "output_sha256": output.get("sha256"),
+                            "error": entry.get("error"),
+                        }
+                    )
+            except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+                clips = []
+        return {
+            "pipeline_version": "v2",
+            "run_dir": str(run_dir),
+            "planning_dir": str(planning_dir),
+            "planning_manifest_path": str(planning_dir / "job_manifest.json"),
+            "render_manifest_path": str(render_manifest_path),
+            "clips": clips,
+            "completed_outputs": [item["rendered_video_path"] for item in clips if item["state"] == "completed"],
+            "failed_outputs": [item for item in clips if item["state"] != "completed"],
+            "srt_path": str(run_dir / "captions.srt"),
+            "caption_project_path": str(run_dir / "caption_project.json"),
+            "source_path": manifest.get("source"),
+        }
     project_path = run_dir / "caption_project.json"
     if not project_path.is_file():
         return None
@@ -372,6 +405,7 @@ def poll_job(job_id, previous_preview_payload):
             None,
             "ハイライト情報はまだありません。",
             None,
+            [],
             payload,
             payload if payload != previous_preview_payload else gr.skip(),
         )
@@ -381,12 +415,17 @@ def poll_job(job_id, previous_preview_payload):
         video_path = None
         srt_path = None
         highlight = "ハイライト情報はまだありません。"
+        clip_results = []
         if results:
-            if video_is_valid(results["final_video_path"]):
+            if results.get("pipeline_version") == "v2":
+                clip_results = results.get("clips", [])
+                highlight = "Phase 6: 独立クリップの生成結果を表示しています。"
+            elif video_is_valid(results["final_video_path"]):
                 video_path = results["final_video_path"]
-            if Path(results["srt_path"]).is_file():
+            if results.get("srt_path") and Path(results["srt_path"]).is_file():
                 srt_path = results["srt_path"]
-            highlight = _highlight_text(results["highlight_json_path"])
+            if results.get("pipeline_version") != "v2":
+                highlight = _highlight_text(results["highlight_json_path"])
         payload = get_preview_payload(job_id)
         return (
             _progress_card(manifest),
@@ -399,6 +438,7 @@ def poll_job(job_id, previous_preview_payload):
             srt_path,
             highlight,
             results,
+            clip_results,
             payload,
             payload if payload != previous_preview_payload else gr.skip(),
         )
@@ -415,6 +455,7 @@ def poll_job(job_id, previous_preview_payload):
             None,
             "ハイライト情報はまだありません。",
             None,
+            [],
             payload,
             payload if payload != previous_preview_payload else gr.skip(),
         )
@@ -881,6 +922,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 ("文字起こし(Whisper)から", "transcribe"),
                 ("無音・フィラー解析から", "jumpcut"),
                 ("字幕生成(Ollama)から", "captions"),
+                ("候補選定・編集計画から", "planning"),
                 ("動画レンダリングから", "render"),
             ],
             value="captions",
@@ -918,6 +960,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 out_video = gr.Video(label="完成動画", interactive=False)
                 with gr.Column():
                     out_highlight = gr.Textbox(label="Ollama ハイライト提案", lines=6, interactive=False)
+                    out_clip_results = gr.JSON(label="生成クリップ一覧", value=[])
                     out_srt_file = gr.File(label="字幕SRT")
 
             gr.Markdown("### ハイライト提案へのフィードバック")
@@ -1140,7 +1183,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         inputs=[active_job_id, preview_payload_state],
         outputs=[
             progress_card, stage_table, out_log, stop_btn, resume_btn, rewind_btn, out_video,
-            out_srt_file, out_highlight, run_state, preview_payload_state, realtime_preview,
+            out_srt_file, out_highlight, run_state, out_clip_results, preview_payload_state, realtime_preview,
         ],
         show_progress="hidden",
     )
