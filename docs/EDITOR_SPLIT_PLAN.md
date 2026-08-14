@@ -116,3 +116,11 @@ Phase 5の実装では、`clip_automation`側に公開CLI bridge（`video_editor
 1候補につき1つの`edit_project.json`と1つの独立renderを作る。複数clipを連結せず、renderは`clips/<clip_id>/automation/`だけへ出力する。投稿処理へ渡すのはatomic promoteと検証を完了した出力だけであり、部分失敗はmanifestへ残して後続clipと将来のretryを妨げない。
 
 Phase 5はPhase 6の投稿接続・旧editor縮小・pipeline全体のstage順変更を含まない。
+
+## 8. Phase 6 production cutover
+
+新規production jobは`pipeline_version=v2`を既定とし、`acquire → transcribe → jumpcut → captions → planning → render`を実行する。既存manifest、旧run、明示的legacy jobは`pipeline_version=legacy`として旧stage順を維持する。pipeline versionを持たない既存manifestをv2へ昇格させない。
+
+v2の正本はrun rootのruntime manifest、planning配下のplanning manifest、render manifest、clipごとの`edit_project.v1`と独立MP4である。旧`final_video_path`をv2の代表出力として作らず、UI/APIはplural `clips`、`completed_outputs`、`failed_outputs`を扱う。
+
+旧`clip.py`、`highlight.py`、`editor_api.py`、`editor_frontend/`、legacy artifactは削除しない。新v2経路からlegacy rendererを隔離し、Phase 7の投稿処理はまだ実装しない。

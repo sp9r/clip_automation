@@ -279,3 +279,27 @@ command解決は、明示argv、`VIDEO_EDITOR_COMMAND_JSON`、`VIDEO_EDITOR_ROOT
 出力はclipごとにautomation所有の`rendered.mp4`へ一時ファイルからatomic promoteする。既存の正常出力は失敗した再実行で上書きしない。clip間のconcatは行わず、途中失敗後も後続clipを処理する。`render_manifest.v1.json`は各clipのstate、edit project hash、output hash/size、ログ、stdout、exit code、error、renderer provenanceを記録し、各clip完了後にatomic更新する。
 
 詳細なCLI、path解決、provenance、fake runner、実動画E2Eは`docs/PHASE5_HEADLESS_RENDER.md`に定義する。
+
+## 9. Phase 6 production cutover
+
+新規JobManager jobは`pipeline_version: "v2"`を既定値とし、stage順を次へ固定する。
+
+```text
+acquire → transcribe → jumpcut → captions → planning → render
+```
+
+`planning`は`clean_transcript.json`、`caption_project.v2.json`、`transcript_words.json`、`edl.json`、source probeを入力に既存`run_planning()`を使う。`render`は既存`render_planning_outputs()`を使い、選択clipごとに外部`video_editor`を呼ぶ。`create_clip()`、`analyze_highlights()`、legacy `final_jumpcut_video.mp4`、concatはv2経路から除外する。
+
+旧`pipeline.py`本体は`run_legacy_pipeline()`として残り、`pipeline_version: "legacy"`またはpipeline_versionを持たない既存manifestだけが利用する。既存runを自動v2化しない。旧editor/frontendもlocal compatibility UIとして残し、新automationのrender authorityにはしない。
+
+JobManagerのrun root manifestとplanning manifestは別物である。
+
+```text
+run_dir/job_manifest.json                 # JobManager runtime/status, schema 3
+run_dir/planning/job_manifest.json        # planning_manifest.v1
+run_dir/planning/render_manifest.v1.json  # external render execution
+```
+
+v2のoutput settings変更は`planning`以降、caption settings変更は`captions`以降をinvalidateする。`video_encoder`はlegacy-onlyでv2には流さない。render-only retryはplanningとedit_projectを保持し、planning retryはplanning/renderだけを再生成する。partial renderはtop-level jobをcompletedにせず、成功MP4だけを保持する。
+
+Phase 6の実装詳細と受入条件は`docs/PHASE6_PRODUCTION_PIPELINE.md`を正本とする。
