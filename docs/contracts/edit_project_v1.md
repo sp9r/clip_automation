@@ -206,6 +206,10 @@ source video/audioを参照する配列。
     "text": "表示する字幕",
     "timeline": {"start": 1.2, "duration": 2.8},
     "source": {"start": 184.2, "duration": 2.8},
+    "words": [
+      {"id": "source-word:123", "text": "表示", "timeline": {"start": 1.2, "duration": 0.4}},
+      {"id": "source-word:124", "text": "する", "timeline": {"start": 1.6, "duration": 0.4}}
+    ],
     "style": {
       "template_id": "standard",
       "font_name": "Noto Sans JP",
@@ -224,6 +228,10 @@ source video/audioを参照する配列。
 
 - `id`、`track_id`、`text`、`timeline`、`enabled`は必須。
 - `source`は元transcriptや字幕v2との対応を保持するための任意情報。存在する場合はsource media範囲内であること。
+- `words`はeditorの単語境界編集用optional metadataであり、render必須ではない。存在する場合、各要素は`id`（non-empty string）、`text`（string）、`timeline`（sequence timeline上の秒、start >= 0、duration > 0）を持つ。wordの終了はcaptionの終了以内、word列はmonotonic・non-overlap・caption内ID uniqueで、`"".join(words[].text) == caption.text`を満たす必要がある。`words`がない既存captionは従来どおりvalidである。
+- `words[].id`は`transcript_words.json`の`word_id`を決定的に`source-word:<word_id>`へ変換した値で、random UUIDを使わない。`source_word_ids`は既存のfirst/last source word ID range metadataとして互換保持し、wordsが併存する場合は先頭・末尾identityと整合させる。
+- word timingはsource/original timeではなく最終sequence timelineである。jumpcut後のsequence時刻を記録し、source mappingを推測して追加しない。削除境界を跨ぐwordやdisplay text不一致のcaptionにはwordsを付与せず、caption自体はrender可能なままwarning diagnosticを残す。
+- `words`の追加は`schema_version: edit_project.v1`のまま行うadditive optional metadataである。writer監査用`metadata.writer_version`は`clip_automation.edit_project_v1/2`へ更新する。
 - Phase 1 writerは`source_caption_id`、`source_word_ids`、`source_text`をcaptionの対応情報として保持する。`source`を保持できない不連続区間では、sequence時間を正本とし、diagnosticで理由を残す。
 - `style`の意味はvideo_editorが所有する。未知のstyle keyはreaderが保持できる限り保持し、renderできない場合はdiagnosticを出す。
 - `enabled=false`のcaptionはrender対象外だが、編集projectから自動削除しない。
