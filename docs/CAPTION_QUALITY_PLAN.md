@@ -1,4 +1,4 @@
-# Caption Quality Plan（Step 1）
+# Caption Quality Plan（Step 1 / Step 2）
 
 ## 目的と範囲
 
@@ -84,9 +84,19 @@ fixtureは実runではなく評価用copyである。テストから本番runや
 
 ### Boundary quality
 
-- 許容境界数と、実際の境界が許容境界に一致した数・hit rate
+- `actual_boundary_count`: 実際に生成した境界数
+- `acceptable_boundary_count`: 許容集合と一致した実境界数
+- `boundary_precision`: `acceptable_boundary_count / actual_boundary_count`
+- `allowed_boundary_recall`: 許容集合のうち実際に使った割合（記述値）
+- 互換用の `allowed_boundary_hit_rate` は従来どおり保持するが、意味は precision-like な「実境界のうち許容された割合」である
 - 許容集合外の bad boundary 数
 - particle、補助動詞、数値、英単語などの保護境界違反数
+
+許容境界は「使ってよい代替位置」の集合であり、すべてを使う必要はない。そのため recall は合否目標にしない。boundary precision、bad/protected violation、文字数分布、原文fidelityを併記する。
+
+### 長さ・時間分布
+
+平均・中央値・最小・最大文字数、平均字幕duration、短すぎる字幕数を記録する。boundary precisionだけを上げるために、字幕を長く結合することを合格とはしない。`max_chars=32`の違反ゼロと、分布のbefore/afterを同時に確認する。
 
 ### Fidelity
 
@@ -114,6 +124,64 @@ baselineは、現行のheuristic caption generator、`max_chars=32`、`max_lines
 | protected boundary violation | 9 |
 | max_lines application | renderer-owned |
 
+Step 1 baselineの詳細は `tests/fixtures/caption_quality_horizontal_baseline.v1.json` に保存する。
+
+## Step 2: Generalized Japanese Boundary Quality
+
+### 目的と制約
+
+Step 2では、既存のphrase-specific保護表へ新しいfixture固有文字列を追加せず、次の軽量token classと構造ヒントで境界を保護する。
+
+- Japanese / Latin / numeric / punctuation / mixed
+- 助詞suffix、prenominal-like token、verb/auxiliary-like token
+- Latin token + Japanese particle
+- `の` modifier + 次のnoun-like token
+- predicate/auxiliary sequence、numeric unit
+
+形態素解析器やLLMを追加しない。既存DPの完全経路を維持し、強く保護する候補でも、結合後に`max_chars`またはdurationを超える場合は無理に結合しない。これは `forced_due_to_max_chars` 相当のfallbackであり、原文fidelityと時刻を優先する。
+
+### Boundary policy / diagnostics
+
+`caption_boundary_v2.py` の `boundary_diagnostic()` は、各候補について次を返す。
+
+- boundary index
+- pause contribution
+- base score
+- syntax penalty
+- protected penalty
+- preferred bonus
+- `neutral` / `soft_discouraged` / `preferred` / `hard_forbidden` category
+- token class と次token class
+
+既存DPのselection scoreは互換性のため維持し、一般則によるhard protectionは後段の候補修復で適用する。修復は隣接blockの結合が制約内の場合だけ行うため、hard dead endで空経路にならない。pauseは候補の一要素であり、pauseだけをbad boundaryと判定しない。
+
+### Holdout fixture
+
+`tests/fixtures/caption_quality_horizontal_holdout_v1.json` を、開発fixtureと異なる16 utterances / 61 wordsのholdout正本として追加した。daily、technical、proper noun、number、mixed、English、conversation、pause、self-correction、relative clause、auxiliary、long sentenceを含む。許容・保護境界はアルゴリズム調整前にfreezeし、チューニング中に書き換えていない。
+
+Step 2前のholdout値は `caption_quality_horizontal_holdout_baseline.v1.json` に保存した。
+
+### Step 2 before / after
+
+| 指標 | 開発 Step 1 | 開発 Step 2 | holdout Step 1 | holdout Step 2 |
+|---|---:|---:|---:|---:|
+| caption count | 43 | 33 | 19 | 18 |
+| average chars | 14.26 | 18.58 | 14.79 | 15.61 |
+| median chars | 14.0 | 17.0 | 15.0 | 15.5 |
+| max chars | 31 | 32 | 19 | 21 |
+| boundary precision | 78.57% | 100.00% | 94.44% | 100.00% |
+| bad boundary | 9 | 0 | 1 | 0 |
+| protected violation | 9 | 0 | 1 | 0 |
+| exact fidelity / timestamp | true / true | true / true | true / true | true / true |
+
+Step 2はprecisionを改善した一方、保護結合により字幕数が減り平均文字数が増えた。この分布を隠さず結果fixtureへ保存した。`max_chars`違反、短字幕、omission、duplication、timestamp mismatchは発生していない。次段ではこの分布を悪化させずに意味単位を増やすことが課題である。
+
+詳細なStep 2結果は `tests/fixtures/caption_quality_horizontal_step2_result.v1.json` と `tests/fixtures/caption_quality_horizontal_holdout_step2_result.v1.json` に保存する。
+
+### Step 2で残る失敗
+
+開発fixtureとholdoutの最終評価では、許容集合外・保護境界違反は0件だった。したがって「失敗ゼロ」はこの2つの評価copyに対する結果であり、実Whisper tokenization全般の保証ではない。実データでは、形態素解析なしのsuffix heuristicが長い字幕を作る可能性と、`max_lines`の視覚適用がrenderer-ownedである点が残る。
+
 代表的な9件は baseline JSON に word index、出力文字列、分類を含める。現在のfixtureから機械的に再現できるものだけを記録し、未計測の失敗を追加で捏造しない。
 
 ## Step 1で解決していない問題
@@ -125,7 +193,7 @@ baselineは、現行のheuristic caption generator、`max_chars=32`、`max_lines
 - 句読点除去後のsource fidelityをどう定義するかは、実Whisperデータでの方針決定が必要。
 - font、pixel幅、ASS/libassの視覚line countは `video_editor` のrenderer acceptanceで評価する。
 
-## Step 2候補
+## 次の候補（Step 3以降）
 
 Step 2以降は、baselineとの差分を先に確認してから、次の候補を小さく比較する。
 
@@ -135,5 +203,4 @@ Step 2以降は、baselineとの差分を先に確認してから、次の候補
 4. renderer-owned `max_lines` の実装責務を `video_editor` contractと合意し、同一fixtureで視覚line-countを測る。
 5. 実データから匿名化した評価copyを追加し、fixture overfitを避ける。
 
-Step 2は本コミットでは開始しない。phrase-specificな新しい例外規則、字幕本文の書換え、rendererの二重実装は行わない。
-
+Step 3以降で、実データから匿名化した評価copyの追加、LLM提案境界の診断、renderer-owned `max_lines` の視覚評価を検討する。phrase-specificな新しい例外規則、字幕本文の書換え、rendererの二重実装は引き続き行わない。
