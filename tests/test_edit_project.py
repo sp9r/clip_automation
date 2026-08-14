@@ -192,6 +192,26 @@ class ValidatorTests(unittest.TestCase):
         project = _project(clips=[clip])
         self.assertTrue(any("finite" in issue for issue in validate_edit_project(project)))
 
+    def test_optional_caption_words_validate_identity_timing_and_text(self):
+        caption = {
+            "id": "caption_1", "track_id": "C1", "text": "AB", "timeline": {"start": 1.0, "duration": 1.0},
+            "enabled": True, "words": [
+                {"id": "source-word:1", "text": "A", "timeline": {"start": 1.0, "duration": 0.4}},
+                {"id": "source-word:2", "text": "B", "timeline": {"start": 1.4, "duration": 0.4}},
+            ], "source_word_ids": [1, 2]
+        }
+        project = _project(clips=[], captions=[caption], duration=2.0)
+        self.assertEqual(validate_edit_project(project), [])
+        for mutation in (
+            lambda item: item["words"][1].update({"id": "source-word:1"}),
+            lambda item: item["words"][1]["timeline"].update({"start": 1.2}),
+            lambda item: item["words"][1]["timeline"].update({"start": 1.9}),
+            lambda item: item["words"][0].update({"text": "X"}),
+        ):
+            invalid = copy.deepcopy(project)
+            mutation(invalid["captions"][0])
+            self.assertTrue(validate_edit_project(invalid), invalid)
+
 
 if __name__ == "__main__":
     unittest.main()

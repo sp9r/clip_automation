@@ -68,6 +68,14 @@ class EditProjectAdapterTests(unittest.TestCase):
             {"start": 0.0, "duration": 1.0},
             {"start": 1.0, "duration": 1.0},
         ])
+        transcript_words = json.loads((self.run / "transcript_words.json").read_text(encoding="utf-8"))
+        self.assertEqual(project["captions"][0]["words"], [
+            {"id": "source-word:1", "text": transcript_words[1]["text"], "timeline": {"start": 0.0, "duration": 1.0}},
+        ])
+        self.assertEqual(project["captions"][1]["words"], [
+            {"id": "source-word:2", "text": transcript_words[2]["text"], "timeline": {"start": 1.0, "duration": 1.0}},
+        ])
+        self.assertFalse([item for item in result.diagnostics if item.code == "caption_word_metadata_omitted_text_mismatch"])
 
     def test_generation_is_deterministic_and_inputs_are_not_modified(self):
         before = self._hashes()
@@ -105,6 +113,37 @@ class EditProjectAdapterTests(unittest.TestCase):
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         result = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
         self.assertEqual([caption["source_caption_id"] for caption in result.project["captions"]], ["cap_000001"])
+
+    def test_manually_corrected_caption_omits_words_with_warning_but_remains_renderable(self):
+        path = self.run / "caption_project.v2.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["captions"][0]["display_text"] = "手動修正"
+        data["captions"][0]["text_status"] = "manually_corrected"
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        (self.run / "edit_regions.json").write_text(json.dumps([
+            {"id": "keep_all", "start": 0.0, "end": 4.0, "mode": "keep"}
+        ]), encoding="utf-8")
+        result = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        self.assertNotIn("words", result.project["captions"][0])
+        self.assertTrue(any(item.code == "caption_word_metadata_omitted_text_mismatch" and item.severity == "warning" for item in result.diagnostics))
+        self.assertEqual(result.project["captions"][0]["text"], "手動修正")
+
+    def test_word_ids_and_sequence_timing_are_deterministic_across_builds(self):
+        first = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        second = build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        self.assertEqual(first.project["captions"][0]["words"], second.project["captions"][0]["words"])
+        self.assertEqual(first.project["metadata"]["writer_version"], "clip_automation.edit_project_v1/2")
+
+    def test_partial_word_crossing_deleted_interval_remains_an_error(self):
+        (self.run / "edit_regions.json").write_text(json.dumps([
+            {"id": "keep_head", "start": 0.0, "end": 0.5, "mode": "keep"},
+            {"id": "delete_middle", "start": 0.5, "end": 1.0, "mode": "delete"},
+            {"id": "keep_tail", "start": 1.0, "end": 3.0, "mode": "keep"},
+            {"id": "delete_end", "start": 3.0, "end": 4.0, "mode": "delete"},
+        ]), encoding="utf-8")
+        with self.assertRaises(EditProjectBuildError) as context:
+            build_edit_project_from_artifacts(self.run, source_media_probe=self.probe)
+        self.assertTrue(any(item.code == "word_crosses_delete_boundary" and item.severity == "error" for item in context.exception.diagnostics))
 
     def test_source_path_is_relative_to_contract_directory_when_same_directory(self):
         result = build_edit_project_from_artifacts(

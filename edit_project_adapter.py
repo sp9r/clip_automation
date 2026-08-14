@@ -22,7 +22,7 @@ from edit_project import (
 from timeline_project import validate_timeline_project, validate_transcript_words
 
 
-WRITER_VERSION = "clip_automation.edit_project_v1/1"
+WRITER_VERSION = "clip_automation.edit_project_v1/2"
 DiagnosticSeverity = Literal["warning", "unsupported", "error"]
 
 
@@ -197,6 +197,65 @@ def _pieces_duration(pieces: tuple[dict[str, float], ...]) -> float:
     return sum(piece["timeline_end"] - piece["timeline_start"] for piece in pieces)
 
 
+def _caption_word_entries(
+    run_words: list[dict],
+    caption: dict,
+    caption_start: float,
+    caption_duration: float,
+    mappings: tuple[SequenceClipMapping, ...],
+    caption_text: str,
+    diagnostics: list[Diagnostic],
+    diagnostic_path: str,
+) -> list[dict[str, Any]] | None:
+    """Build optional editor word metadata from already validated sequence mappings."""
+
+    entries: list[dict[str, Any]] = []
+    word_ids: set[str] = set()
+    previous_end: float | None = None
+    for word in run_words:
+        word_start, word_end = _word_timing(word, caption)
+        pieces = map_timeline_interval_to_sequence(word_start, word_end, mappings)
+        kept_duration = _pieces_duration(pieces)
+        if not pieces or abs(kept_duration - (word_end - word_start)) > 1e-6:
+            return None
+        word_id = f"source-word:{word['word_id']}"
+        sequence_start = _round_time(pieces[0]["sequence_start"])
+        sequence_end = _round_time(pieces[-1]["sequence_end"])
+        if (
+            not word_id.strip()
+            or word_id in word_ids
+            or not math.isfinite(sequence_start)
+            or not math.isfinite(sequence_end)
+            or sequence_start < caption_start
+            or sequence_end <= sequence_start
+            or sequence_end > caption_start + caption_duration
+            or (previous_end is not None and sequence_start < previous_end)
+        ):
+            return None
+        word_ids.add(word_id)
+        previous_end = sequence_end
+        entries.append({
+            "id": word_id,
+            "text": str(word.get("text", word.get("word", ""))),
+            "timeline": {
+                "start": sequence_start,
+                "duration": _round_time(sequence_end - sequence_start),
+            },
+        })
+    if not entries or "".join(entry["text"] for entry in entries) != caption_text:
+        diagnostics.append(
+            Diagnostic(
+                "warning",
+                "caption_word_metadata_omitted_text_mismatch",
+                "Caption display text does not exactly reconstruct from transcript words; editor word metadata was omitted.",
+                diagnostic_path,
+                {"word_count": len(entries), "caption_text_length": len(caption_text)},
+            )
+        )
+        return None
+    return entries
+
+
 def _caption_runs(
     caption: dict,
     words: list[dict],
@@ -296,13 +355,16 @@ def _caption_entries(
             caption_id = str(caption["id"])
             if len(runs) > 1:
                 caption_id = f"{caption_id}__part_{part_index:02d}"
+            sequence_start = _round_time(sequence_start)
+            sequence_end = _round_time(sequence_end)
+            timeline_duration = _round_time(sequence_end - sequence_start)
             entry: dict[str, Any] = {
                 "id": caption_id,
                 "track_id": "C1",
                 "text": display_text,
                 "timeline": {
-                    "start": _round_time(sequence_start),
-                    "duration": _round_time(sequence_end - sequence_start),
+                    "start": sequence_start,
+                    "duration": timeline_duration,
                 },
                 "style": {"template_id": str(caption.get("template_id") or "")},
                 "enabled": True,
@@ -310,6 +372,18 @@ def _caption_entries(
                 "source_word_ids": [int(run_words[0]["word_id"]), int(run_words[-1]["word_id"])],
                 "source_text": source_text,
             }
+            word_entries = _caption_word_entries(
+                run_words,
+                caption,
+                sequence_start,
+                timeline_duration,
+                mappings,
+                display_text,
+                diagnostics,
+                f"captions[{caption_index}].words",
+            )
+            if word_entries is not None:
+                entry["words"] = word_entries
             source_contiguous = all(
                 abs(pieces[index]["source_end"] - pieces[index + 1]["source_start"]) <= 1e-6
                 for index in range(len(pieces) - 1)

@@ -436,6 +436,20 @@ def validate_edit_project(project: dict) -> list[str]:
                     pass
             if "source" in caption:
                 _validate_source_time(caption.get("source"), f"{label}.source", issues, media_by_id)
+            words = caption.get("words")
+            if words is not None:
+                _validate_caption_words(words, label, caption.get("text"), caption.get("timeline"), issues)
+            source_word_ids = caption.get("source_word_ids")
+            if source_word_ids is not None:
+                if (
+                    not isinstance(source_word_ids, list)
+                    or len(source_word_ids) != 2
+                    or any(not isinstance(item, int) or isinstance(item, bool) or item < 0 for item in source_word_ids)
+                ):
+                    issues.append(f"{label}.source_word_ids must contain the first and last non-negative integer word id")
+                elif isinstance(words, list) and words and all(isinstance(word, dict) for word in words):
+                    if words[0].get("id") != f"source-word:{source_word_ids[0]}" or words[-1].get("id") != f"source-word:{source_word_ids[1]}":
+                        issues.append(f"{label}.source_word_ids does not match the first and last words")
             if not isinstance(caption.get("enabled"), bool):
                 issues.append(f"{label}.enabled must be boolean")
             if "style" in caption and not isinstance(caption["style"], dict):
@@ -495,6 +509,57 @@ def _validate_source_time(value: Any, label: str, issues: list[str], media_by_id
         media_id = value.get("media_id")
         if media_id not in media_by_id:
             issues.append(f"{label}.media_id references missing source media")
+
+
+def _validate_caption_words(words: Any, label: str, caption_text: Any, timeline: Any, issues: list[str]) -> None:
+    if not isinstance(words, list) or not words:
+        issues.append(f"{label}.words must be a non-empty array when present")
+        return
+    word_ids: set[str] = set()
+    texts: list[str] = []
+    previous_end: float | None = None
+    caption_start: float | None = None
+    caption_end: float | None = None
+    if isinstance(timeline, dict):
+        try:
+            caption_start = float(timeline["start"])
+            caption_end = caption_start + float(timeline["duration"])
+        except (KeyError, TypeError, ValueError):
+            pass
+    for index, word in enumerate(words):
+        word_label = f"{label}.words[{index}]"
+        if not isinstance(word, dict):
+            issues.append(f"{word_label} must be an object")
+            continue
+        word_id = word.get("id")
+        if not isinstance(word_id, str) or not word_id.strip():
+            issues.append(f"{word_label}.id must be a non-empty string")
+        elif word_id in word_ids:
+            issues.append(f"duplicate word id: {word_id}")
+        else:
+            word_ids.add(word_id)
+        word_text = word.get("text")
+        if not isinstance(word_text, str):
+            issues.append(f"{word_label}.text must be a string")
+        else:
+            texts.append(word_text)
+        _validate_time_object(word.get("timeline"), f"{word_label}.timeline", issues)
+        word_timeline = word.get("timeline")
+        if isinstance(word_timeline, dict):
+            try:
+                start = float(word_timeline["start"])
+                end = start + float(word_timeline["duration"])
+                if caption_start is not None and start < caption_start:
+                    issues.append(f"{word_label} starts before the caption")
+                if caption_end is not None and end > caption_end:
+                    issues.append(f"{word_label} ends after the caption")
+                if previous_end is not None and start < previous_end:
+                    issues.append(f"{word_label} overlaps or reverses the previous word")
+                previous_end = end
+            except (KeyError, TypeError, ValueError):
+                pass
+    if isinstance(caption_text, str) and "".join(texts) != caption_text:
+        issues.append(f"{label}.words text does not reconstruct caption.text")
 
 
 def _validate_clip(
