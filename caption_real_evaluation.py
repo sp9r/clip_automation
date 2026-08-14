@@ -43,6 +43,29 @@ BOUNDARY_REASONS = {
     "other",
 }
 
+REASON_LABELS = {
+    "particle": "助詞",
+    "auxiliary/predicate": "述語・補助動詞",
+    "modifier": "修飾語",
+    "compound word": "複合語",
+    "English/Japanese": "英語・日本語混在",
+    "numeric/unit": "数値・単位",
+    "semantic chunk": "意味のまとまり",
+    "too long": "長すぎる",
+    "too short": "短すぎる",
+    "timing/pause": "間・タイミング",
+    "transcription error": "文字起こし誤り",
+    "other": "その他",
+}
+REASON_FROM_LABEL = {label: reason for reason, label in REASON_LABELS.items()}
+PREFERRED_SYSTEM_LABELS = {
+    "heuristic": "ルール方式",
+    "llm": "LLM方式",
+    "tie": "同程度",
+    "neither": "どちらでもない",
+}
+PREFERRED_SYSTEM_FROM_LABEL = {label: value for value, label in PREFERRED_SYSTEM_LABELS.items()}
+
 
 @dataclass(frozen=True)
 class RunCandidate:
@@ -636,7 +659,68 @@ def _parse_int_list(value: str) -> list[int]:
     try:
         return [int(item.strip()) for item in value.split(",") if item.strip()]
     except ValueError as exc:
-        raise ValueError("boundary indexはカンマ区切り整数です。") from exc
+        raise ValueError("区切り番号はカンマ区切りの整数です。") from exc
+
+
+def _parse_reason_input(value: str) -> list[str]:
+    items = [item.strip() for item in value.replace("、", ",").split(",") if item.strip()]
+    reasons = []
+    for item in items:
+        reason = REASON_FROM_LABEL.get(item, item if item in BOUNDARY_REASONS else None)
+        if reason is None:
+            raise ValueError(f"理由「{item}」は選択肢にありません。")
+        reasons.append(reason)
+    return sorted(set(reasons))
+
+
+def _parse_preferred_system_input(value: str) -> str | None:
+    item = value.strip()
+    if not item:
+        return None
+    value = PREFERRED_SYSTEM_FROM_LABEL.get(item, item if item in PREFERRED_SYSTEMS else None)
+    if value is None:
+        raise ValueError("比較方式が選択肢にありません。")
+    return value
+
+
+def _caption_marker(index: int) -> str:
+    return chr(0x2460 + index) if 0 <= index < 20 else f"{index + 1}."
+
+
+def _japanese_boundary_category(category: str) -> str:
+    return {
+        "neutral": "通常の候補",
+        "soft_discouraged": "できれば避ける",
+        "preferred": "推奨候補",
+        "hard_forbidden": "分割非推奨",
+    }.get(category, "未分類")
+
+
+def _print_review_summary(summary: dict) -> None:
+    print("\nレビュー集計")
+    print(f"対象: {summary['sample_count']}件")
+    print(f"評価済み: {summary['reviewed']}件")
+    print(f"未評価: {summary['pending']}件")
+    print(f"このまま採用: {summary['rating_counts']['good']}件")
+    print(f"修正不要: {summary['rating_counts']['acceptable']}件")
+    print(f"修正したい: {summary['rating_counts']['bad']}件")
+    print(f"自動採用率: {summary['automatic_acceptance_rate']:.1%}")
+
+
+def _print_review_header(
+    *,
+    position: int,
+    total: int,
+    summary: dict,
+    session_skipped_count: int,
+) -> None:
+    print("\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    print(f"字幕レビュー  {position} / {total}")
+    print(f"完了: {summary['reviewed']}件")
+    print(f"残り: {summary['pending']}件")
+    if session_skipped_count:
+        print(f"今回保留: {session_skipped_count}件")
+    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 
 def _load_strict_clean_ids(path: str | Path) -> set[str]:
@@ -751,25 +835,32 @@ def _write_review_summary(path: str | Path, summary: dict) -> None:
 def _print_review_sample(sample: dict) -> None:
     captions = sample.get("step2", {}).get("captions", [])
     ranges = _caption_ranges(sample.get("source_words", []), captions)
-    print(f"\n[{sample['sample_id']}] categories={','.join(sample.get('categories', []))}")
+    print(f"サンプルID: {sample['sample_id']}")
     print(f"原文: {sample.get('source_text', '')}")
-    print("tokens: " + " ".join(f"[{index}:{word.get('word', '')}]" for index, word in enumerate(sample.get("source_words", []))))
-    print("current captions:")
+    print("単語: " + " ".join(f"[{index}:{word.get('word', '')}]" for index, word in enumerate(sample.get("source_words", []))))
+    print("現在の字幕:")
     for index, caption in enumerate(captions):
         duration = max(0.0, float(caption["end"]) - float(caption["start"]))
         word_range = ranges[index] if index < len(ranges) else None
-        range_text = f", words={word_range[0]}-{word_range[1]}" if word_range else ""
-        print(f"  {index}: {caption['text']} | {caption['start']:.3f}-{caption['end']:.3f}s | chars={len(str(caption['text']))} | duration={duration:.3f}s{range_text}")
-    print("boundaries:")
+        range_text = f"、単語範囲={word_range[0]}〜{word_range[1]}番" if word_range else ""
+        print(f"  {_caption_marker(index)} {caption['text']} | {caption['start']:.3f}〜{caption['end']:.3f}秒 | 文字数={len(str(caption['text']))} | 長さ={duration:.3f}秒{range_text}")
+    print("現在の区切り:")
+    if not sample.get("step2", {}).get("boundaries", []):
+        print("  （区切り情報なし）")
     for boundary in sample.get("step2", {}).get("boundaries", []):
         diagnostic = boundary.get("diagnostic", {})
+        flags = []
+        if diagnostic.get("generic_protected"):
+            flags.append("保護対象")
+        if boundary.get("forced_due_to_constraint"):
+            flags.append("制約による区切り")
+        flag_text = f"、{ '・'.join(flags)}" if flags else ""
         print(
-            "  index={index} pause={pause:.3f} category={category} generic_protected={protected} forced={forced}".format(
+            "  {index}番の後 | 間={pause:.3f}秒 | 判定={category}{flags}".format(
                 index=boundary.get("boundary_index"),
                 pause=float(boundary.get("pause_after", boundary.get("pause_before", 0.0))),
-                category=diagnostic.get("category", "unknown"),
-                protected=diagnostic.get("generic_protected", False),
-                forced=boundary.get("forced_due_to_constraint", False),
+                category=_japanese_boundary_category(diagnostic.get("category", "unknown")),
+                flags=flag_text,
             )
         )
 
@@ -793,10 +884,12 @@ def review_interactive(
         missing = strict_ids - document_ids
         if missing:
             raise ValueError(f"diagnosticにreview artifactへ存在しないsampleがあります: {sorted(missing)}")
+    eligible_samples = [sample for sample in document["samples"] if sample["sample_id"] in strict_ids]
+    eligible_positions = {sample["sample_id"]: index + 1 for index, sample in enumerate(eligible_samples)}
     summary_path = Path(summary_output) if summary_output else Path(path).with_name("caption_human_review_summary.v1.json")
     reviewed = 0
     session_skipped_sample_ids: set[str] = set()
-    print(f"review filter={review_filter} eligible={len(strict_ids)} reviewed={_review_summary(document, strict_ids, filter_name=review_filter)['reviewed']} pending={_review_summary(document, strict_ids, filter_name=review_filter)['pending']}")
+    print(f"レビューを開始します。対象は{len(strict_ids)}件です。")
     while True:
         pending = [
             sample for sample in document["samples"]
@@ -807,17 +900,33 @@ def review_interactive(
         if not pending or (limit is not None and reviewed >= limit):
             break
         sample = pending[0]
+        _print_review_header(
+            position=eligible_positions[sample["sample_id"]],
+            total=len(eligible_samples),
+            summary=_review_summary(document, strict_ids, filter_name=review_filter),
+            session_skipped_count=len(session_skipped_sample_ids),
+        )
         _print_review_sample(sample)
-        print("rating: g=good / a=acceptable / b=bad / s=skip / q=quit")
-        rating = input("> ").strip().lower()
-        rating = {"g": "good", "a": "acceptable", "b": "bad"}.get(rating, rating)
-        if rating in {"q", "quit"}:
+        print("\n評価してください:")
+        print("[A] このままで良い")
+        print("[B] 少し違和感はあるが修正不要")
+        print("[C] 修正したい")
+        print("[D] 今回は判断を飛ばす")
+        print("[0] 中断して保存")
+        print("入力 > ", end="", flush=True)
+        raw_rating = input().strip()
+        rating = {
+            "A": "good", "B": "acceptable", "C": "bad", "D": "skip", "0": "quit",
+            "g": "good", "a": "acceptable", "b": "bad", "s": "skip", "q": "quit",
+            "good": "good", "acceptable": "acceptable", "bad": "bad", "skip": "skip", "quit": "quit",
+        }.get(raw_rating, raw_rating)
+        if rating == "quit":
             break
-        if rating in {"s", "skip"}:
+        if rating == "skip":
             session_skipped_sample_ids.add(sample["sample_id"])
             continue
         if rating not in RATINGS:
-            print("不正なratingです。")
+            print("入力を確認してください。A、B、C、D、0のいずれかを入力します。")
             continue
         bad = preferred = []
         reasons = []
@@ -825,15 +934,27 @@ def review_interactive(
         preferred_system = None
         notes = ""
         if rating == "bad":
-            bad = _parse_int_list(input("bad boundary index (comma separated, blank可): "))
-            preferred = _parse_int_list(input("preferred boundary index (comma separated, blank可): "))
-            raw_reasons = input("reasons (comma separated, blank可): ").strip()
-            reasons = [item.strip() for item in raw_reasons.split(",") if item.strip()]
-            segmentation_bad = input("segmentation_bad? [y/N] ").strip().lower() == "y"
-            transcription_bad = input("transcription_bad? [y/N] ").strip().lower() == "y"
-            exclude = input("exclude from boundary evaluation? [y/N] ").strip().lower() == "y"
-            preferred_system = input("preferred system (heuristic/llm/tie/neither/blank): ").strip().lower() or None
-            notes = input("notes: ")
+            while True:
+                try:
+                    bad = _parse_int_list(input("修正したい区切り番号（カンマ区切り、空欄可）: "))
+                    preferred = _parse_int_list(input("良いと思う区切り番号（カンマ区切り、空欄可）: "))
+                    print("違和感の理由（複数可、カンマ区切り。空欄可）:")
+                    print("助詞 / 述語・補助動詞 / 修飾語 / 複合語 / 英語・日本語混在 / 数値・単位 / 意味のまとまり / 長すぎる / 短すぎる / 間・タイミング / 文字起こし誤り / その他")
+                    reasons = _parse_reason_input(input("理由 > "))
+                    break
+                except ValueError as exc:
+                    print(str(exc))
+            segmentation_bad = input("字幕の区切り自体に問題がありますか？（はいなら y、空欄は いいえ）: ").strip().lower() == "y"
+            transcription_bad = input("文字起こし自体に誤りがありますか？（はいなら y、空欄は いいえ）: ").strip().lower() == "y"
+            exclude = input("境界評価から除外しますか？（はいなら y、空欄は いいえ）: ").strip().lower() == "y"
+            while True:
+                try:
+                    print("比較方式: ルール方式 / LLM方式 / 同程度 / どちらでもない / 空欄")
+                    preferred_system = _parse_preferred_system_input(input("比較方式 > "))
+                    break
+                except ValueError as exc:
+                    print(str(exc))
+            notes = input("メモ（空欄可）: ")
         document = apply_review(
             document,
             sample["sample_id"],
@@ -851,10 +972,10 @@ def review_interactive(
         reviewed += 1
         _write_review_summary(summary_path, _review_summary(document, strict_ids, filter_name=review_filter))
         summary = _review_summary(document, strict_ids, filter_name=review_filter)
-        print(f"保存しました。scope reviewed={summary['reviewed']} pending={summary['pending']}")
+        print(f"保存しました。評価済み {summary['reviewed']}件、未評価 {summary['pending']}件")
     summary = _review_summary(document, strict_ids, filter_name=review_filter)
     _write_review_summary(summary_path, summary)
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    _print_review_summary(summary)
     return summary
 
 

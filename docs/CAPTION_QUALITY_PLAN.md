@@ -286,6 +286,8 @@ review CLIは次で起動する。`g/a/b/s/q`の1文字入力（コンソール�
 
 review結果はignored `caption_human_review_summary.v1.json`へ保存する。summaryの正本項目はstrict clean total、reviewed、pending、good、acceptable、bad、`(good + acceptable) / reviewed`、bad boundary count、bad reason、length bucket × rating、duration bucket × ratingである。length bucketは`<=12`、`13-16`、`17-20`、`21-24`、`25-28`、`29-32`、duration bucketは`<1s`、`1-2s`、`2-3s`、`3-4s`、`4-5s`を使う。threshold変更やStep 4移行の判断はこのreview完了後に別途行う。
 
+ユーザー向け表示は日本語化し、評価キーは`A/B/C/D/0`へ整理した。内部artifact/schemaの英語値は維持し、旧`g/a/b/s/q`入力も後方互換で受け付ける。`segmentation_bad`などの内部field名を画面へ直接表示せず、bad時の追加質問も日本語で表示する。
+
 ## Step 1で解決していない問題
 
 - `max_lines=2` の視覚結果は、現時点では `clip_automation` のSRT本文だけでは保証しない。

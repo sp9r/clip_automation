@@ -97,7 +97,9 @@ CLIは最初の`pending` sampleから表示し、保存後もpending順で再開
 
 strict-cleanはgeneration成功、raw source fidelity exact、timestamp validのsampleだけを表示する。punctuation-only、generation-error、その他の除外sampleはartifactから削除せず、既存の`human_review`も変更しない。途中終了後は同じcommandでstrict対象の次のpendingから再開する。
 
-操作は`g=good`、`a=acceptable`、`b=bad`、`s=skip`、`q=quit`で、コンソールでは入力後Enterする。`bad`の場合だけboundary index、reason等を追加入力する。ratingは人間だけが入力する。
+操作は画面表示の`A/B/C/D/0`で、コンソールでは入力後Enterする。`C`の場合だけ区切り番号、理由等を追加入力する。ratingは人間だけが入力する。
+
+画面表示は日本語で行う。表示上の評価は`A=このままで良い`、`B=少し違和感はあるが修正不要`、`C=修正したい`、`D=今回は判断を飛ばす`、`0=中断して保存`とし、保存時は従来の`good` / `acceptable` / `bad` / `pending` schema値へ変換する。旧CLIの`g/a/b/s/q`入力も互換で受け付ける。`segmentation_bad`等の内部field名は画面へ直接表示しない。
 
 review後のstrict対象集計は、同じdirectoryのignored `caption_human_review_summary.v1.json`へ保存する。summaryにはreviewed/pending、good/acceptable/bad、automatic acceptance rate、bad boundary/reason、caption length bucket × rating、duration bucket × ratingを含める。caption lengthはsample内の最大caption長、durationはsample内の最大caption durationで分類する。
 
