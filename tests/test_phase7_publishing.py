@@ -234,7 +234,8 @@ class Phase7SafetyTests(unittest.TestCase):
             manifest_path = self._prepared(Path(temp_dir))
             publisher = FakePublisher()
             first = publish_prepared_jobs(manifest_path, publisher=publisher)
-            second = publish_prepared_jobs(manifest_path, publisher=publisher)
+            with patch("publishing.pipeline.atomic_write_manifest", side_effect=AssertionError("idempotent publish must not rewrite manifest")):
+                second = publish_prepared_jobs(manifest_path, publisher=publisher)
             self.assertEqual(first["summary"]["completed"], 1)
             self.assertEqual(second["manifest"]["clips"][0]["remote"]["video_id"], "video-1")
             self.assertEqual(len(publisher.remote_calls), 1)
