@@ -1,4 +1,5 @@
 import math
+import unicodedata
 
 
 PARTICLES = {"は", "が", "を", "に", "で", "と", "へ", "の", "も", "や", "から", "まで", "より"}
@@ -44,18 +45,94 @@ FORCED_BREAK_SUFFIXES = (
     "だるいじゃん", "集めんの", "うるせーなって思いましたね",
 )
 
+TOKEN_CLASS_JAPANESE = "japanese"
+TOKEN_CLASS_LATIN = "latin"
+TOKEN_CLASS_NUMERIC = "numeric"
+TOKEN_CLASS_PUNCTUATION = "punctuation"
+TOKEN_CLASS_MIXED = "mixed"
+TOKEN_CLASS_OTHER = "other"
+
+# 形態素解析器を追加せずに、字幕用の軽い境界ヒントだけを提供する。
+# 長い接尾辞から判定することで、英語・日本語混在トークンにも適用できる。
+PARTICLE_SUFFIXES = (
+    "では", "には", "とは", "から", "まで", "より", "ので", "のに", "だけ", "しか",
+    "って", "は", "が", "を", "に", "で", "と", "へ", "の", "も", "や",
+)
+VERBISH_ENDINGS = (
+    "する", "した", "して", "します", "できる", "できた", "できて", "いる", "いた", "います",
+    "ある", "ない", "ます", "です", "たい", "れる", "られる", "ください", "った", "って",
+    "くる", "きた", "いく", "いった", "て", "から", "ので", "のに",
+)
+PRENOMINAL_ENDINGS = ("同じ", "大きな", "小さな", "いろんな", "あらゆる")
+PREDICATE_PARTICLES = {"は", "が", "を", "に", "で", "と", "へ", "も"}
+
+
+def _classify_token(text):
+    """字幕境界判定用の軽量なトークン分類を返す。"""
+
+    text = str(text)
+    if not text:
+        return TOKEN_CLASS_OTHER
+    categories = [unicodedata.category(character) for character in text]
+    if all(category.startswith("P") or category.startswith("S") for category in categories):
+        return TOKEN_CLASS_PUNCTUATION
+    has_latin = any(("A" <= character <= "Z") or ("a" <= character <= "z") for character in text)
+    has_numeric = any(character.isnumeric() for character in text)
+    has_japanese = any(
+        ("\u3040" <= character <= "\u30ff") or ("\u3400" <= character <= "\u9fff")
+        for character in text
+    )
+    if has_numeric and not has_latin and not has_japanese:
+        return TOKEN_CLASS_NUMERIC
+    if has_latin and not has_numeric and not has_japanese:
+        return TOKEN_CLASS_LATIN
+    if has_latin or has_numeric:
+        return TOKEN_CLASS_MIXED
+    if has_japanese:
+        return TOKEN_CLASS_JAPANESE
+    return TOKEN_CLASS_OTHER
+
+
+def _particle_suffix(text):
+    text = str(text)
+    return next((suffix for suffix in PARTICLE_SUFFIXES if text.endswith(suffix) and len(text) > len(suffix)), "")
+
+
+def _looks_like_predicate(text):
+    text = str(text)
+    return bool(text) and (text in AUXILIARY_LEADS or text in CONTINUATION_LEADS or text.endswith(VERBISH_ENDINGS))
+
+
+def _looks_like_noun(text):
+    text = str(text)
+    if not text or _classify_token(text) == TOKEN_CLASS_PUNCTUATION:
+        return False
+    stem = text
+    suffix = _particle_suffix(stem)
+    if suffix:
+        stem = stem[: -len(suffix)]
+    return bool(stem) and not _looks_like_predicate(stem)
+
 
 def assign_word_ids(words):
     return [{**word, "word_id": index} for index, word in enumerate(words)]
 
 
-def _boundary_score(words, end_index):
+def boundary_diagnostic(words, end_index, *, preferred_breaks=None):
+    """境界候補の理由を返す。
+
+    ``protected`` は既存の明示保護表、``syntax_penalty`` はトークン構造から
+    導いた一般則である。候補をハードに削除せず、max_chars等で経路が必要な
+    場合はDPがフォールバックできるようにする。
+    """
+
     text = str(words[end_index].get("word", ""))
     next_text = str(words[end_index + 1].get("word", "")) if end_index + 1 < len(words) else ""
     pause = 0.0
     if end_index + 1 < len(words):
         pause = max(0.0, float(words[end_index + 1]["start"]) - float(words[end_index]["end"]))
-    score = min(pause, 1.2) * 5.0
+    pause_contribution = min(pause, 1.2) * 5.0
+    base_score = 0.0
     before = "".join(str(word.get("word", "")) for word in words[: end_index + 1])
     after = "".join(str(word.get("word", "")) for word in words[end_index + 1 :])
     full_text = before + after
@@ -73,39 +150,111 @@ def _boundary_score(words, end_index):
             search_from = phrase_position + 1
         if protected_boundary:
             break
-    if protected_boundary:
-        score -= 100.0
+    structural_protection = False
+    protected_penalty = -100.0 if protected_boundary else 0.0
     if words[end_index].get("sentence_end"):
-        score += 18.0
+        base_score += 18.0
     if words[end_index].get("segment_end"):
-        score += 2.0
+        base_score += 2.0
     if text.endswith(SENTENCE_ENDINGS):
-        score += 15.0
+        base_score += 15.0
+    legacy_syntax_penalty = 0.0
     if text in PARTICLES:
-        score -= 13.0
+        legacy_syntax_penalty -= 13.0
     if next_text in AUXILIARY_LEADS or next_text in CONTINUATION_LEADS:
-        score -= 14.0
+        legacy_syntax_penalty -= 14.0
+
+    # 一般化された助詞・語種・活用列の保護。fixtureの固有語を参照しない。
+    generic_syntax_penalty = 0.0
+    current_class = _classify_token(text)
+    next_class = _classify_token(next_text)
+    particle = _particle_suffix(text)
+    short_pause = pause <= 0.05
+    if particle and next_text:
+        has_latin = any(("A" <= character <= "Z") or ("a" <= character <= "z") for character in text)
+        if current_class in {TOKEN_CLASS_LATIN, TOKEN_CLASS_MIXED} and has_latin:
+            structural_protection = True
+        elif particle == "の" and _looks_like_noun(next_text) and short_pause:
+            structural_protection = True
+        elif particle in {"を", "も"} and _looks_like_predicate(next_text) and short_pause and len(text) >= 3:
+            generic_syntax_penalty -= 7.0
+            structural_protection = True
+        elif particle in {"は", "が", "を"} and "の" in text and _looks_like_noun(next_text):
+            structural_protection = True
+    if text.endswith(PRENOMINAL_ENDINGS) and next_text:
+        generic_syntax_penalty -= 6.0
+        structural_protection = True
+    if (
+        text.endswith(("する", "した"))
+        and _looks_like_noun(next_text)
+        and not particle
+        and short_pause
+        and _particle_suffix(next_text) in {"と", "の", "を"}
+    ):
+        generic_syntax_penalty -= 6.0
+        structural_protection = True
+    if text.endswith(("てから", "から")) and _looks_like_noun(next_text) and short_pause:
+        generic_syntax_penalty -= 8.0
+        structural_protection = True
+    if text.endswith(("て", "から", "ので", "のに")) and _looks_like_predicate(next_text):
+        generic_syntax_penalty -= 6.0
+
     if after.startswith("それが") or after.startswith("えじゃあ"):
-        score += 12.0
+        base_score += 12.0
     if before.endswith(("けどね", "んですか")) and after.startswith("なん"):
-        score += 100.0
+        base_score += 100.0
     if before.endswith("んですか") and after.startswith("別"):
-        score += 100.0
+        base_score += 100.0
     if before.endswith("フォロバしたら") and after.startswith("皆"):
-        score += 100.0
+        base_score += 100.0
     if before.endswith("しろよ") and after.startswith("そんな"):
-        score += 25.0
+        base_score += 25.0
     if next_text in STANDALONE_SHORT:
-        score += 12.0
+        base_score += 12.0
     if before.endswith("んの") and after.startswith("え"):
-        score += 12.0
+        base_score += 12.0
     if text.endswith(CONTINUATION_ENDINGS):
-        score -= 12.0
+        legacy_syntax_penalty -= 12.0
     if text.endswith(EMPHATIC_ENDINGS):
-        score += 4.5
+        base_score += 4.5
     if text in STANDALONE_SHORT:
-        score += 8.0
-    return score
+        base_score += 8.0
+    preferred_bonus = 0.0
+    if end_index in set(preferred_breaks or ()):
+        preferred_bonus = 0.4
+    if structural_protection and not protected_boundary:
+        protected_penalty = -100.0
+    legacy_protected_penalty = -100.0 if protected_boundary else 0.0
+    syntax_penalty = legacy_syntax_penalty + generic_syntax_penalty
+    # DPの既存挙動を保ち、一般則は下記のrepair段階で境界を除去する。
+    # これにより、max_charsで別経路が必要な場合も完全経路を失わない。
+    score = pause_contribution + base_score + legacy_syntax_penalty + legacy_protected_penalty + preferred_bonus
+    if protected_boundary or structural_protection:
+        category = "hard_forbidden"
+    elif syntax_penalty < 0.0:
+        category = "soft_discouraged"
+    elif preferred_bonus:
+        category = "preferred"
+    else:
+        category = "neutral"
+    return {
+        "boundary_index": end_index,
+        "base_score": base_score,
+        "pause_contribution": pause_contribution,
+        "syntax_penalty": syntax_penalty,
+        "protected_penalty": protected_penalty,
+        "preferred_bonus": preferred_bonus,
+        "score": score,
+        "category": category,
+        "hard_forbidden": protected_boundary or structural_protection,
+        "generic_protected": structural_protection,
+        "token_class": current_class,
+        "next_token_class": next_class,
+    }
+
+
+def _boundary_score(words, end_index):
+    return boundary_diagnostic(words, end_index)["score"]
 
 
 def _is_forced_boundary(words, end_index):
@@ -165,4 +314,29 @@ def optimize_boundaries(
     while cursor:
         breaks.append(cursor - 1)
         cursor = previous[cursor]
-    return list(reversed(breaks))
+    breaks = list(reversed(breaks))
+
+    # 一般化された保護境界は、DP全体を壊さないように候補経路の後段で
+    # 可能な場合だけ隣接字幕を結合する。max_chars / max_durationを超える
+    # 場合は boundaryを ``forced_due_to_max_chars`` として残す。
+    changed = True
+    while changed:
+        changed = False
+        previous_break = -1
+        for position, end_index in enumerate(breaks[:-1]):
+            diagnostic = boundary_diagnostic(words, end_index)
+            if not diagnostic["generic_protected"] or _is_forced_boundary(words, end_index):
+                previous_break = end_index
+                continue
+            next_end = breaks[position + 1]
+            combined_chars = sum(
+                len(str(words[index].get("word", "")))
+                for index in range(previous_break + 1, next_end + 1)
+            )
+            combined_duration = float(words[next_end]["end"]) - float(words[previous_break + 1]["start"])
+            if combined_chars <= max_chars and combined_duration <= max_duration:
+                del breaks[position]
+                changed = True
+                break
+            previous_break = end_index
+    return breaks
