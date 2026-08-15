@@ -128,3 +128,10 @@ Stage 1で`libx264`が選択されたfinal renderは、公開headless CLIから�
 `hardware_decode="auto"`はCUDA/NVDECの1フレームprobe成功時だけ入力へ`-hwaccel cuda`を指定する。`-hwaccel_output_format cuda`は使わず、select/scale/pad/fps/overlay/subtitles/libassのfilter graphはsoftware側に残した。これによりsoftware-only filterを無理にCUDA化せず、Accurate Preview / Final parityを維持する。実render中はdecoder utilization最大79%、GPU memory約1.8--2.0GiBを観測したが、encoder utilization counterはsample上0だったため単独の成功判定には使わず、実NVENC probe、FFmpeg成功、出力codec、render resultをacceptance evidenceとした。
 
 Stage 5ではCPU使用率0%を目標にせず、heavy video decode/encodeをGPUへ逃がせることとfilterの正しさを両立させた。video_editor v2 production renderer、UI redesign、Stage 6以降のpipeline変更は対象外である。
+
+## 2026-08-16 Stage 6: Unified Acceleration UX
+
+- legacy Spectra UIへ`auto`（推奨） / `gpu`（GPU優先） / `cpu`の処理デバイス設定を追加した。設定はplatform userDataの`processing_preferences.json`へatomic保存し、ProjectFileへmachine-specific backendを保存しない。
+- GPU、Whisper、字幕AI、Renderのruntime statusをUIへ表示する。GPUはCTranslate2 CUDA＋実NVENC probe、字幕AIはOllama公式runtime endpointを根拠にする。
+- `gpu`ではWhisperのCPU fallback、legacy renderのlibx264 fallback、GPU未配置の字幕AIを成功扱いにしない。`auto`のみ既存の安全fallbackを許可する。`cpu`ではWhisperとlegacy FFmpegを明示CPUへ固定する。
+- v2は外部video_editor process境界を維持し、`edit_project.v1`へbackendを追加していない。v2 renderer内部のencoder policyはvideo_editor側の責務として残る。

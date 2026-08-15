@@ -1187,4 +1187,12 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - probe失敗時の診断は`ffmpeg_unavailable`、`cuda_runtime_unavailable`、`nvenc_driver_unsupported`、`cuda_decode_unavailable`などpath-free reasonへ分類する。新規回帰テストを追加し、project `.venv`の全277 tests、compileall、editor_frontend buildがPASSした。
 - Stage 1で記録された`libx264`はvideo_editorの別repo production renderer経路であり、今回のclip_automation側変更ではvideo_editorを変更していない。video_editor v2 rendererのNVENC切替は別Stageの対象とする。
 
+## 2026-08-16 Stage 6 Unified Acceleration UX
+
+- legacy Spectra UIへ処理デバイス`auto`（推奨） / `gpu`（GPU優先） / `cpu`を追加。選択値は`%APPDATA%/Spectra/processing_preferences.json`（Windows）等のuserDataへatomic保存し、ProjectFileへ`h264_nvenc`やCUDA deviceなどmachine-specific backendを保存しない。
+- UIへGPU、Whisper、字幕AI、Renderのruntime statusと再確認ボタンを追加。GPUはCTranslate2 CUDA＋実NVENC probe、字幕AIはOllama公式runtime statusを使用する。
+- unified policyをlegacy/v2のtranscriptionとcaption generationへ伝播。legacy renderではGPU選択時にNVENC＋CUDA decode、CPU選択時にlibx264＋software decode。GPU選択時のWhisper CPU fallback、NVENC fallback、GPU未配置LLMは成功扱いにしない。
+- `tests/test_processing_device.py`を追加。userData round-trip、malformed fallback、policy mapping、GPU status/failureを検証。全283 tests、compileall、editor_frontend build PASS。
+- v2の外部video_editor rendererは内部encoder policyを保持する。edit_project.v1へbackendを追加せず、別repoのrenderer境界を越えてmachine settingを固定しない。
+
 ---
