@@ -1256,3 +1256,10 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - fresh resultのjob ID一致、事前に存在しないtemporary output、`cache=cold`を確認した。Whisper diagnosticsは`large-v3` / `cuda` / `float16` / `cudaAvailable=true` / `fallbackReason=none`。実行中`nvidia-smi`でPython worker compute process、GPU utilization最大100%、GPU memory最大11,141MiBを観測した。
 - warm workerは既存Stage 3の同一process実測（cold 9,063.4ms、warm 1,923.0ms）を再利用可能なruntime evidenceとして記録した。warm cacheはmodel objectだけで、transcription resultやmedia/project pathを保持しない。
 - NIGHT04ではproduction codeを変更していない。`test_transcribe_acceleration.py` 7件、`test_spectra_caption_worker.py` 11件、`test_worker_lifecycle.py` 7件、`test_spectra_auto_processing_worker.py` 4件、compileallがPASS。詳細: `docs/NIGHT04_WHISPER_TRUTH_GPU_VERIFICATION.md`。
+
+## 2026-08-16 NIGHT 05 Real Japanese Video Acceptance Corpus
+
+- repo外のQA workspaceへ、Wikimedia Commonsのopenly licensedな実人間日本語発話を3本準備した。Aは188.600秒の比較的クリアな解説、Bは先頭270.022秒の会話型インタビュー、Cは1389.928秒の日本語オンラインQ&Aである。
+- 3本すべてでffprobeのvideo/audio stream、positive duration、SHA-256一致を確認した。TTS・sine wave・数秒fixtureではなく、random copyrighted YouTube ripも採用していない。
+- A/B/Cのsource page、作者、license、download URL、derived range、hashは外部manifest `spectra.real-japanese-qa-corpus.v1`へ保存した。大容量動画はGitへ追加していない。
+- final E2E acceptanceは未実施。今後はこのcorpusで実音声、Whisper coverage、silence/caption品質を確認し、TTSだけの結果をREAL VIDEO PASSへ昇格させない。詳細: `docs/REAL_JAPANESE_QA_CORPUS.md`。
