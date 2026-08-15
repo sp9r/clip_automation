@@ -807,23 +807,43 @@ def generate_subtitles(
         segments = json.load(file)
 
     words = _flatten_words(segments)
-    if use_llm:
-        subtitles, method = _llm_subtitles(
-            words,
-            model=model,
-            timeout=timeout,
-            max_chars=int(max_chars),
-        )
-    else:
+    def heuristic_subtitles() -> list[dict]:
         breaks = _heuristic_break_indices(words, max_chars=int(max_chars))
-        subtitles = _build_subtitles(words, breaks)
+        return _build_subtitles(words, breaks)
+
+    if use_llm:
+        try:
+            subtitles, method = _llm_subtitles(
+                words,
+                model=model,
+                timeout=timeout,
+                max_chars=int(max_chars),
+            )
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            # A malformed or internally inconsistent LLM boundary must not
+            # block a real auto-caption run.  The heuristic path preserves
+            # every Whisper word and is reported as an explicit fallback.
+            print(f"LLM字幕分割の整合性検証に失敗したためルール方式へ切り替えます: {exc}")
+            subtitles = heuristic_subtitles()
+            method = "llm+fallback"
+    else:
+        subtitles = heuristic_subtitles()
         method = "heuristic"
 
     # LLM経路・ヒューリスティック経路の両方に同じ後処理を適用する。
     # これにより、モデルが提案した境界とルール境界で品質差が出ない。
-    subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars)
-    captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
-    subtitles = _build_subtitles_from_caption_texts(words, captions)
+    # ただし、LLMの不正な境界が後処理段階で判明する場合もあるため、
+    # その場合は文字を捨てずに完全なルール分割へ戻す。
+    try:
+        subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars)
+        captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
+        subtitles = _build_subtitles_from_caption_texts(words, captions)
+    except (ValueError, RuntimeError) as exc:
+        if not use_llm or method == "llm+fallback":
+            raise
+        print(f"LLM字幕後処理の整合性検証に失敗したためルール方式へ切り替えます: {exc}")
+        subtitles = heuristic_subtitles()
+        method = "llm+fallback"
 
     # 字幕から無駄な記号（句読点、感嘆符、疑問符、中黒、三点リーダー、波ダッシュなど）を取り除く
     for subtitle in subtitles:

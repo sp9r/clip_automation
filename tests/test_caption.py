@@ -85,6 +85,25 @@ class CaptionTests(unittest.TestCase):
         self.assertIn("ちょっと今日は新聞のニュースネタでも", output)
         self.assertIn("拾ってみようと思いました", output)
 
+    @patch("caption._split_obvious_topic_boundaries", return_value=["ちょっと"])
+    @patch("caption._ollama_generate")
+    def test_llm_postprocess_integrity_failure_uses_explicit_rule_fallback(
+        self, ollama_generate, split_obvious_topic_boundaries
+    ):
+        ollama_generate.return_value = (
+            '{"captions":["ちょっと今日は新聞のニュースネタでも",'
+            '"拾ってみようと思いました。"]}'
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+            output_exists = srt.exists()
+
+        self.assertEqual(result["method"], "llm+fallback")
+        self.assertTrue(output_exists)
+        self.assertGreater(result["blocks"], 0)
+        split_obvious_topic_boundaries.assert_called_once()
+
     def test_heuristic_generation_does_not_publish_oversized_fallback(self):
         words = [
             {"word": "あ", "start": index * 0.001, "end": index * 0.001 + 0.001}
