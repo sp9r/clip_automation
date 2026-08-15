@@ -63,3 +63,15 @@ missing media、cancel、timeout、nonzero exit、malformed resultではpartial 
 ### Stage 3 benchmark evidence
 
 生成QA mediaの先頭5秒を、同一プロセス・同一`large-v3` CUDA cacheで連続処理した実測は、cold約9.1秒、warm約1.9秒、約4.7倍でした。cold/warmのdiagnosticsはそれぞれ`cache=cold`、`cache=warm`、`device=cuda`、`computeType=float16`です。この差からmodel loadは無視できないため、one-shot reloadを強制せず、serverまたはprocess-local cacheを利用します。
+
+## Caption LLM runtime diagnostics (Stage 4)
+
+高品質字幕区切りのOllama runtimeは、設定値ではなく推論後に公式`GET /api/ps`を読み、対象modelの`size`と`size_vram`から分類します。`size_vram == 0`は`cpu`、全量がVRAMにある場合は`gpu`、一部だけなら`mixed`、API接続不能・model未ロード・不正応答は`unavailable`です。未確認のOllama server optionは設定しません。
+
+formal worker CLI/serverでruntime collectionを有効にすると、result/progressへ次のpath-free diagnosticsを追加します。
+
+- `CAPTION_AI_RUNTIME`: `status=gpu|cpu|mixed|unavailable`
+- `CAPTION_AI_MODEL`: model identifier
+- `CAPTION_AI_MODEL_SIZE_BYTES` / `CAPTION_AI_VRAM_BYTES`: official runtime memory values
+
+Ollamaの失敗時も既存のrule fallbackを維持し、runtime診断の失敗だけで字幕生成を失敗扱いにしません。公式仕様は`https://docs.ollama.com/api/ps`、GPU placementの解釈は`https://docs.ollama.com/faq`を参照します。

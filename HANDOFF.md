@@ -1170,4 +1170,12 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - `tests/test_worker_lifecycle.py`へcache再利用、idle release、GPU fingerprint変更、server event/version、cancel forwarding、crash isolationの回帰を追加。one-shot CLI contractは維持。
 - Stage 3ではvideo_editor IPC/UI、production pipeline、planning、highlight、publish、mass Human Reviewへ進んでいない。次はvideo_editor側のworker subprocess/IPC接続が対象。
 
+## 2026-08-15 Stage 4 Caption LLM GPU Runtime
+
+- 実fixture `data/runs/20260808_181039/clean_transcript.json`で`qwen2.5:14b`を高品質字幕区切りへ投入。Ollama 0.32.11、65 captions、method=`llm`、wall 81,901.4msを確認。
+- 推論中の公式`ollama ps`は`100% GPU`。公式`GET /api/ps`はmodel size `9,470,098,799` bytes、`size_vram`も同値。`nvidia-smi` sampleは最大100% GPU utilization、VRAM約11,381/12,288 MiB。CPU主体・大量CPU offloadは観測しなかった。
+- 現在の`qwen2.5:14b`はGPUへ全量搭載できており、品質を比較せず小型modelへ変更する理由はない。未確認のenvironment option、GPU強制option、server設定変更は行っていない。
+- workerへ公式`/api/ps`に基づく`CAPTION_AI_RUNTIME`（gpu/cpu/mixed/unavailable）、model、model bytes、VRAM bytes diagnosticsを追加。CLI/serverのformal経路で収集し、診断失敗はrule fallbackを妨げない。
+- 新規runtime classification tests 4件と既存worker/lifecycle回帰をPASS。Stage 4ではvideo_editor UI、silence cut、planning、highlight、publish、大量Human Reviewへ進まない。
+
 ---

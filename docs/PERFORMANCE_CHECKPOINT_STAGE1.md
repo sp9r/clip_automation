@@ -73,3 +73,36 @@ warmはcoldの約4.7倍高速で、model loadは無視できない主要bottlene
 - GPU変更はpath-free fingerprintでcache keyを無効化し、再loadする。
 
 Stage 3ではFFmpeg encoder/filter、Preview、production pipelineの大規模最適化は行っていない。
+
+## Stage 4: Caption LLM GPU runtime audit (2026-08-15)
+
+### Actual fixture
+
+`data/runs/20260808_181039/clean_transcript.json`を既存`caption.py`へ投入し、`qwen2.5:14b`、LLM segmentation、`max_chars=22`、`max_lines=2`で実行した。出力は65字幕、`method=llm`、fallbackなし、wall timeは81,901.4msだった。
+
+### Runtime evidence
+
+| Evidence | Result |
+|---|---|
+| Ollama version | 0.32.11 |
+| Model | `qwen2.5:14b` / 14.8B / Q4_K_M |
+| `ollama ps` during inference | `100% GPU` |
+| Official `/api/ps` `size` | 9,470,098,799 bytes |
+| Official `/api/ps` `size_vram` | 9,470,098,799 bytes |
+| NVIDIA sample | up to 100% utilization, 11,381 / 12,288 MiB VRAM |
+| Caption wall time | 81,901.4ms / 65 captions |
+
+The official `/api/ps` endpoint reports the loaded model and VRAM size; the official `ollama ps` processor column reports the placement. Both agree that this model is fully GPU-resident on the audited machine. The status interpretation follows Ollama's documented `100% GPU` / `100% CPU` / mixed processor semantics. No undocumented option or model replacement was introduced.
+
+### Diagnostic implementation
+
+Formal worker CLI/server paths can collect a path-free caption runtime diagnostic after LLM segmentation:
+
+```text
+CAPTION_AI_RUNTIME=status=gpu|cpu|mixed|unavailable
+CAPTION_AI_MODEL=model=qwen2.5:14b
+CAPTION_AI_MODEL_SIZE_BYTES=modelBytes=9470098799
+CAPTION_AI_VRAM_BYTES=vramBytes=9470098799
+```
+
+If the official endpoint is unavailable, the diagnostic becomes `unavailable`; caption generation is not failed solely because telemetry failed. Existing LLM failure → rule fallback semantics remain unchanged. The audit does not claim that wall time is all GPU compute time; it includes the existing LLM request and response/validation overhead.
