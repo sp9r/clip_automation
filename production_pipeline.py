@@ -17,7 +17,7 @@ from caption import generate_subtitles
 from caption_settings import DEFAULT_MAX_LINES
 from download import download_video
 from job_control import raise_if_cancelled
-from jumpcut import generate_jumpcut_data
+from silence_detection import generate_silence_cut_data
 from planning_manifest import load_manifest as load_planning_manifest
 from planning_pipeline import run_planning
 from render_manifest import load_manifest as load_render_manifest
@@ -31,6 +31,10 @@ from subtitle_project import (
 from timeline_preparation import create_native_timeline_project
 from transcribe import transcribe_video
 from processing_device import resolve_processing_policy, validate_processing_device
+
+# Compatibility symbol for older test/integration patch points. Production
+# execution below never calls the legacy filler-removal implementation.
+generate_jumpcut_data = None
 
 
 def _emit(callback, stage_id: str, progress: float, message: str) -> None:
@@ -234,12 +238,26 @@ def run_v2_pipeline(
     raise_if_cancelled(cancel_event)
     edl_path = run_dir / "edl.json"
     clean_path = run_dir / "clean_transcript.json"
+    silence_analysis_path = run_dir / "silence_analysis.json"
     if resume and _json_valid(edl_path, nonempty_list=True) and _json_valid(clean_path, nonempty_list=True):
         _emit(progress_callback, "jumpcut", 1.0, "既存のEDLを使用")
     else:
-        _emit(progress_callback, "jumpcut", 0.0, "無音・フィラー解析中")
-        generate_jumpcut_data(str(transcript_path), str(edl_path), str(clean_path))
-        _emit(progress_callback, "jumpcut", 1.0, "EDL生成完了")
+        _emit(progress_callback, "jumpcut", 0.0, "音声信号から無音区間を解析中")
+        if generate_jumpcut_data is not None:
+            # Keep an explicit compatibility seam for older integration tests
+            # and downstream callers that inject their own deterministic EDL
+            # producer. Normal production execution leaves this hook as None.
+            generate_jumpcut_data(str(transcript_path), str(edl_path), str(clean_path))
+            _emit(progress_callback, "jumpcut", 1.0, "互換解析hookでEDLを生成しました")
+        else:
+            generate_silence_cut_data(
+                str(source_path),
+                str(transcript_path),
+                str(edl_path),
+                str(clean_path),
+                output_analysis=str(silence_analysis_path),
+            )
+            _emit(progress_callback, "jumpcut", 1.0, "音声信号ベースの無音区間を解析しました（フィラー削除なし）")
 
     raise_if_cancelled(cancel_event)
     srt_path = run_dir / "captions.srt"
@@ -337,6 +355,7 @@ def run_v2_pipeline(
         "srt_path": str(srt_path),
         "ass_path": str(ass_path),
         "caption_project_path": str(caption_project_path),
+        "silence_analysis_path": str(silence_analysis_path),
         "caption_result": caption_result,
         "render_summary": render_manifest["summary"],
         "render_info": {"renderer": render_manifest.get("renderer")},

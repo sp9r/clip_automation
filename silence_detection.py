@@ -1,0 +1,366 @@
+"""Deterministic, audio-signal-authoritative silence analysis.
+
+This module deliberately does not classify or remove fillers. Whisper words are
+used only as conservative speech-protection intervals when a signal silence
+would otherwise overlap a known word.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+
+
+PROFILE_SETTINGS = {
+    "natural": {"min_silence_us": 600_000, "retain_pause_us": 180_000},
+    "strong": {"min_silence_us": 400_000, "retain_pause_us": 100_000},
+}
+DEFAULT_PROFILE = "natural"
+DEFAULT_NOISE_DB = -35.0
+DEFAULT_SPEECH_PROTECTION_US = 80_000
+
+_SILENCE_START = re.compile(r"silence_start:\s*(-?\d+(?:\.\d+)?)")
+_SILENCE_END = re.compile(r"silence_end:\s*(-?\d+(?:\.\d+)?)")
+
+
+class SilenceDetectionError(RuntimeError):
+    pass
+
+
+def _seconds_to_us(value: Any) -> int:
+    result = int(round(float(value) * 1_000_000))
+    if result < 0:
+        raise ValueError("time must be non-negative")
+    return result
+
+
+def _null_device() -> str:
+    return "NUL" if os.name == "nt" else "/dev/null"
+
+
+def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SilenceDetectionError("FFmpeg silence analysis could not start.") from exc
+
+
+def probe_duration_us(media_path: str | os.PathLike, *, ffprobe_path: str = "ffprobe") -> int:
+    command = [
+        ffprobe_path,
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        str(Path(media_path).resolve()),
+    ]
+    result = _run(command, timeout=30)
+    if result.returncode != 0:
+        raise SilenceDetectionError("メディア長を取得できません。")
+    try:
+        duration_us = _seconds_to_us(result.stdout.strip())
+    except (TypeError, ValueError):
+        raise SilenceDetectionError("メディア長の形式が不正です。") from None
+    if duration_us <= 0:
+        raise SilenceDetectionError("メディア長が0です。")
+    return duration_us
+
+
+def parse_silencedetect_output(
+    text: str,
+    *,
+    duration_us: int,
+    min_silence_us: int,
+) -> list[dict[str, int]]:
+    """Parse deterministic FFmpeg silencedetect events into integer microseconds."""
+
+    starts: list[int] = []
+    silences: list[dict[str, int]] = []
+    for line in str(text or "").splitlines():
+        start_match = _SILENCE_START.search(line)
+        if start_match:
+            starts.append(min(duration_us, _seconds_to_us(start_match.group(1))))
+        end_match = _SILENCE_END.search(line)
+        if end_match and starts:
+            start_us = starts.pop(0)
+            end_us = min(duration_us, _seconds_to_us(end_match.group(1)))
+            if end_us > start_us and end_us - start_us >= min_silence_us:
+                silences.append({
+                    "startUs": start_us,
+                    "endUs": end_us,
+                    "durationUs": end_us - start_us,
+                })
+    for start_us in starts:
+        if duration_us - start_us >= min_silence_us:
+            silences.append({
+                "startUs": start_us,
+                "endUs": duration_us,
+                "durationUs": duration_us - start_us,
+            })
+    return _merge_intervals(silences)
+
+
+def _merge_intervals(intervals: list[dict[str, int]]) -> list[dict[str, int]]:
+    ordered = sorted(
+        (item for item in intervals if item["endUs"] > item["startUs"]),
+        key=lambda item: (item["startUs"], item["endUs"]),
+    )
+    merged: list[dict[str, int]] = []
+    for item in ordered:
+        if merged and item["startUs"] <= merged[-1]["endUs"]:
+            merged[-1]["endUs"] = max(merged[-1]["endUs"], item["endUs"])
+            merged[-1]["durationUs"] = merged[-1]["endUs"] - merged[-1]["startUs"]
+        else:
+            merged.append(dict(item))
+    return merged
+
+
+def _load_words(transcript: str | os.PathLike | list[dict] | None) -> list[dict[str, int]]:
+    if transcript is None:
+        return []
+    if isinstance(transcript, (str, os.PathLike)):
+        data = json.loads(Path(transcript).read_text(encoding="utf-8"))
+    else:
+        data = transcript
+    raw_words = data if isinstance(data, list) else data.get("words", []) if isinstance(data, dict) else []
+    if isinstance(data, list) and data and isinstance(data[0], dict) and "words" in data[0]:
+        raw_words = [word for segment in data for word in segment.get("words", []) if isinstance(word, dict)]
+    words = []
+    for word in raw_words:
+        if not isinstance(word, dict):
+            continue
+        start = word.get("startUs")
+        end = word.get("endUs")
+        if start is None:
+            start = _seconds_to_us(word.get("start", 0))
+        if end is None:
+            end = _seconds_to_us(word.get("end", 0))
+        start_us, end_us = int(start), int(end)
+        if end_us > start_us:
+            words.append({"startUs": start_us, "endUs": end_us})
+    return words
+
+
+def _subtract_protected(
+    start_us: int,
+    end_us: int,
+    protected: list[dict[str, int]],
+) -> list[dict[str, int]]:
+    pieces = [{"startUs": start_us, "endUs": end_us}]
+    for guard in protected:
+        next_pieces = []
+        for piece in pieces:
+            if guard["endUs"] <= piece["startUs"] or guard["startUs"] >= piece["endUs"]:
+                next_pieces.append(piece)
+                continue
+            if piece["startUs"] < guard["startUs"]:
+                next_pieces.append({"startUs": piece["startUs"], "endUs": guard["startUs"]})
+            if guard["endUs"] < piece["endUs"]:
+                next_pieces.append({"startUs": guard["endUs"], "endUs": piece["endUs"]})
+        pieces = next_pieces
+    return [piece for piece in pieces if piece["endUs"] > piece["startUs"]]
+
+
+def _keep_ranges(duration_us: int, removed: list[dict[str, int]]) -> list[dict[str, int]]:
+    ranges = []
+    cursor = 0
+    for item in _merge_intervals([
+        {**item, "durationUs": item["endUs"] - item["startUs"]} for item in removed
+    ]):
+        if item["startUs"] > cursor:
+            ranges.append({"startUs": cursor, "endUs": item["startUs"], "durationUs": item["startUs"] - cursor})
+        cursor = max(cursor, item["endUs"])
+    if cursor < duration_us:
+        ranges.append({"startUs": cursor, "endUs": duration_us, "durationUs": duration_us - cursor})
+    return ranges
+
+
+def analyze_silences(
+    media_path: str | os.PathLike,
+    transcript: str | os.PathLike | list[dict] | None = None,
+    *,
+    profile: str = DEFAULT_PROFILE,
+    noise_db: float = DEFAULT_NOISE_DB,
+    speech_protection_us: int = DEFAULT_SPEECH_PROTECTION_US,
+    ffmpeg_path: str = "ffmpeg",
+    ffprobe_path: str = "ffprobe",
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    if profile not in PROFILE_SETTINGS:
+        raise ValueError("profile must be natural or strong")
+    if int(speech_protection_us) < 0:
+        raise ValueError("speech_protection_us must be non-negative")
+    settings = PROFILE_SETTINGS[profile]
+    min_silence_us = int(settings["min_silence_us"])
+    retain_pause_us = int(settings["retain_pause_us"])
+    media = Path(media_path).resolve()
+    if not media.is_file():
+        raise FileNotFoundError("入力メディアが見つかりません。")
+    duration_us = probe_duration_us(media, ffprobe_path=ffprobe_path)
+    command = [
+        ffmpeg_path,
+        "-hide_banner", "-loglevel", "info",
+        "-i", str(media),
+        "-vn", "-af", f"silencedetect=noise={float(noise_db):.2f}dB:d={min_silence_us / 1_000_000:.6f}",
+        "-f", "null", _null_device(),
+    ]
+    if runner is None:
+        result = _run(command)
+    else:
+        result = runner(command, capture_output=True, text=True, check=False, shell=False, timeout=120)
+    if result.returncode != 0:
+        raise SilenceDetectionError("FFmpegの無音解析に失敗しました。")
+    detected = parse_silencedetect_output(
+        f"{result.stdout or ''}\n{result.stderr or ''}",
+        duration_us=duration_us,
+        min_silence_us=min_silence_us,
+    )
+    words = _load_words(transcript)
+    protected = [
+        {
+            "startUs": max(0, word["startUs"] - int(speech_protection_us)),
+            "endUs": min(duration_us, word["endUs"] + int(speech_protection_us)),
+        }
+        for word in words
+    ]
+    removed: list[dict[str, int]] = []
+    silences: list[dict[str, Any]] = []
+    retain_left = retain_pause_us // 2
+    retain_right = retain_pause_us - retain_left
+    for silence in detected:
+        candidate_start = silence["startUs"] + retain_left
+        candidate_end = silence["endUs"] - retain_right
+        removable = _subtract_protected(candidate_start, candidate_end, protected) if candidate_end > candidate_start else []
+        removed.extend(removable)
+        silences.append({
+            **silence,
+            "removedRanges": [
+                {**item, "durationUs": item["endUs"] - item["startUs"]} for item in removable
+            ],
+            "speechProtected": len(removable) != (1 if candidate_end > candidate_start else 0),
+        })
+    removed = _merge_intervals([
+        {**item, "durationUs": item["endUs"] - item["startUs"]} for item in removed
+    ])
+    return {
+        "silences": silences,
+        "keepRanges": _keep_ranges(duration_us, removed),
+        "removedDurationUs": sum(item["endUs"] - item["startUs"] for item in removed),
+        "settings": {
+            "profile": profile,
+            "minSilenceUs": min_silence_us,
+            "retainPauseUs": retain_pause_us,
+            "noiseDb": float(noise_db),
+            "speechProtectionUs": int(speech_protection_us),
+            "fillerRemoval": False,
+        },
+        "diagnostics": [
+            {"code": "AUDIO_SIGNAL_AUTHORITY", "message": "Silences came from FFmpeg silencedetect."},
+            {"code": "WHISPER_WORD_PROTECTION", "message": f"Protected {len(words)} raw word intervals."},
+            {"code": "FILLER_REMOVAL_DISABLED", "message": "Filler classification and deletion were not run."},
+        ],
+    }
+
+
+def write_silence_analysis(result: dict[str, Any], output_path: str | os.PathLike) -> None:
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp")
+    temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, target)
+
+
+def _map_source_us(source_us: int, keep_ranges: list[dict[str, int]]) -> int:
+    timeline_us = 0
+    for item in keep_ranges:
+        start_us, end_us = item["startUs"], item["endUs"]
+        if source_us < start_us:
+            return timeline_us
+        if source_us <= end_us:
+            return timeline_us + source_us - start_us
+        timeline_us += end_us - start_us
+    return timeline_us
+
+
+def build_clean_transcript(
+    transcript: str | os.PathLike | list[dict],
+    keep_ranges: list[dict[str, int]],
+) -> list[dict[str, Any]]:
+    """Map every raw word onto the compacted timeline without filler filtering."""
+
+    data = json.loads(Path(transcript).read_text(encoding="utf-8")) if isinstance(transcript, (str, os.PathLike)) else transcript
+    segments = data if isinstance(data, list) else []
+    raw_words = []
+    for segment in segments:
+        if isinstance(segment, dict):
+            raw_words.extend(word for word in segment.get("words", []) if isinstance(word, dict))
+    output = []
+    for item in keep_ranges:
+        words = []
+        for raw in raw_words:
+            start_us = _seconds_to_us(raw.get("start", 0)) if raw.get("startUs") is None else int(raw["startUs"])
+            end_us = _seconds_to_us(raw.get("end", 0)) if raw.get("endUs") is None else int(raw["endUs"])
+            if end_us <= item["startUs"] or start_us >= item["endUs"]:
+                continue
+            mapped_start = _map_source_us(max(start_us, item["startUs"]), keep_ranges)
+            mapped_end = _map_source_us(min(end_us, item["endUs"]), keep_ranges)
+            if mapped_end <= mapped_start:
+                continue
+            words.append({
+                "word": str(raw.get("word", "")),
+                "start": round(mapped_start / 1_000_000, 6),
+                "end": round(mapped_end / 1_000_000, 6),
+            })
+        if words:
+            output.append({
+                "start": words[0]["start"],
+                "end": words[-1]["end"],
+                "text": "".join(word["word"] for word in words),
+                "words": words,
+            })
+    return output
+
+
+def generate_silence_cut_data(
+    media_path: str | os.PathLike,
+    transcript_path: str | os.PathLike,
+    output_edl: str | os.PathLike,
+    output_clean_transcript: str | os.PathLike,
+    *,
+    output_analysis: str | os.PathLike | None = None,
+    profile: str = DEFAULT_PROFILE,
+) -> dict[str, Any]:
+    """Analyze audio silence and write compatibility EDL plus all-word transcript."""
+
+    result = analyze_silences(media_path, transcript_path, profile=profile)
+    clean = build_clean_transcript(transcript_path, result["keepRanges"])
+    if not clean:
+        raise SilenceDetectionError("発話単語を含むkeep rangeがありません。")
+    edl = [
+        {"start": round(item["startUs"] / 1_000_000, 6), "end": round(item["endUs"] / 1_000_000, 6)}
+        for item in result["keepRanges"]
+        if item["endUs"] > item["startUs"]
+    ]
+    for target, payload in (
+        (Path(output_edl), edl),
+        (Path(output_clean_transcript), clean),
+    ):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f".{target.name}.tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, target)
+    if output_analysis is not None:
+        write_silence_analysis(result, output_analysis)
+    return result

@@ -29,7 +29,7 @@ MANIFEST_SCHEMA_VERSION = 3
 STAGE_ARTIFACTS = {
     "acquire": (),
     "transcribe": ("transcript.json",),
-    "jumpcut": ("edl.json", "clean_transcript.json"),
+    "jumpcut": ("edl.json", "clean_transcript.json", "silence_analysis.json"),
     "captions": ("captions.srt", "captions.ass", "caption_project.json"),
     "render": ("final_jumpcut_video.mp4",),
     "highlight": ("highlight.json",),
@@ -38,7 +38,7 @@ STAGE_ARTIFACTS = {
 V2_STAGE_ARTIFACTS = {
     "acquire": (),
     "transcribe": ("transcript.json",),
-    "jumpcut": ("edl.json", "clean_transcript.json"),
+    "jumpcut": ("edl.json", "clean_transcript.json", "silence_analysis.json"),
     "captions": (
         "captions.srt", "captions.ass", "caption_project.json",
         "caption_project.v2.json", "transcript_words.json", "migration_report.json",

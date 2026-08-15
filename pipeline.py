@@ -18,7 +18,7 @@ from highlight import (
     validate_highlights,
 )
 from job_control import raise_if_cancelled
-from jumpcut import generate_jumpcut_data
+from silence_detection import generate_silence_cut_data
 from subtitle_project import (
     create_caption_project,
     load_caption_project,
@@ -34,7 +34,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 STAGE_DEFINITIONS = [
     ("acquire", "動画取得", 0.10),
     ("transcribe", "文字起こし", 0.25),
-    ("jumpcut", "無音・フィラー解析", 0.05),
+    ("jumpcut", "無音解析", 0.05),
     ("captions", "字幕生成", 0.10),
     ("render", "動画レンダリング", 0.45),
     ("highlight", "ハイライト抽出", 0.05),
@@ -44,7 +44,7 @@ LEGACY_STAGE_DEFINITIONS = tuple(STAGE_DEFINITIONS)
 V2_STAGE_DEFINITIONS = [
     ("acquire", "動画取得", 0.10),
     ("transcribe", "文字起こし", 0.25),
-    ("jumpcut", "無音・フィラー解析", 0.05),
+    ("jumpcut", "無音解析", 0.05),
     ("captions", "字幕生成", 0.10),
     ("planning", "候補選定・編集計画", 0.15),
     ("render", "動画レンダリング", 0.35),
@@ -195,6 +195,7 @@ def inspect_run(run_dir: str | os.PathLike) -> dict:
         "transcript": run_path / "transcript.json",
         "edl": run_path / "edl.json",
         "clean_transcript": run_path / "clean_transcript.json",
+        "silence_analysis": run_path / "silence_analysis.json",
         "srt": run_path / "captions.srt",
         "ass": run_path / "captions.ass",
         "caption_project": run_path / "caption_project.json",
@@ -328,6 +329,7 @@ def _run_legacy_pipeline(
     transcript_path = run_dir / "transcript.json"
     edl_path = run_dir / "edl.json"
     clean_transcript_path = run_dir / "clean_transcript.json"
+    silence_analysis_path = run_dir / "silence_analysis.json"
     srt_path = run_dir / "captions.srt"
     ass_path = run_dir / "captions.ass"
     caption_project_path = run_dir / "caption_project.json"
@@ -379,11 +381,15 @@ def _run_legacy_pipeline(
     if resume and snapshot and snapshot["completed"]["jumpcut"]:
         _emit(progress_callback, "jumpcut", 1.0, "既存のEDLを使用")
     else:
-        _emit(progress_callback, "jumpcut", 0.0, "無音・フィラー解析中")
-        generate_jumpcut_data(
-            str(transcript_path), str(edl_path), str(clean_transcript_path)
+        _emit(progress_callback, "jumpcut", 0.0, "音声信号から無音区間を解析中")
+        generate_silence_cut_data(
+            str(video_path),
+            str(transcript_path),
+            str(edl_path),
+            str(clean_transcript_path),
+            output_analysis=str(silence_analysis_path),
         )
-        _emit(progress_callback, "jumpcut", 1.0, "EDL生成完了")
+        _emit(progress_callback, "jumpcut", 1.0, "音声信号ベースの無音区間を解析しました（フィラー削除なし）")
 
     raise_if_cancelled(cancel_event)
     caption_result = None
@@ -467,6 +473,7 @@ def _run_legacy_pipeline(
             "highlight_json_path": str(highlight_json_path),
             "highlights_json_path": str(highlights_json_path),
             "edit_regions_json_path": str(edit_regions_json_path),
+            "silence_analysis_path": str(silence_analysis_path),
             "highlight_data": [],
             "caption_result": caption_result,
             "source_path": str(video_path),
@@ -571,6 +578,7 @@ def _run_legacy_pipeline(
         "highlight_json_path": str(highlight_json_path),
         "highlights_json_path": str(highlights_json_path),
         "edit_regions_json_path": str(edit_regions_json_path),
+        "silence_analysis_path": str(silence_analysis_path),
         "highlight_data": highlight_data,
         "caption_result": caption_result,
         "source_path": str(video_path),

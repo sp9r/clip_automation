@@ -1048,7 +1048,7 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
         rewind_stage_selector = gr.Dropdown(
             choices=[
                 ("文字起こし(Whisper)から", "transcribe"),
-                ("無音・フィラー解析から", "jumpcut"),
+                ("無音解析から", "jumpcut"),
                 ("字幕生成(Ollama)から", "captions"),
                 ("候補選定・編集計画から", "planning"),
                 ("動画レンダリングから", "render"),
