@@ -15,6 +15,7 @@ def transcribe_video(
     model_size: str = "large-v3",
     output_json: str = None,
     *,
+    language: str = "ja",
     progress_callback=None,
     cancel_event=None,
 ) -> list:
@@ -33,7 +34,7 @@ def transcribe_video(
         video_path, 
         beam_size=5, 
         word_timestamps=True, 
-        language="ja",
+        language=language,
         vad_filter=True,
         vad_parameters=dict(min_silence_duration_ms=500)
     )
