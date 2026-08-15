@@ -20,6 +20,7 @@ from pipeline import (
 from subtitle_project import load_caption_project
 from errors import PipelineUserError
 from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
+from processing_device import DEFAULT_PROCESSING_DEVICE, validate_processing_device
 
 
 MANIFEST_NAME = "job_manifest.json"
@@ -59,6 +60,7 @@ SETTING_STAGE = {
     "output_height": "render",
     "output_fps": "render",
     "video_encoder": "render",
+    "processing_device": "transcribe",
 }
 
 V2_SETTING_STAGE = {
@@ -70,6 +72,7 @@ V2_SETTING_STAGE = {
     "output_width": "planning",
     "output_height": "planning",
     "output_fps": "planning",
+    "processing_device": "transcribe",
 }
 
 
@@ -368,6 +371,9 @@ class JobManager:
             settings["max_lines"] = validate_max_lines(
                 settings.get("max_lines", DEFAULT_MAX_LINES)
             )
+            settings["processing_device"] = validate_processing_device(
+                settings.get("processing_device", DEFAULT_PROCESSING_DEVICE)
+            )
             request_key = _request_key(str(source), is_local, settings, pipeline_version)
             for manifest_path in sorted(
                 self.runs_dir.glob(f"*/{MANIFEST_NAME}"), reverse=True
@@ -423,6 +429,7 @@ class JobManager:
             "caption_model": "qwen2.5:14b",
             "default_template_id": "standard",
             "video_encoder": "auto",
+            "processing_device": DEFAULT_PROCESSING_DEVICE,
         }
         project_path = Path(snapshot["paths"]["caption_project"])
         if project_path.is_file():
@@ -569,6 +576,7 @@ class JobManager:
                 caption_model=settings["caption_model"],
                 default_template_id=settings["default_template_id"],
                 video_encoder=settings.get("video_encoder", "auto"),
+                processing_device=validate_processing_device(settings.get("processing_device", DEFAULT_PROCESSING_DEVICE)),
                 force_render=force_render,
                 progress_callback=lambda stage, value, message: self._update_progress(
                     job_id, stage, value, message
@@ -809,6 +817,8 @@ class JobManager:
                 updates["max_chars"] = validate_max_chars(updates["max_chars"])
             if "max_lines" in updates:
                 updates["max_lines"] = validate_max_lines(updates["max_lines"])
+            if "processing_device" in updates:
+                updates["processing_device"] = validate_processing_device(updates["processing_device"])
             changed = [key for key, value in updates.items() if manifest["settings"].get(key) != value]
             manifest["settings"].update(updates)
             if invalidate and changed:

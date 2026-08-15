@@ -10,7 +10,7 @@ import gradio as gr
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from feedback import record_feedback
-from diagnostics import run_preflight
+from diagnostics import get_acceleration_status, run_preflight
 from job_manager import JOB_MANAGER
 from ollama_service import check_ollama, start_ollama
 from pipeline import PROJECT_ROOT, STAGE_DEFINITIONS, stage_definitions_for, video_is_valid
@@ -26,6 +26,7 @@ from project_settings import (
     load_project_settings_presets,
     save_project_settings_preset,
 )
+from processing_device import load_processing_device, save_processing_device
 from subtitle_project import (
     delete_user_template,
     load_caption_project,
@@ -167,6 +168,7 @@ def _job_choices():
 
 
 def _settings(width, height, fps, max_chars, max_lines, segmentation_mode, caption_model, default_template_id, encoder):
+    processing_device = load_processing_device()
     return {
         "output_width": int(width),
         "output_height": int(height),
@@ -176,7 +178,10 @@ def _settings(width, height, fps, max_chars, max_lines, segmentation_mode, capti
         "use_llm_captions": segmentation_mode == "llm",
         "caption_model": str(caption_model),
         "default_template_id": str(default_template_id),
-        "video_encoder": str(encoder),
+        # The unified processing policy is user-scoped. Keep the legacy field
+        # for old manifests, but do not let it become the new UI authority.
+        "video_encoder": "auto",
+        "processing_device": processing_device,
     }
 
 
@@ -256,6 +261,42 @@ def refresh_system_health(required_model):
     choices = state.get("models") or [required_model or "gemma3:latest"]
     value = required_model if required_model in choices else choices[0]
     return format_health(state, required_model), gr.update(choices=choices, value=value)
+
+
+def _format_acceleration_status(status: dict) -> str:
+    caption = str(status.get("caption_ai", "unavailable")).upper()
+    caption_label = {
+        "GPU": "GPU",
+        "MIXED": "mixed",
+        "CPU": "CPU",
+        "UNAVAILABLE": "利用不可",
+    }.get(caption, caption)
+    lines = [
+        f"**処理デバイス:** `{status.get('processing_device', 'auto')}`",
+        f"- GPU: **{'利用可能' if status.get('gpu_available') else '利用不可'}**",
+        f"- Whisper: **{status.get('whisper', 'CPU')}**",
+        f"- 字幕AI: **{caption_label}**",
+        f"- Render: **{status.get('render', 'CPU')}**",
+    ]
+    if status.get("errors"):
+        lines.append("\n⚠️ " + " / ".join(str(item) for item in status["errors"]))
+    return "\n".join(lines)
+
+
+def refresh_acceleration_status(processing_device=None, caption_model=None):
+    try:
+        status = get_acceleration_status(processing_device or load_processing_device(), caption_model or "qwen2.5:14b")
+        return _format_acceleration_status(status)
+    except Exception:
+        return "処理デバイス診断を取得できませんでした。再確認してください。"
+
+
+def save_processing_device_from_ui(processing_device, caption_model):
+    try:
+        saved = save_processing_device(str(processing_device))
+        return refresh_acceleration_status(saved, caption_model)
+    except Exception as exc:
+        return f"処理デバイス設定の保存に失敗しました: {exc}"
 
 
 def launch_ollama_from_ui(required_model):
@@ -733,7 +774,8 @@ def queue_edited_render(job_id, rows, default_template_id, width, height, fps, m
                 "max_chars": int(max_chars),
                 "max_lines": int(max_lines),
                 "default_template_id": default_template_id,
-                "video_encoder": encoder,
+                "video_encoder": "auto",
+                "processing_device": load_processing_device(),
             },
             invalidate=False,
         )
@@ -964,6 +1006,16 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 choices=initial_ollama_models, value=initial_ollama_models[0] if initial_ollama_models else "gemma3:latest",
                 allow_custom_value=True, label="字幕分割LLM",
             )
+            processing_device = gr.Dropdown(
+                choices=[
+                    ("自動（推奨）", "auto"),
+                    ("GPU優先", "gpu"),
+                    ("CPU", "cpu"),
+                ],
+                value=load_processing_device(),
+                label="処理デバイス",
+                info="この設定はuserDataへ保存され、ProjectFileには固定されません。",
+            )
 
 
             default_template = gr.Dropdown(
@@ -974,6 +1026,14 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
                 value="auto", label="動画エンコーダー（旧legacy経路のみ）",
                 info="Phase 6 v2 productionではvideo_editor側がencoderを決定します。",
             )
+        with gr.Row():
+            acceleration_status = gr.Markdown(
+                value=refresh_acceleration_status(
+                    load_processing_device(),
+                    initial_ollama_models[0] if initial_ollama_models else "qwen2.5:14b",
+                )
+            )
+            refresh_acceleration_btn = gr.Button("処理デバイスを再確認")
 
     gr.Markdown("## ② 処理と進捗")
     gr.Markdown("同じ入力・同じ設定で開始ボタンを連打しても、処理中の1ジョブへ統合します。", elem_classes="section-note")
@@ -1202,6 +1262,24 @@ with gr.Blocks(title="YouTube Clip Automation") as app:
     refresh_health_btn.click(
         refresh_system_health, inputs=caption_model,
         outputs=[health_bar, caption_model], show_progress="hidden",
+    )
+    processing_device.change(
+        save_processing_device_from_ui,
+        inputs=[processing_device, caption_model],
+        outputs=acceleration_status,
+        show_progress="hidden",
+    )
+    refresh_acceleration_btn.click(
+        refresh_acceleration_status,
+        inputs=[processing_device, caption_model],
+        outputs=acceleration_status,
+        show_progress="hidden",
+    )
+    caption_model.change(
+        refresh_acceleration_status,
+        inputs=[processing_device, caption_model],
+        outputs=acceleration_status,
+        show_progress="hidden",
     )
     start_ollama_btn.click(
         launch_ollama_from_ui, inputs=caption_model, outputs=health_bar,

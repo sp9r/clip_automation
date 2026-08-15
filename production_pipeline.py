@@ -30,6 +30,7 @@ from subtitle_project import (
 )
 from timeline_preparation import create_native_timeline_project
 from transcribe import transcribe_video
+from processing_device import resolve_processing_policy, validate_processing_device
 
 
 def _emit(callback, stage_id: str, progress: float, message: str) -> None:
@@ -168,6 +169,7 @@ def run_v2_pipeline(
     caption_model: str = "qwen2.5:14b",
     default_template_id: str = "standard",
     video_encoder: str = "auto",
+    processing_device: str = "auto",
     force_render: bool = False,
     prepare_only: bool = False,
     progress_callback=None,
@@ -180,6 +182,9 @@ def run_v2_pipeline(
     repo_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run a new production job without invoking the legacy renderer."""
+
+    processing_device = validate_processing_device(processing_device)
+    processing_policy = resolve_processing_policy(processing_device)
 
     if prepare_only:
         raise ValueError("prepare_only is supported only by the legacy/local compatibility path")
@@ -223,6 +228,7 @@ def run_v2_pipeline(
             output_json=str(transcript_path),
             progress_callback=lambda value, message: _emit(progress_callback, "transcribe", value, message),
             cancel_event=cancel_event,
+            acceleration_mode=processing_policy["whisper_mode"],
         )
 
     raise_if_cancelled(cancel_event)
@@ -248,6 +254,8 @@ def run_v2_pipeline(
         caption_result = generate_subtitles(
             str(clean_path), str(srt_path), use_llm=use_llm_captions, model=caption_model,
             max_chars=max_chars, max_lines=max_lines,
+            processing_device=processing_device,
+            collect_runtime=True,
         )
         caption_project = create_caption_project(
             captions=caption_result["captions"], source_path=str(source_path), edl_path=str(edl_path),
@@ -332,4 +340,7 @@ def run_v2_pipeline(
         "caption_result": caption_result,
         "render_summary": render_manifest["summary"],
         "render_info": {"renderer": render_manifest.get("renderer")},
+        "processing_device": processing_device,
+        "processing_policy": processing_policy,
+        "caption_ai_runtime": (caption_result or {}).get("caption_ai_runtime"),
     }

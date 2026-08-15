@@ -1,7 +1,11 @@
 import shutil
 from pathlib import Path
 
+from caption import get_ollama_runtime_diagnostic
+from clip import nvenc_diagnostic
 from ollama_service import check_ollama
+from processing_device import resolve_processing_policy, validate_processing_device
+from transcribe import _cuda_device_count
 
 
 def normalize_local_path(value):
@@ -41,3 +45,30 @@ def run_preflight(source, *, is_local, require_ollama, required_model=None):
         elif required_model and required_model not in ollama["models"]:
             errors.append(_error("OLLAMA_MODEL_MISSING", f"必要なモデルがありません: {required_model}", f"ollama pull {required_model} を実行してください。"))
     return {"ok": not errors, "source": normalized_source, "checks": checks, "errors": errors}
+
+
+def get_acceleration_status(processing_device="auto", caption_model="qwen2.5:14b"):
+    """Return path-free, user-facing runtime capability and selection status."""
+
+    device = validate_processing_device(processing_device)
+    policy = resolve_processing_policy(device)
+    cuda_available = _cuda_device_count() > 0
+    nvenc = nvenc_diagnostic()
+    caption_ai = get_ollama_runtime_diagnostic(str(caption_model))
+    gpu_available = bool(cuda_available and nvenc.get("available"))
+    errors = []
+    if device == "gpu" and not gpu_available:
+        errors.append("GPU優先を利用できません。CUDAまたはNVENCが利用不可です。")
+    if device == "gpu" and caption_ai.get("status") not in {"gpu", "unavailable"}:
+        errors.append("字幕AIがGPUへ完全配置されていません。")
+    return {
+        "processing_device": device,
+        "gpu_available": gpu_available,
+        "whisper": "CPU" if device == "cpu" or not cuda_available else "CUDA",
+        "caption_ai": caption_ai.get("status", "unavailable"),
+        "render": "CPU" if device == "cpu" or not nvenc.get("available") else "NVENC",
+        "caption_ai_runtime": caption_ai,
+        "nvenc": nvenc,
+        "policy": policy,
+        "errors": errors,
+    }

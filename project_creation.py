@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from project_settings import load_project_settings_presets
+from processing_device import load_processing_device
 
 
 STATUS_FILENAME = "project_creation.json"
@@ -87,6 +88,7 @@ def create_project_run(
     settings = dict(presets[preset_id])
     settings["project_name"] = name
     settings["use_llm_captions"] = bool(use_llm)
+    settings["processing_device"] = load_processing_device()
     runs_root.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     prefix = _safe_part(name, "project", 28)
@@ -139,6 +141,7 @@ def run_project_pipeline(run_directory: Path, source_path: Path, settings: dict)
             caption_model=str(settings["caption_model"]),
             default_template_id=str(settings["default_template_id"]),
             video_encoder=str(settings["video_encoder"]),
+            processing_device=str(settings.get("processing_device", "auto")),
             prepare_only=True,
             progress_callback=progress,
         )

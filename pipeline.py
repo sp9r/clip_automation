@@ -27,6 +27,7 @@ from subtitle_project import (
 )
 from transcribe import transcribe_video
 from timeline_preparation import create_native_timeline_project
+from processing_device import resolve_processing_policy, validate_processing_device
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -296,11 +297,26 @@ def _run_legacy_pipeline(
     caption_model: str = "qwen2.5:14b",
     default_template_id: str = "standard",
     video_encoder: str = "auto",
+    processing_device: str = "auto",
     force_render: bool = False,
     prepare_only: bool = False,
     progress_callback=None,
     cancel_event=None,
 ):
+    processing_device = validate_processing_device(processing_device)
+    processing_policy = resolve_processing_policy(processing_device)
+    # Direct legacy callers that explicitly select an encoder remain compatible;
+    # the unified UI passes processing_device as the authoritative policy.
+    render_encoder = (
+        video_encoder
+        if processing_device == "auto" and video_encoder != "auto"
+        else processing_policy["render_encoder"]
+    )
+    decode_mode = (
+        "auto"
+        if processing_device == "auto" and video_encoder != "h264_nvenc"
+        else processing_policy["decode_mode"]
+    )
     run_dir = (
         Path(existing_run_dir).resolve()
         if existing_run_dir
@@ -356,6 +372,7 @@ def _run_legacy_pipeline(
                 progress_callback, "transcribe", value, message
             ),
             cancel_event=cancel_event,
+            acceleration_mode=processing_policy["whisper_mode"],
         )
 
     raise_if_cancelled(cancel_event)
@@ -388,6 +405,8 @@ def _run_legacy_pipeline(
             model=caption_model,
             max_chars=max_chars,
             max_lines=max_lines,
+            processing_device=processing_device,
+            collect_runtime=True,
         )
         caption_project = create_caption_project(
             captions=caption_result["captions"],
@@ -451,7 +470,10 @@ def _run_legacy_pipeline(
             "highlight_data": [],
             "caption_result": caption_result,
             "source_path": str(video_path),
-            "render_info": {"deferred": True},
+            "render_info": {"deferred": True, "processing_device": processing_device},
+            "processing_device": processing_device,
+            "processing_policy": processing_policy,
+            "caption_ai_runtime": (caption_result or {}).get("caption_ai_runtime"),
         }
 
     raise_if_cancelled(cancel_event)
@@ -465,7 +487,8 @@ def _run_legacy_pipeline(
             output_width=854,
             output_height=480,
             output_fps=30,
-            encoder=video_encoder,
+            encoder=render_encoder,
+            hardware_decode=decode_mode,
             progress_callback=lambda value, message: _emit(
                 progress_callback, "render", value * 0.15, f"プロキシ: {message}"
             ),
@@ -489,7 +512,8 @@ def _run_legacy_pipeline(
             output_height=output_height,
 
             output_fps=output_fps,
-            encoder=video_encoder,
+            encoder=render_encoder,
+            hardware_decode=decode_mode,
             progress_callback=lambda value, message: _emit(
                 progress_callback,
                 "render",
@@ -551,6 +575,9 @@ def _run_legacy_pipeline(
         "caption_result": caption_result,
         "source_path": str(video_path),
         "render_info": render_info,
+        "processing_device": processing_device,
+        "processing_policy": processing_policy,
+        "caption_ai_runtime": (caption_result or {}).get("caption_ai_runtime"),
     }
 
 

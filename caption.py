@@ -797,6 +797,8 @@ def generate_subtitles(
     timeout: int = 120,
     max_chars: int = HARD_MAX_CHARS,
     max_lines: int = DEFAULT_MAX_LINES,
+    processing_device: str = "auto",
+    collect_runtime: bool = False,
 ) -> dict:
     """Generate SRT captions with LLM-selected semantic boundaries."""
     max_chars = validate_max_chars(max_chars)
@@ -831,6 +833,14 @@ def generate_subtitles(
     # 明示的に固定する。ここで失敗した場合はword途中境界を黙って生成しない。
     subtitles = align_caption_word_ownership(subtitles, words)
 
+    caption_ai_runtime = None
+    if use_llm and (collect_runtime or processing_device == "gpu"):
+        caption_ai_runtime = get_ollama_runtime_diagnostic(model)
+        if processing_device == "gpu" and caption_ai_runtime.get("status") != "gpu":
+            raise RuntimeError(
+                "GPU優先設定ですが、字幕AIがGPUへ配置されていません。"
+            )
+
     os.makedirs(os.path.dirname(output_srt) or ".", exist_ok=True)
     with open(output_srt, "w", encoding="utf-8") as file:
         for index, subtitle in enumerate(subtitles, 1):
@@ -846,7 +856,7 @@ def generate_subtitles(
         f"(区切り方式: {method})"
     )
     print(f" - 保存先: {output_srt}")
-    return {
+    result = {
         "blocks": len(subtitles),
         "method": method,
         "captions": subtitles,
@@ -856,6 +866,9 @@ def generate_subtitles(
             "max_lines_application": "renderer_owned",
         },
     }
+    if caption_ai_runtime is not None:
+        result["caption_ai_runtime"] = caption_ai_runtime
+    return result
 
 
 if __name__ == "__main__":
