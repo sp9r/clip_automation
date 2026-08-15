@@ -1211,3 +1211,8 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - `spectra_auto_processing_worker.py`を追加。選択source rangeを一度だけ抽出し、WhisperとFFmpeg signal silence analysisを並列実行。raw word保護はWhisper完了後にderived passとして適用し、caption v1 resultとsilence artifactを分離。
 - video_editor discoveryはparallel orchestratorがあれば使用、なければ従来caption workerへfallback。progressへ`silence_analyzing`を追加し、共通cancel、partial非公開、path-free silence validation、Timeline atomic applyを維持。
 - 生成QA media先頭10秒の実測: serial 9,430.9ms、parallel 8,081.4ms、14.3%短縮。clip_automation unittest 290件、compileall、video_editor check 246件、build PASS。詳細: `docs/STAGE8_PARALLEL_AUTO_PROCESSING.md` / video_editor `docs/PHASE_8_PARALLEL_AUTO_PROCESSING.md`。
+
+## 2026-08-16 Stage 9 Non-Destructive Silence Cut Apply
+
+- Stage 9のclip_automation責務は変更せず、`silence_analysis`のsignal-authority `keepRanges`をvideo_editorへ渡すlocal contract boundaryを維持する。media file、timeline、historyは変更しない。
+- `docs/STAGE9_NON_DESTRUCTIVE_SILENCE_CUT.md`にvideo_editorとの責務境界を記録した。filler removalは禁止、raw Whisper word intervalはspeech protectionのみ。
