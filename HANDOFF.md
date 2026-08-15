@@ -1,5 +1,12 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-15 Stage 1 Auto Caption Worker Contract Draft
+
+- `docs/contracts/auto_caption_worker_v1_draft.md`に、`video_editor → versioned JSON → clip_automation worker`のlocal process boundaryを草案化した。requestは`jobId`、selected source range、language、caption settingsを持ち、resultはsource絶対integer microsecondsの`rawWords`／caption ownership／diagnostics／fallbackを返す。
+- `auto_caption_contract.py`と`tests/test_auto_caption_contract.py`を追加。未知field、source range外、duplicate/unknown word ownership、path/credentials/tokenを検証し、mappingは`timelineUs = clip.startUs + (sourceUs - clip.sourceInUs)`で固定した。
+- `experimental.auto-caption-baseline.v1`のpath-free payloadとround-trip validatorを追加した。review logとは分離し、Stage 1では永続化と現行`caption_bridge.v1`のcutoverを開始していない。
+- `video_editor`側にも対応する型・validator・tests・draft docを追加した。AI_EXTENSION_GUIDEのWhisper例は実provider実装ではないことを監査文書へ明記した。
+
 ## 2026-08-15 Standalone Auto Caption Bridge
 
 - `caption_bridge.py`を追加。既存の`transcribe.py`（faster-whisper word timestamps）と`caption.py`の境界アルゴリズムを実行し、`spectra.caption_bridge.v1`のword-bearing transcript JSONだけを一時出力する。
