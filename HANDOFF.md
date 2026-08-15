@@ -1135,3 +1135,23 @@ tailscale serve status
 
 - APIは`0.0.0.0:8876`で起動。
 - ノートPCからは引き続き`http://galleria.tail026ab1.ts.net/`を使用。Tailscale ServeはHTTP 80→127.0.0.1:8876、HTTPSはACME証明書待ちのため未使用。
+# 2026-08-15 Stage 9 Final Human Review Readiness Handoff
+
+## Worker boundary status
+
+`spectra_caption_worker.py`は、`spectra.auto-caption.request.v1`を受けてselected source rangeだけをFFmpegで抽出し、faster-whisper `word_timestamps=True`と既存`caption.py` segmentationを実行して`spectra.auto-caption.result.v1`を返します。stdoutはprogress JSONL、resultはpath-freeで、cancel/failure時はpartial successを返しません。
+
+## Limitations
+
+- このrepo単体で動画importから編集・renderまで完結するself-contained portable auto-caption applicationではありません。video_editorがlocal process boundaryのconsumerです。
+- 実Whisperは受入時`faster-whisper+caption.py` / `large-v3`で確認済みです。
+- raw Whisper wordsはsource truthですが、character-level fine acoustic alignmentは提供していません。video_editorのSubtitleEditUnitはderived editing metadataです。
+- LLM segmentationが使えない場合はrule fallbackとdiagnosticsを返します。
+
+## Next user action
+
+Phase 5、planning、highlight、publishing、mass Human Review、caption algorithm learningは開始しません。video_editor側でユーザー本人が実動画のHuman Reviewを開始します。
+
+詳細: `docs/contracts/auto_caption_worker_v1.md`。
+
+---

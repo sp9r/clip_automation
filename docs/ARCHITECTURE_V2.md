@@ -1,5 +1,13 @@
 # clip_automation / video_editor 分割アーキテクチャ v2
 
+## Stage 9 worker acceptance
+
+自動字幕の実行経路は、`video_editor main → spectra.auto-caption.request.v1 → spectra_caption_worker.py → spectra.auto-caption.result.v1`です。workerはtranscribe＋caption segmentationの専用processであり、既存`caption.py`を再利用します。`caption_project.v2.json`と`transcript_words.json`は引き続きclip_automation側の字幕／transcript資産で、video_editorのProject Modelへ直接共有しません。
+
+resultのraw wordはsource absolute integer microsecondsとstable IDを持ち、captionはsourceWordIds ownershipを持ちます。video_editorは`timelineUs = clip.startUs + (sourceUs - clip.sourceInUs)`で変換します。worker resultとbaselineにpath、credential、media本体は保存しません。
+
+実Whisperは生成QA mediaで`faster-whisper+caption.py` / `large-v3`を受入済みです。ただしworker単体はportable配布物ではなく、consumer側のworker discovery、Python依存、Whisper model、FFmpeg環境が必要です。fine acoustic alignmentは未提供です。
+
 > **Current checkpoint (2026-08-15):** Phase 3.4 and Step 3.5A-1 are CLOSED. The `edit_project.v1` subtitle-words bridge, optional caption `words[]`, zero-duration source-word policy, decimal-seconds validation, subtitle split/merge with Undo/Redo, Save/reload, FFmpeg render, accurate preview, and `word_timing_overrides` parity are accepted. `video_editor` is the future manual subtitle editor authority; the legacy `clip_automation` editor is frozen/reference-only. Step 3.5A-1 added read-only timeline word timing visualization; Step 3.5A-2/3 remain future work.
 
 ## 1. 目的と決定事項

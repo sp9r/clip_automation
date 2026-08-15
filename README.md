@@ -12,6 +12,12 @@ Phase 5の外部`video_editor` headless render連携の仕様・CLI・manifest�
 
 Phase 7の投稿基盤（renderと分離したpublish manifest、明示的YouTube prepare/publish、OAuth、dry-run、thumbnail、processing status）は、[docs/PHASE7_PUBLISHING.md](docs/PHASE7_PUBLISHING.md)を参照してください。render完了だけでは投稿されません。YouTubeの既定privacyはprivateです。TikTok / Instagram direct publishingは未実装です。
 
+## Spectra Auto Caption Worker boundary
+
+video_editorの「動画選択 → 自動字幕」は、`spectra_caption_worker.py`をlocal processとして起動するversioned JSON boundaryを使います。workerはselected source rangeのtranscribeとcaption segmentationだけを担当し、既存`caption.py`を再利用します。jumpcut、planning、highlight、render、publishは呼びません。
+
+workerはself-contained portable applicationではありません。利用側でPython環境、faster-whisper、Whisper model、FFmpegを用意し、video_editor側のworker discoveryから解決できる必要があります。詳細は[worker contract](docs/contracts/auto_caption_worker_v1.md)と[HANDOFF](HANDOFF.md)を参照してください。
+
 > **Timeline Editorは開発中ですが、既存runとNew Projectの編集導線を提供しています。** 通常利用はFastAPIのproduction配信（8766）を使います。Previewは未レンダーのソース動画へ字幕を重ねて表示し、動画エンコードは最終Export時だけ実行します。複数トラック、実波形、標準Trim/Ripple/Slip/Slide、エフェクトなどは未実装です。
 
 ## 1. 一番簡単な起動方法
