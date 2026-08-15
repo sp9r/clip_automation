@@ -1263,3 +1263,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - 3本すべてでffprobeのvideo/audio stream、positive duration、SHA-256一致を確認した。TTS・sine wave・数秒fixtureではなく、random copyrighted YouTube ripも採用していない。
 - A/B/Cのsource page、作者、license、download URL、derived range、hashは外部manifest `spectra.real-japanese-qa-corpus.v1`へ保存した。大容量動画はGitへ追加していない。
 - final E2E acceptanceは未実施。今後はこのcorpusで実音声、Whisper coverage、silence/caption品質を確認し、TTSだけの結果をREAL VIDEO PASSへ昇格させない。詳細: `docs/REAL_JAPANESE_QA_CORPUS.md`。
+## 2026-08-16 NIGHT 14 Real Human Speech Silence-Cut Quality Hardening
+
+- NIGHT 05のreal Japanese corpus A/BでNatural/Strongのsignal silence planを実行。Aは両profile完走し、Natural 3.414秒、Strong 3.654秒を短縮候補として生成。Bは背景ノイズのため既定`-35 dB`では安全なno-opになった。
+- A/Bを実Whisper `large-v3 / cuda / float16`でfull-range計測。A 651 words、B 733 wordsで、先頭・中盤・後半のcoverageを確認。Aのsignal候補とraw wordsのoverlapは0件。Bは実際に9.48–10.92秒の発話間隔があるが、noise floorが高く既定値では無音判定しない。
+- Bを診断目的に`-20 dB`へ上げた場合もword protection後のremoved rangeとraw word overlapは0件だったが、候補数が増えspeech境界へ近づくため既定値へ採用しない。false-positiveを避け、Bのpause量はHUMAN_JUDGMENT_NEEDEDとしてsafe側に残した。
+- FFmpeg `volumedetect`、`showwavespic`、Whisper raw word timing、signal-only/protected planを照合。詳細は[`docs/NIGHT14_REAL_SPEECH_SILENCE_CUT_QA.md`](docs/NIGHT14_REAL_SPEECH_SILENCE_CUT_QA.md)。
