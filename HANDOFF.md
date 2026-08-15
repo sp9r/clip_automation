@@ -1249,3 +1249,10 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - `silence_analysis.json`のdiagnosticsを、video_editor strict loaderが要求する`level`・`code`・`message`の3フィールドへ統一した。signal authority、Whisper speech protection、parallel analysisの全diagnosticをpath-free infoとして出力する。
 - NIGHT 01/02のsilence検出・cancel・atomic publish方針は維持し、filler removalは追加していない。これによりworkerのcompleted後にvideo_editor側のsilence validationで停止する契約不一致を解消した。
 - `test_silence_detection.py`、`test_spectra_auto_processing_worker.py`へdiagnostic schema回帰を追加。対象tests、full unittest 296件、compileall PASS。
+
+## 2026-08-16 NIGHT 04 Whisper Truth / Freshness / GPU Verification
+
+- 生成QA media `stage8-ja.mp4`（103.240998秒）を、新規job IDの全区間 `[0, 103240998)`でfresh実行した。bounded extracted audioは103.241000秒、workerは77,124.4ms、311 raw words、34 captions、detected language `ja`（probability 0.99951171875）だった。先頭・中盤・後半の各1/3にraw words/captionsが存在し、短い範囲への意図しない切り詰めは観測しなかった。
+- fresh resultのjob ID一致、事前に存在しないtemporary output、`cache=cold`を確認した。Whisper diagnosticsは`large-v3` / `cuda` / `float16` / `cudaAvailable=true` / `fallbackReason=none`。実行中`nvidia-smi`でPython worker compute process、GPU utilization最大100%、GPU memory最大11,141MiBを観測した。
+- warm workerは既存Stage 3の同一process実測（cold 9,063.4ms、warm 1,923.0ms）を再利用可能なruntime evidenceとして記録した。warm cacheはmodel objectだけで、transcription resultやmedia/project pathを保持しない。
+- NIGHT04ではproduction codeを変更していない。`test_transcribe_acceleration.py` 7件、`test_spectra_caption_worker.py` 11件、`test_worker_lifecycle.py` 7件、`test_spectra_auto_processing_worker.py` 4件、compileallがPASS。詳細: `docs/NIGHT04_WHISPER_TRUTH_GPU_VERIFICATION.md`。
