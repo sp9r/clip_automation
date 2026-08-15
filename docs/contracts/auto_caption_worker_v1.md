@@ -49,3 +49,17 @@ raw Whisper wordsは不変source truthです。character-level fine acoustic ali
 ## Failure and cleanup
 
 missing media、cancel、timeout、nonzero exit、malformed resultではpartial outputを成功扱いにしません。temporary audio/resultはsuccess、failure、cancelの各経路でcleanupします。stdoutはmachine-readable progress JSONL、diagnostic logはstderrです。
+
+## Worker lifecycle (Stage 3)
+
+通常のone-shot CLIは従来どおり利用できます。複数jobを連続処理する場合は、同じプロセス内だけで保持する`WhisperModelCache`を使う`python spectra_caption_worker_server.py`を利用できます。serverのイベント境界は`worker-event.v1`、cancel/health controlは`worker-control.v1`で、request/result contractのversionは変更しません。
+
+- cache keyはmodel、acceleration mode、path-freeなCUDA device fingerprintで、modelが同じでもGPU構成が変われば再初期化します。
+- `cache=cold`／`cache=warm`はresult/progressのpath-free diagnosticsで確認できます。
+- idle timeoutでmodel参照を破棄し、`gc.collect()`を実行してVRAM解放を促します。stdin close、timeout、worker crash時もcacheを破棄します。
+- cancelはactive jobのcancel eventへ転送します。timeoutは安全なerrorを返してserverを終了し、親プロセスがserverを再起動できるdisposable/crash-isolated設計です。任意の例外文・media pathはイベントへ出しません。
+- serverはproject path、media path、credential、tokenを保存しません。temporary audioは各jobの終了時に削除されます。
+
+### Stage 3 benchmark evidence
+
+生成QA mediaの先頭5秒を、同一プロセス・同一`large-v3` CUDA cacheで連続処理した実測は、cold約9.1秒、warm約1.9秒、約4.7倍でした。cold/warmのdiagnosticsはそれぞれ`cache=cold`、`cache=warm`、`device=cuda`、`computeType=float16`です。この差からmodel loadは無視できないため、one-shot reloadを強制せず、serverまたはprocess-local cacheを利用します。

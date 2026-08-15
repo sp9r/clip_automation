@@ -1162,4 +1162,12 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 
 詳細: `docs/contracts/auto_caption_worker_v1.md`。
 
+## 2026-08-15 Stage 3 Whisper Worker Lifecycle Performance
+
+- `transcribe.py`へprocess-localの`WhisperModelCache`を追加。model、acceleration mode、CUDA device fingerprintが一致するjobでは同じmodelを再利用し、GPU構成変更時は再初期化する。idle timeout、明示clear、stdin close/timeout時の破棄でVRAM releaseを促す。
+- `spectra_caption_worker_server.py`を追加。version付きJSONL event/control boundaryで、sequential warm jobs、progress、cancel、health、job timeout、safe errorを扱う。timeout/crashはserverを使い捨てて親が再起動できる。path/credentialは永続化しない。
+- `WHISPER_CACHE` diagnosticsでcold/warmを示す。生成QA mediaの先頭5秒・実GPU `large-v3`でcold約9.1秒、warm約1.9秒（約4.7倍）を実測し、model loadは主要bottleneckと判断した。
+- `tests/test_worker_lifecycle.py`へcache再利用、idle release、GPU fingerprint変更、server event/version、cancel forwarding、crash isolationの回帰を追加。one-shot CLI contractは維持。
+- Stage 3ではvideo_editor IPC/UI、production pipeline、planning、highlight、publish、mass Human Reviewへ進んでいない。次はvideo_editor側のworker subprocess/IPC接続が対象。
+
 ---

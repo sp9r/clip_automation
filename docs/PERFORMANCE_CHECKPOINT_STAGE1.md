@@ -53,3 +53,23 @@ WDDM環境の`nvidia-smi` process memory attributionは権限制約で限定的�
 このcheckpointは最適化の決定ではない。現時点で最も明確なCPU要因は、video final renderの`libx264`選択とsoftware filter pathである。一方、Auto CaptionのWhisperとOllamaは実行時にGPUを使用している。次の最適化判断では、model load/inferenceの分離計測、FFmpeg filter/encoder別CPU計測、NVENC実probeの成功条件、長尺Previewのsource decode範囲を追加で測る。
 
 Stage 1ではarchitecture変更、backend設定変更、production pipeline変更を行わない。
+
+## Stage 3: Whisper worker lifecycle benchmark (2026-08-15)
+
+Stage 1で計測した31.508秒の`model load + inference`境界を分離するため、生成QA media `stage8-ja.mp4`の先頭5秒を、同一process内の`WhisperModelCache`へ2回投入した。実行は`large-v3`、`device=cuda`、`compute_type=float16`、`segmentationMode=rule`である。
+
+| Job | Wall time | Cache/runtime evidence |
+|---|---:|---|
+| cold | 9,063.4 ms | `cache=cold`, `device=cuda`, `computeType=float16` |
+| warm | 1,923.0 ms | `cache=warm`, `device=cuda`, `computeType=float16` |
+
+warmはcoldの約4.7倍高速で、model loadは無視できない主要bottleneckと判断した。実装はone-shot contractを変更せず、必要時に`python spectra_caption_worker_server.py`を起動してprocess-local cacheを共有する方式とした。serverの実GPU単発smokeではstarted→progress→result→stopped、`cache=cold`、GPU runtimeを確認した。fake runnerのserver回帰では2job目が`cache=warm`となること、cancel、timeout境界、crash isolation、idle release、GPU fingerprint変更を確認した。
+
+### Lifecycle safety decision
+
+- persistent stateはmodel objectのみで、project/media path、credentials、tokenは保存しない。
+- idle timeout、stdin close、timeout、crash時はcacheを破棄する。timeoutはsafe error後にserverを終了し、親processが再起動できる。
+- cancelはjobのtemporary FFmpeg processとWhisper loopへ伝播する。partial resultはsuccessにしない。
+- GPU変更はpath-free fingerprintでcache keyを無効化し、再loadする。
+
+Stage 3ではFFmpeg encoder/filter、Preview、production pipelineの大規模最適化は行っていない。
