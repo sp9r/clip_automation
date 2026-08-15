@@ -288,6 +288,49 @@ def _method_metadata(method: str, segmentation_mode: str) -> tuple[str, bool, st
     raise WorkerFailure("caption segmentation method is unsupported")
 
 
+def _repair_point_caption_intervals(
+    captions: list[dict],
+    *,
+    source_start_us: int,
+    source_end_us: int,
+) -> bool:
+    """Give point-word-only captions a positive display interval.
+
+    Whisper can emit a run of words with identical start/end timestamps. The
+    raw word timings remain untouched; this only partitions the available
+    interval before the next timed caption so the result contract remains
+    renderable. If no positive interval exists, fail closed instead of
+    inventing an acoustic boundary.
+    """
+
+    repaired = False
+    index = 0
+    while index < len(captions):
+        current = captions[index]
+        if current["endUs"] > current["startUs"]:
+            index += 1
+            continue
+
+        block_start = index
+        while index < len(captions) and captions[index]["endUs"] <= captions[index]["startUs"]:
+            index += 1
+        block_end = index
+        left_us = captions[block_start - 1]["endUs"] if block_start > 0 else source_start_us
+        right_us = source_end_us
+        if block_end < len(captions):
+            next_caption = captions[block_end]
+            right_us = next_caption["startUs"] if next_caption["startUs"] > left_us else next_caption["endUs"]
+        span_us = right_us - left_us
+        count = block_end - block_start
+        if span_us < count or span_us <= 0:
+            raise WorkerFailure("caption point-word run has no positive display interval")
+        for offset, caption_index in enumerate(range(block_start, block_end)):
+            captions[caption_index]["startUs"] = left_us + (span_us * offset) // count
+            captions[caption_index]["endUs"] = left_us + (span_us * (offset + 1)) // count
+        repaired = True
+    return repaired
+
+
 def _build_result(
     request: dict,
     transcript: list[dict],
@@ -329,6 +372,16 @@ def _build_result(
         })
     if not captions:
         raise WorkerFailure("caption algorithm produced no usable captions")
+    if _repair_point_caption_intervals(
+        captions,
+        source_start_us=source_start_us,
+        source_end_us=source_end_us,
+    ):
+        diagnostics.append({
+            "level": "warning",
+            "code": "POINT_WORD_DISPLAY_TIMING",
+            "message": "Whisper point-word captions received a derived positive display interval; raw word timing remains unchanged.",
+        })
     result = {
         "version": RESULT_VERSION,
         "jobId": request["jobId"],

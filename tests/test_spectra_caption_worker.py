@@ -145,6 +145,40 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertFalse(result["fallback"]["used"])
         self.assertEqual(result["diagnostics"][1]["code"], "RULE_SEGMENTATION")
 
+    def test_point_word_caption_run_gets_derived_display_interval_without_mutating_raw_words(self):
+        def point_transcriber(_path: str, **kwargs) -> list[dict]:
+            return [{
+                "start": 0.1,
+                "end": 1.0,
+                "text": "責任point wordsです",
+                "words": [
+                    {"start": 0.1, "end": 0.5, "word": "責任"},
+                    {"start": 0.5, "end": 0.5, "word": "point"},
+                    {"start": 0.5, "end": 0.5, "word": "words"},
+                    {"start": 0.52, "end": 1.0, "word": "です"},
+                ],
+            }]
+
+        point_captions = {
+            "method": "heuristic",
+            "captions": [
+                {"start": 0.1, "end": 0.5, "text": "責任", "start_word_id": 0, "end_word_id": 0, "text_status": "as_transcribed"},
+                {"start": 0.5, "end": 0.5, "text": "point", "start_word_id": 1, "end_word_id": 1, "text_status": "as_transcribed"},
+                {"start": 0.5, "end": 0.5, "text": "words", "start_word_id": 2, "end_word_id": 2, "text_status": "as_transcribed"},
+                {"start": 0.52, "end": 1.0, "text": "です", "start_word_id": 3, "end_word_id": 3, "text_status": "as_transcribed"},
+            ],
+        }
+        with patch("spectra_caption_worker.generate_subtitles", return_value=point_captions):
+            result = run_worker(
+                request(str(self.media), mode="rule"),
+                range_extractor=FakeExtractor(),
+                transcriber=point_transcriber,
+            )
+        self.assertEqual(result["rawWords"][1]["startUs"], result["rawWords"][1]["endUs"])
+        self.assertTrue(all(caption["endUs"] > caption["startUs"] for caption in result["captions"]))
+        self.assertEqual([caption["startUs"] for caption in result["captions"]], [10_100_000, 10_500_000, 10_510_000, 10_520_000])
+        self.assertIn("POINT_WORD_DISPLAY_TIMING", {item["code"] for item in result["diagnostics"]})
+
     def test_malformed_request_and_missing_media_fail_without_result(self):
         malformed = request(str(self.media))
         malformed["sourceStartUs"] = 1.5
