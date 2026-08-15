@@ -1,0 +1,55 @@
+# Performance Checkpoint: Long-Run Queue Stage 1
+
+更新日: 2026-08-15  
+対象: 実runtimeのCPU/GPU監査（最適化・大規模architecture変更は未実施）
+
+## Scope
+
+生成QA media `stage8-ja.mp4`（103.240998秒、1280x720、H.264/AAC、22.05kHz mono）を、Dedicated Spectra Auto Caption Workerへ1回だけ入力した。個人動画、既存production run、credentialは使用していない。workerの入力は全区間 `[0, 103240998)` microseconds である。
+
+## Measured wall time
+
+| Stage | Wall time | Runtime evidence |
+|---|---:|---|
+| source audio extraction | 169.9 ms | workerのbounded FFmpeg argv。`-ss`/`-t`、mono、16kHz PCM WAV。全source decode後の切り出しではない |
+| faster-whisper model load + inference | 31,508.4 ms | `large-v3`、`device="cuda"`、`compute_type="float16"`。現実装の計測境界ではloadとinferenceを分離していない |
+| caption segmentation total | 42,402.2 ms | 既存`caption.py`のLLM segmentation、method=`llm`、fallbackなし |
+| Ollama | 27,643.5 ms + 14,504.5 ms = 42,148.0 ms | 2回の実HTTP call。`qwen2.5:14b`、実行中`ollama ps`は`100% GPU` |
+| worker total | 74,114.5 ms | result: 311 raw words、34 captions、fallback=false |
+
+既存worker経路にsilence analysis / jumpcutは含まれない。Whisperの`vad_filter=True`は文字起こし内部のVADであり、無音カットstageの実行とは扱わない。
+
+## GPU / runtime evidence
+
+- GPU: NVIDIA GeForce RTX 3060、driver 610.47、NVIDIA-SMI CUDA UMD Version 13.3。
+- CTranslate2: 4.8.1、`cuda_device_count=1`。CUDA supported compute typesに`float16`を含む。
+- faster-whisper: 1.2.1。実workerは`WhisperModel(..., device="cuda", compute_type="float16")`で成功した。
+- Whisper区間のruntime sample: GPU utilizationは概ね93–100%、GPU memoryは約6.6–6.9 GiB。GPU fallbackを示す挙動は観測しなかった。
+- Ollama: 0.32.11。caption segmentation中に`qwen2.5:14b`が`100% GPU`、size 9.5 GBとして確認された。
+- CUDA libraries: venvにCTranslate2の`cudnn64_9.dll`、NVIDIA cuDNN 9 DLL群、cuBLAS 12 DLL群が存在し、CUDA worker実行に成功した。cuDNN/cuBLASの個別kernel選択までは今回の監査では分離計測していない。
+
+WDDM環境の`nvidia-smi` process memory attributionは権限制約で限定的だったため、process名による個別GPU memory帰属ではなく、workerのCUDA設定、CTranslate2 device count、実推論成功、実行中のGPU utilization/memoryを組み合わせて判定した。
+
+## FFmpeg / preview / final render
+
+- FFmpeg: `N-111510-gbe7ac511a6 (2023-07-19)`。
+- 利用可能なencoder: `h264_nvenc`、`hevc_nvenc`、`h264_amf`、`hevc_amf`、`h264_qsv`、`hevc_qsv`。利用可能なhwaccel: `cuda`、`dxva2`、`qsv`、`d3d11va`、`opencl`、`vulkan`。
+- Accurate Preview smoke: command wall time 13,979 ms（production buildを含む）。Accurate subtitle overlay cold render 118.289 ms、cache hit 0.119 ms、cue switch 172.568 ms。これは既存のgenerated smoke fixtureであり、103秒QA media全体をPreview decodeした時間ではない。
+- Final render: QA mediaと34字幕を含む一時`edit_project.v1`を公開headless CLIでrender。wall time 34,648 ms、選択encoder `libx264`、出力はH.264/AAC、1920x1080、30fps、103.241000秒、exit 0、ffprobe PASS。
+
+## CPU load classification
+
+| Class | 判定 | 根拠 |
+|---|---|---|
+| A GPU fallback | 観測なし | Whisper/OllamaともGPU runtime evidenceあり |
+| B CPU preprocessing | あり（限定的） | source audio extractionはFFmpegのsoftware audio decode/resample経路 |
+| C software FFmpeg filter/encode | 確認 | final renderで`libx264`が選択され、字幕ASS/filterを含むrenderをCPU encoderで実行 |
+| D Ollama CPU offload | 観測なし | `ollama ps`が`100% GPU` |
+| E model load | あり得る | 31.508秒はmodel load＋inferenceの合算で、現状は分離不能 |
+| F other | 未分類 | 今回の測定値だけから追加原因を断定しない |
+
+## Conclusion / deferred work
+
+このcheckpointは最適化の決定ではない。現時点で最も明確なCPU要因は、video final renderの`libx264`選択とsoftware filter pathである。一方、Auto CaptionのWhisperとOllamaは実行時にGPUを使用している。次の最適化判断では、model load/inferenceの分離計測、FFmpeg filter/encoder別CPU計測、NVENC実probeの成功条件、長尺Previewのsource decode範囲を追加で測る。
+
+Stage 1ではarchitecture変更、backend設定変更、production pipeline変更を行わない。
