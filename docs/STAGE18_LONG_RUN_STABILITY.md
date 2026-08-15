@@ -28,7 +28,7 @@
 - `PipelineCancelled`がworker boundaryから漏れる実bugを検出し、`WorkerCancelled`へ正規化した。range extractionとWhisper transcribeの双方でtemporary directory cleanupを維持する。
 - real cancelは`WorkerCancelled`として終了し、partial resultを返さず、直後のrecovery jobがwarm CUDAで成功した。
 - 成功したreal worker runsでは今回生成した`source-range.wav`等はcleanupされた。
-- TEMPには前日以前の既存`spectra-caption-worker-*`残骸3件と、途中終了した計測harness由来の1件が存在した。これはworker成功runの残存ではない。既存残骸はユーザーデータ保全のため削除していない。
+- TEMPには前日以前の既存`spectra-caption-worker-*`残骸3件と、途中終了した計測harness由来の3件が存在した。これはworker成功runの残存ではない。既存・harness残骸はユーザーデータ保全のため削除していない。
 
 ## Worker lifecycle
 

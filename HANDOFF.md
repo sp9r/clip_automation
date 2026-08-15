@@ -4,7 +4,7 @@
 
 - 同一GPU direct worker processで5秒区間を3件連続実行。Whisperは1件目cold 9,728.3ms、2/3件目warm 1,791.7ms / 1,695.4ms。real cancelは`WorkerCancelled`へ正規化し、recovery 1,811.1msもwarm CUDAで成功。
 - GPU memory最大5,884 / 12,288MiB、direct process RSS最大783.7MiB。process終了後GPU memory約1,883MiB（開始約1,870MiB）。連続jobごとの単調増加やVRAM leakは観測なし。NVENC available、CUDA decode probe PASS。
-- `PipelineCancelled`がworker boundaryへ漏れていたため、range extraction/Whisper transcribeで`WorkerCancelled`へ変換する最小修正と回帰testを追加。成功runのtempはcleanup。前日以前の既存temp残骸と中断harness由来tempは保全・記録。
+- `PipelineCancelled`がworker boundaryへ漏れていたため、range extraction/Whisper transcribeで`WorkerCancelled`へ変換する最小修正と回帰testを追加。成功runのtempはcleanup。前日以前の既存temp残骸3件と中断harness由来temp 3件は保全・記録。
 - server lifecycle existing tests（warm/idle/fingerprint/cancel/timeout/crash recovery）PASS。追加server subprocess smokeはWindows launcherのstdin/stdout二重process化を検出したため成功証拠から除外。Ollama daemonは利用可能だが今回active modelは保持せず、loaded-model同時VRAM stressは未実施。
 - 詳細は`docs/STAGE18_LONG_RUN_STABILITY.md`。Stage 19、planning、highlight、publishing、mass Human Reviewへ進まない。
 
