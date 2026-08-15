@@ -1141,6 +1141,14 @@ tailscale serve status
 
 `spectra_caption_worker.py`は、`spectra.auto-caption.request.v1`を受けてselected source rangeだけをFFmpegで抽出し、faster-whisper `word_timestamps=True`と既存`caption.py` segmentationを実行して`spectra.auto-caption.result.v1`を返します。stdoutはprogress JSONL、resultはpath-freeで、cancel/failure時はpartial successを返しません。
 
+# 2026-08-15 Stage 2 GPU-First Faster-Whisper
+
+`transcribe.py`へ`AccelerationMode`（`auto` / `gpu` / `cpu`）と実model-load health checkを追加しました。`auto`はCUDAが利用可能なら必ず`cuda`/`float16`を先に試し、CUDA unavailableまたはCUDA model load failure時だけ理由付きでCPU `int8`へfallbackします。`gpu`はCUDA health/model load failureを明示errorにし、CPU fallbackしません。`cpu`は明示CPUです。
+
+worker CLIは`--acceleration-mode`を受け取り、result/progressへpath-freeな`WHISPER_DEVICE`、`WHISPER_COMPUTE_TYPE`、`WHISPER_MODEL`、`WHISPER_CUDA_AVAILABILITY`、`WHISPER_FALLBACK` diagnosticsを出します。GPU failure時もerror codeとruntime diagnosticsを残します。
+
+mock testsでGPU available/unavailable、auto fallback、explicit GPU failure、CPU explicit、diagnosticsを固定し、生成QA mediaの実GPU smokeで`device=cuda`、`computeType=float16`、`cudaAvailable=true`、`fallbackReason=none`を確認しました。
+
 ## Limitations
 
 - このrepo単体で動画importから編集・renderまで完結するself-contained portable auto-caption applicationではありません。video_editorがlocal process boundaryのconsumerです。

@@ -32,6 +32,16 @@ result、progress、baselineにabsolute media path、project path、credential�
 
 workerはFFmpeg argvで要求範囲だけをtemporary audioへ抽出し、faster-whisper `word_timestamps=True`を実行します。字幕区切りは既存`caption.py`を再利用し、LLM unavailable時はrule fallbackとdiagnosticsを記録します。jumpcut、planning、highlight、render、publishは非対象です。
 
+## Whisper acceleration policy
+
+worker CLIは`--acceleration-mode auto|gpu|cpu`を受け取ります。省略時は`auto`です。
+
+- `auto`: CTranslate2のCUDA device availabilityを確認し、利用可能なら`device=cuda`、`compute_type=float16`でmodelをloadします。CUDAが利用できない、またはCUDA model loadに失敗した場合だけ、理由を記録してCPU `int8`へfallbackします。
+- `gpu`: CUDA health checkまたはCUDA model loadが失敗した場合はerrorです。CPU fallbackを成功扱いにしません。
+- `cpu`: CUDA availabilityに関係なく、明示的に`device=cpu`、`compute_type=int8`でloadします。
+
+model construction自体をhealth checkとします。faster-whisper modelを実際にloadできた場合だけ、そのdeviceを成功とします。result/progressのdiagnosticsには、path-freeな`device`、`computeType`、`model`、`cudaAvailable`、`fallbackReason`を、`WHISPER_*` diagnostic entriesとして記録します。GPU指定失敗時もprogressへerror codeとruntime diagnosticsを残します。
+
 ## Truth and limitations
 
 raw Whisper wordsは不変source truthです。character-level fine acoustic alignmentは実装していません。video_editorのSubtitleEditUnitは編集用derived metadataであり、推定時刻を音響truthとは扱いません。

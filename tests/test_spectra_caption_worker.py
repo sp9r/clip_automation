@@ -14,6 +14,7 @@ from spectra_caption_worker import (
     build_range_extract_command,
     run_worker,
 )
+from transcribe import WhisperAccelerationError
 
 
 def request(media_path: str, *, mode: str = "auto") -> dict:
@@ -198,6 +199,71 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         with patch("spectra_caption_worker.generate_subtitles", side_effect=fake_captions):
             run_worker({**request(str(self.media)), "language": "auto"}, range_extractor=FakeExtractor(), transcriber=transcriber)
         self.assertIsNone(captured["language"])
+
+    def test_acceleration_mode_and_runtime_diagnostics_reach_result_and_progress(self):
+        captured = {}
+        progress = io.StringIO()
+
+        def transcriber(_path: str, **kwargs):
+            captured["acceleration_mode"] = kwargs["acceleration_mode"]
+            kwargs["diagnostics_callback"]({
+                "device": "cuda",
+                "computeType": "float16",
+                "model": "large-v3",
+                "cudaAvailable": True,
+                "fallbackReason": "none",
+            })
+            return fake_transcriber(_path, **kwargs)
+
+        with patch("spectra_caption_worker.generate_subtitles", side_effect=fake_captions):
+            result = run_worker(
+                request(str(self.media)),
+                progress_stream=progress,
+                range_extractor=FakeExtractor(),
+                transcriber=transcriber,
+                acceleration_mode="gpu",
+            )
+        self.assertEqual(captured["acceleration_mode"], "gpu")
+        messages = {item["code"]: item["message"] for item in result["diagnostics"]}
+        self.assertEqual(messages["WHISPER_DEVICE"], "device=cuda")
+        self.assertEqual(messages["WHISPER_COMPUTE_TYPE"], "computeType=float16")
+        self.assertEqual(messages["WHISPER_CUDA_AVAILABILITY"], "cudaAvailable=true")
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        runtime_events = [event for event in events if event.get("diagnostics")]
+        self.assertTrue(runtime_events)
+        self.assertEqual(runtime_events[0]["diagnostics"][0]["message"], "device=cuda")
+        self.assertNotIn(str(self.media), json.dumps(result, ensure_ascii=False))
+
+    def test_gpu_failure_is_not_silent_and_keeps_path_free_diagnostics(self):
+        progress = io.StringIO()
+
+        def failing_transcriber(_path: str, **_kwargs):
+            raise WhisperAccelerationError(
+                "GPU unavailable",
+                code="GPU_UNAVAILABLE",
+                diagnostics={
+                    "device": "unavailable",
+                    "computeType": "float16",
+                    "model": "large-v3",
+                    "cudaAvailable": False,
+                    "fallbackReason": "cuda_unavailable",
+                },
+            )
+
+        with self.assertRaises(WorkerFailure) as context:
+            run_worker(
+                request(str(self.media)),
+                progress_stream=progress,
+                range_extractor=FakeExtractor(),
+                transcriber=failing_transcriber,
+                acceleration_mode="gpu",
+            )
+        self.assertEqual(context.exception.code, "GPU_UNAVAILABLE")
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        failure = [event for event in events if event.get("state") == "failed"][-1]
+        self.assertEqual(failure["errorCode"], "GPU_UNAVAILABLE")
+        self.assertEqual(failure["diagnostics"][0]["message"], "device=unavailable")
+        self.assertNotIn(str(self.media), json.dumps(events, ensure_ascii=False))
 
     def test_cli_failure_progress_keeps_request_job_id(self):
         missing = request(str(self.root / "missing.mp4"))

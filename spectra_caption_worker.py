@@ -29,7 +29,7 @@ from auto_caption_contract import (
     parse_result,
 )
 from caption import generate_subtitles
-from transcribe import transcribe_video
+from transcribe import AccelerationMode, WhisperAccelerationError, transcribe_video
 
 
 PROGRESS_VERSION = "spectra.auto-caption.progress.v1"
@@ -44,6 +44,10 @@ class WorkerCancelled(RuntimeError):
 
 class WorkerFailure(RuntimeError):
     """Raised for a worker failure that must not publish a result."""
+
+    def __init__(self, message: str, *, code: str = "WORKER_FAILED"):
+        super().__init__(message)
+        self.code = code
 
 
 def _seconds_decimal(microseconds: int) -> str:
@@ -137,7 +141,15 @@ class ProgressEmitter:
         self.stream = stream
         self.close_stream = close_stream
 
-    def emit(self, state: str, ratio: float, message: str, *, error_code: str | None = None) -> None:
+    def emit(
+        self,
+        state: str,
+        ratio: float,
+        message: str,
+        *,
+        error_code: str | None = None,
+        diagnostics: list[dict] | None = None,
+    ) -> None:
         if self.stream is None:
             return
         payload = {
@@ -149,6 +161,8 @@ class ProgressEmitter:
         }
         if error_code:
             payload["errorCode"] = error_code
+        if diagnostics is not None:
+            payload["diagnostics"] = diagnostics
         self.stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         self.stream.flush()
 
@@ -162,6 +176,26 @@ def _microseconds(seconds: object) -> int:
     if not math.isfinite(value) or value < 0:
         raise WorkerFailure("Whisper timingが不正です。")
     return int(round(value * 1_000_000))
+
+
+def _path_free_value(value: object, *, fallback: str) -> str:
+    text = str(value)
+    if not text or "/" in text or "\\" in text or ":" in text:
+        return fallback
+    return text[:256]
+
+
+def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
+    if not runtime:
+        return []
+    values = {
+        "WHISPER_DEVICE": f"device={_path_free_value(runtime.get('device'), fallback='unknown')}",
+        "WHISPER_COMPUTE_TYPE": f"computeType={_path_free_value(runtime.get('computeType'), fallback='unknown')}",
+        "WHISPER_MODEL": f"model={_path_free_value(runtime.get('model'), fallback='unknown')}",
+        "WHISPER_CUDA_AVAILABILITY": f"cudaAvailable={'true' if runtime.get('cudaAvailable') is True else 'false'}",
+        "WHISPER_FALLBACK": f"fallbackReason={_path_free_value(runtime.get('fallbackReason'), fallback='unknown')}",
+    }
+    return [{"level": "info", "code": code, "message": message} for code, message in values.items()]
 
 
 def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
@@ -214,6 +248,7 @@ def _build_result(
     caption_result: dict,
     *,
     whisper_model: str,
+    whisper_runtime: dict | None = None,
 ) -> dict:
     source_start_us = request["sourceStartUs"]
     source_end_us = request["sourceEndUs"]
@@ -225,7 +260,7 @@ def _build_result(
         "level": "info",
         "code": "NO_FINE_ACOUSTIC_ALIGNMENT",
         "message": "Whisper word timing is preserved; character-level acoustic alignment is not available.",
-    }, *diagnostics]
+    }, *diagnostics, *_runtime_diagnostic_entries(whisper_runtime)]
     captions = []
     for index, caption in enumerate(caption_result.get("captions") or []):
         start_word_id = caption.get("start_word_id")
@@ -254,7 +289,7 @@ def _build_result(
         "sourceEndUs": source_end_us,
         "language": request["language"],
         "provider": "faster-whisper+caption.py",
-        "model": whisper_model,
+        "model": _path_free_value(whisper_model, fallback="custom-model"),
         "rawWords": raw_words,
         "captions": captions,
         "diagnostics": diagnostics,
@@ -287,6 +322,7 @@ def run_worker(
     whisper_model: str = DEFAULT_WHISPER_MODEL,
     caption_model: str = DEFAULT_CAPTION_MODEL,
     caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
+    acceleration_mode: AccelerationMode = "auto",
 ) -> dict:
     request = parse_request(request_input)
     cancel_event = cancel_event or threading.Event()
@@ -315,17 +351,41 @@ def run_worker(
         def report_transcription(ratio: float, _message: str) -> None:
             progress.emit("transcribing", 0.15 + max(0.0, min(1.0, ratio)) * 0.55, "Whisperで単語時刻を取得中")
 
-        with contextlib.redirect_stdout(sys.stderr):
-            transcript = transcriber(
-                str(audio_path),
-                model_size=whisper_model,
-                output_json=str(transcript_path),
-                # The UI contract uses "auto" as a portable sentinel.  The
-                # faster-whisper API uses None for language detection.
-                language=None if request["language"] == "auto" else request["language"],
-                progress_callback=report_transcription,
-                cancel_event=cancel_event,
+        whisper_runtime: dict | None = None
+
+        def report_runtime(runtime: dict) -> None:
+            nonlocal whisper_runtime
+            whisper_runtime = dict(runtime)
+            progress.emit(
+                "transcribing",
+                0.15,
+                "Whisperで単語時刻を取得中",
+                diagnostics=_runtime_diagnostic_entries(whisper_runtime),
             )
+
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                transcript = transcriber(
+                    str(audio_path),
+                    model_size=whisper_model,
+                    output_json=str(transcript_path),
+                    # The UI contract uses "auto" as a portable sentinel.  The
+                    # faster-whisper API uses None for language detection.
+                    language=None if request["language"] == "auto" else request["language"],
+                    progress_callback=report_transcription,
+                    cancel_event=cancel_event,
+                    acceleration_mode=acceleration_mode,
+                    diagnostics_callback=report_runtime,
+                )
+        except WhisperAccelerationError as exc:
+            progress.emit(
+                "failed",
+                0.15,
+                "Whisper acceleration policy failed.",
+                error_code=exc.code,
+                diagnostics=_runtime_diagnostic_entries(exc.diagnostics),
+            )
+            raise WorkerFailure(str(exc), code=exc.code) from exc
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
         transcript_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -343,7 +403,13 @@ def run_worker(
             )
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
-        result = _build_result(request, transcript, caption_result, whisper_model=whisper_model)
+        result = _build_result(
+            request,
+            transcript,
+            caption_result,
+            whisper_model=whisper_model,
+            whisper_runtime=whisper_runtime,
+        )
         if output_path is not None:
             _write_json_atomically(Path(output_path), result)
         progress.emit("completed", 1.0, "自動字幕を完了しました。")
@@ -365,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
     parser.add_argument("--caption-model", default=DEFAULT_CAPTION_MODEL)
     parser.add_argument("--caption-timeout", type=int, default=DEFAULT_CAPTION_TIMEOUT_SECONDS)
+    parser.add_argument("--acceleration-mode", choices=("auto", "gpu", "cpu"), default="auto")
     args = parser.parse_args(argv)
     cancel_event = threading.Event()
 
@@ -394,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
             whisper_model=args.whisper_model,
             caption_model=args.caption_model,
             caption_timeout=args.caption_timeout,
+            acceleration_mode=args.acceleration_mode,
         )
         return 0
     except WorkerCancelled as exc:
@@ -403,7 +471,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except (WorkerFailure, AutoCaptionContractError, ValueError) as exc:
         if progress_file is not None:
-            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code="WORKER_FAILED")
+            error_code = exc.code if isinstance(exc, WorkerFailure) else "WORKER_FAILED"
+            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code=error_code)
         print(str(exc), file=sys.stderr)
         return 1
     finally:
