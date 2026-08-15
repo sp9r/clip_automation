@@ -1205,3 +1205,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - 全288 tests、compileall PASS。未追跡の既存ユーザー変更は未stage・未削除。次のStageへ進める前の今回のhardeningはここで完了。
 
 ---
+
+## 2026-08-16 Stage 8 Parallel Auto Processing
+
+- `spectra_auto_processing_worker.py`を追加。選択source rangeを一度だけ抽出し、WhisperとFFmpeg signal silence analysisを並列実行。raw word保護はWhisper完了後にderived passとして適用し、caption v1 resultとsilence artifactを分離。
+- video_editor discoveryはparallel orchestratorがあれば使用、なければ従来caption workerへfallback。progressへ`silence_analyzing`を追加し、共通cancel、partial非公開、path-free silence validation、Timeline atomic applyを維持。
+- 生成QA media先頭10秒の実測: serial 9,430.9ms、parallel 8,081.4ms、14.3%短縮。clip_automation unittest 290件、compileall、video_editor check 246件、build PASS。詳細: `docs/STAGE8_PARALLEL_AUTO_PROCESSING.md` / video_editor `docs/PHASE_8_PARALLEL_AUTO_PROCESSING.md`。
