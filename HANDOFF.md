@@ -1269,3 +1269,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - A/Bを実Whisper `large-v3 / cuda / float16`でfull-range計測。A 651 words、B 733 wordsで、先頭・中盤・後半のcoverageを確認。Aのsignal候補とraw wordsのoverlapは0件。Bは実際に9.48–10.92秒の発話間隔があるが、noise floorが高く既定値では無音判定しない。
 - Bを診断目的に`-20 dB`へ上げた場合もword protection後のremoved rangeとraw word overlapは0件だったが、候補数が増えspeech境界へ近づくため既定値へ採用しない。false-positiveを避け、Bのpause量はHUMAN_JUDGMENT_NEEDEDとしてsafe側に残した。
 - FFmpeg `volumedetect`、`showwavespic`、Whisper raw word timing、signal-only/protected planを照合。詳細は[`docs/NIGHT14_REAL_SPEECH_SILENCE_CUT_QA.md`](docs/NIGHT14_REAL_SPEECH_SILENCE_CUT_QA.md)。
+## 2026-08-16 NIGHT 15 Real AV + Caption Mapping Acceptance
+
+- NIGHT 05 corpus Aの30秒bounded rangeで、実Whisper `large-v3 / cuda / float16`、94 raw words、10 captions、2 silence ranges、removed 1.365660秒を取得。full 188.6秒rangeも666 raw words、82 captions、3 silence ranges、removed 3.839660秒で完走した。
+- full rangeで同時刻point wordsからpositive durationでないcaptionが生成されるworker bugを再現。raw word timingを変更せず、隣接する実時間をdisplay captionへ分配し、`POINT_WORD_DISPLAY_TIMING` diagnosticを追加。分配不能時はfail-closed。
+- video_editorの一時acceptance harnessでlinked A/V、source/timeline/duration、shared silence mapper、raw word protection、SubtitleWord/EditUnit、Undo/Redo、Save/reopen、実video+audio final renderを確認。後半drift、frame gap、duplicate audioは確認されなかった。
+- 詳細: [`docs/NIGHT15_REAL_AV_CAPTION_MAPPING_QA.md`](docs/NIGHT15_REAL_AV_CAPTION_MAPPING_QA.md)。
