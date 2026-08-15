@@ -106,3 +106,25 @@ CAPTION_AI_VRAM_BYTES=vramBytes=9470098799
 ```
 
 If the official endpoint is unavailable, the diagnostic becomes `unavailable`; caption generation is not failed solely because telemetry failed. Existing LLM failure → rule fallback semantics remain unchanged. The audit does not claim that wall time is all GPU compute time; it includes the existing LLM request and response/validation overhead.
+
+## 2026-08-16 Stage 5: FFmpeg GPU acceleration verification
+
+Stage 1で`libx264`が選択されたfinal renderは、公開headless CLIから呼ばれる別repoの`video_editor` renderer経路だった。今回の変更対象はこのrepoのlegacy `clip.py` render経路であり、video_editorの実装は変更していない。
+
+`clip.py`の`encoder="auto"`は、1フレームの実FFmpeg `h264_nvenc` probeを行ってから選択する。progressとrender resultへ、`encoder_class`、`encoder_fallback`、`encoder_fallback_reason`、`decode_mode`、`decode_fallback`、`decode_fallback_reason`、software filter policyをpath-free diagnosticsとして返す。明示`h264_nvenc`のprobe失敗は`libx264`へ黙ってfallbackせず、autoだけが理由付きCPU fallbackを許可する。
+
+実機RTX 3060 / 12GB、FFmpeg `N-111510-gbe7ac511a6`、Stage 8生成QA mediaで以下を確認した。
+
+| Check | Result |
+|---|---|
+| actual NVENC probe | PASS、`h264_nvenc`を実encode |
+| auto encoder selection | `h264_nvenc`, `encoder_class=gpu`, fallbackなし |
+| actual NVDEC probe | PASS、`-hwaccel cuda`でsource frame decode |
+| 5秒 render | PASS、`h264_nvenc`、640x360、H.264/AAC、約4.0秒 |
+| ASS subtitle render | PASS、NVENC + CUDA decode + software `subtitles` filter |
+| 30秒 render | PASS、`h264_nvenc`、CUDA decode、約5.1秒 |
+| output validation | ffprobeでH.264 video / AAC audioを確認 |
+
+`hardware_decode="auto"`はCUDA/NVDECの1フレームprobe成功時だけ入力へ`-hwaccel cuda`を指定する。`-hwaccel_output_format cuda`は使わず、select/scale/pad/fps/overlay/subtitles/libassのfilter graphはsoftware側に残した。これによりsoftware-only filterを無理にCUDA化せず、Accurate Preview / Final parityを維持する。実render中はdecoder utilization最大79%、GPU memory約1.8--2.0GiBを観測したが、encoder utilization counterはsample上0だったため単独の成功判定には使わず、実NVENC probe、FFmpeg成功、出力codec、render resultをacceptance evidenceとした。
+
+Stage 5ではCPU使用率0%を目標にせず、heavy video decode/encodeをGPUへ逃がせることとfilterの正しさを両立させた。video_editor v2 production renderer、UI redesign、Stage 6以降のpipeline変更は対象外である。

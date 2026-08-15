@@ -1178,4 +1178,13 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - workerへ公式`/api/ps`に基づく`CAPTION_AI_RUNTIME`（gpu/cpu/mixed/unavailable）、model、model bytes、VRAM bytes diagnosticsを追加。CLI/serverのformal経路で収集し、診断失敗はrule fallbackを妨げない。
 - 新規runtime classification tests 4件と既存worker/lifecycle回帰をPASS。Stage 4ではvideo_editor UI、silence cut、planning、highlight、publish、大量Human Reviewへ進まない。
 
+## 2026-08-16 Stage 5 FFmpeg Acceleration Verification
+
+- legacy `clip.py`の`encoder="auto"`へ実FFmpeg `h264_nvenc` probeを追加し、実行時にGPU encoderを選択できることを確認した。explicit `h264_nvenc`のprobe失敗は、`libx264`へ黙ってfallbackせず理由付きerrorにする。autoのみ理由付きCPU fallbackを許可する。
+- `create_clip()`のprogress/resultへ`encoder_class`、`encoder_fallback`、`encoder_fallback_reason`を追加し、Gradioの既存progressにも`GPU encoder selected` / `CPU fallback`を表示する。decodeについてもmodeとfallback理由を返す。
+- 実機RTX 3060でStage 8生成QA mediaをNVENCで5秒・30秒renderし、出力H.264/AACとffprobeを確認した。ASS字幕を含むrenderも成功した。
+- CUDA/NVDECの1フレームprobeを追加し、成功時だけ入力へ`-hwaccel cuda`を指定する。`-hwaccel_output_format cuda`は使わず、select/scale/pad/fps/overlay/subtitles/libassのfilter graphはsoftware側に残してPreview/Final parityを守る。
+- probe失敗時の診断は`ffmpeg_unavailable`、`cuda_runtime_unavailable`、`nvenc_driver_unsupported`、`cuda_decode_unavailable`などpath-free reasonへ分類する。新規回帰テストを追加し、project `.venv`の全277 tests、compileall、editor_frontend buildがPASSした。
+- Stage 1で記録された`libx264`はvideo_editorの別repo production renderer経路であり、今回のclip_automation側変更ではvideo_editorを変更していない。video_editor v2 rendererのNVENC切替は別Stageの対象とする。
+
 ---
