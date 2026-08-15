@@ -25,6 +25,41 @@ def _request(media: Path) -> dict:
 
 
 class ParallelAutoProcessingTests(unittest.TestCase):
+    def test_silence_off_skips_signal_analysis_and_publishes_caption_only(self):
+        with tempfile.TemporaryDirectory(prefix="spectra-caption-only-") as directory:
+            root = Path(directory)
+            media = root / "source.mp4"
+            media.write_bytes(b"fixture")
+            output = root / "result.json"
+            silence_output = root / "silence_analysis.json"
+            prepared = root / "range.wav"
+
+            def fake_extract(_media, _start_us, _end_us, _temp_dir, _cancel_event, _progress):
+                prepared.write_bytes(b"wav")
+                return prepared
+
+            caption_result = {
+                "version": "spectra.auto-caption.result.v1", "jobId": "parallel-job-1",
+                "sourceStartUs": 10_000_000, "sourceEndUs": 11_000_000, "language": "ja",
+                "provider": "faster-whisper+caption.py", "model": "test", "rawWords": [],
+                "captions": [], "diagnostics": [], "fallback": {"used": False},
+            }
+
+            def fake_run_worker(request, **kwargs):
+                self.assertEqual(kwargs["acceleration_mode"], "gpu")
+                return caption_result
+
+            with patch("spectra_auto_processing_worker.extract_source_range", side_effect=fake_extract), \
+                 patch("spectra_auto_processing_worker.analyze_silences", side_effect=AssertionError("must not analyze silence")), \
+                 patch("spectra_auto_processing_worker.run_worker", side_effect=fake_run_worker):
+                result = run_auto_processing(
+                    {**_request(media), "silenceCut": "off", "accelerationMode": "gpu"},
+                    output_path=output, silence_output_path=silence_output,
+                )
+            self.assertEqual(result["jobId"], "parallel-job-1")
+            self.assertTrue(output.is_file())
+            self.assertFalse(silence_output.exists())
+
     def test_shared_range_preparation_and_parallel_jobs(self):
         with tempfile.TemporaryDirectory(prefix="spectra-parallel-test-") as directory:
             root = Path(directory)

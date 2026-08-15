@@ -62,7 +62,7 @@ def run_auto_processing(
     request_input: dict,
     *,
     output_path: str | Path,
-    silence_output_path: str | Path,
+    silence_output_path: str | Path | None = None,
     progress_stream: TextIO | None = None,
     cancel_event: threading.Event | None = None,
     acceleration_mode: str = "auto",
@@ -92,6 +92,34 @@ def run_auto_processing(
             cancel_event,
             progress.emit,
         )
+        effective_acceleration_mode = request.get("accelerationMode", acceleration_mode)
+        if request.get("silenceCut", "natural") == "off":
+            caption_result = run_worker(
+                request,
+                output_path=None,
+                progress_stream=None,
+                cancel_event=cancel_event,
+                prepared_audio_path=audio_path,
+                progress_callback=lambda payload: progress.emit(
+                    str(payload.get("state", "transcribing")),
+                    float(payload.get("ratio", 0.15)),
+                    str(payload.get("message", "Whisper文字起こし中")),
+                    diagnostics=payload.get("diagnostics"),
+                ),
+                emit_completed=False,
+                whisper_model=whisper_model,
+                caption_model=caption_model,
+                caption_timeout=caption_timeout,
+                acceleration_mode=effective_acceleration_mode,
+            )
+            if cancel_event.is_set():
+                raise WorkerCancelled("処理をキャンセルしました。")
+            _write_json_atomically(Path(output_path), caption_result)
+            progress.emit("segmenting", 0.92, "字幕区切りを生成しました")
+            progress.emit("completed", 1.0, "自動字幕を完了しました（無音カットなし）")
+            return caption_result
+        if silence_output_path is None:
+            raise WorkerFailure("無音解析の出力先が指定されていません。")
         progress.emit("transcribing", 0.15, "Whisper文字起こしを開始")
         progress.emit("silence_analyzing", 0.15, "音声信号から無音区間を解析中")
         emit_lock = threading.Lock()
@@ -108,7 +136,7 @@ def run_auto_processing(
         def analyze_signal() -> dict:
             result = analyze_silences(
                 audio_path,
-                profile="natural",
+                profile=request.get("silenceCut", "natural"),
                 cancel_event=cancel_event,
             )
             with emit_lock:
@@ -129,7 +157,7 @@ def run_auto_processing(
                     whisper_model=whisper_model,
                     caption_model=caption_model,
                     caption_timeout=caption_timeout,
-                    acceleration_mode=acceleration_mode,
+                    acceleration_mode=effective_acceleration_mode,
                 )
                 if cancel_event.is_set():
                     raise WorkerCancelled("処理をキャンセルしました。")
@@ -157,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Spectra parallel auto-processing worker")
     parser.add_argument("--request", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--silence-output", required=True)
+    parser.add_argument("--silence-output")
     parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
     parser.add_argument("--caption-model", default=DEFAULT_CAPTION_MODEL)
     parser.add_argument("--caption-timeout", type=int, default=DEFAULT_CAPTION_TIMEOUT_SECONDS)

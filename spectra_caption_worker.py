@@ -371,6 +371,7 @@ def run_worker(
     emit_completed: bool = True,
 ) -> dict:
     request = parse_request(request_input)
+    effective_acceleration_mode = request.get("accelerationMode", acceleration_mode)
     cancel_event = cancel_event or threading.Event()
     progress = ProgressEmitter(request["jobId"], progress_stream, callback=progress_callback)
     media_path = Path(request["mediaPath"]).expanduser().resolve()
@@ -430,7 +431,7 @@ def run_worker(
                     language=None if request["language"] == "auto" else request["language"],
                     progress_callback=report_transcription,
                     cancel_event=cancel_event,
-                    acceleration_mode=acceleration_mode,
+                    acceleration_mode=effective_acceleration_mode,
                     diagnostics_callback=report_runtime,
                     model_cache=model_cache,
                 )

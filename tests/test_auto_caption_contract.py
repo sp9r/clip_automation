@@ -26,6 +26,9 @@ def request():
         "maxChars": 32,
         "maxLines": 2,
         "segmentationMode": "rule",
+        "silenceCut": "strong",
+        "accelerationMode": "gpu",
+        "subtitleTemplate": "high-contrast",
     }
 
 
@@ -55,10 +58,17 @@ def result():
 class AutoCaptionContractTests(unittest.TestCase):
     def test_request_is_range_scoped_and_uses_integer_microseconds(self):
         self.assertEqual(parse_request(request())["sourceEndUs"], 15_000_000)
+        self.assertEqual(parse_request(request())["silenceCut"], "strong")
+        self.assertEqual(parse_request(request())["accelerationMode"], "gpu")
         invalid = copy.deepcopy(request())
         invalid["sourceStartUs"] = 1.5
         with self.assertRaises(AutoCaptionContractError):
             parse_request(invalid)
+        for field, value in (("silenceCut", "aggressive"), ("accelerationMode", "fallback"), ("subtitleTemplate", "unknown")):
+            invalid = copy.deepcopy(request())
+            invalid[field] = value
+            with self.assertRaises(AutoCaptionContractError):
+                parse_request(invalid)
 
     def test_result_rejects_secrets_and_unknown_word_ownership(self):
         parsed = parse_result(result())
@@ -88,7 +98,7 @@ class AutoCaptionContractTests(unittest.TestCase):
             result=result(), job_id="caption-job-1", created_at="2026-08-15T00:00:00.000Z",
             project_fingerprint="sha256:project", media_fingerprint="sha256:media",
             source_clip={"clipId": "clip-1", "assetId": "asset-1", "startUs": 2_000_000, "sourceInUs": 10_000_000, "durationUs": 5_000_000},
-            settings={"language": "ja", "maxChars": 32, "maxLines": 2, "segmentationMode": "rule"},
+            settings={"language": "ja", "maxChars": 32, "maxLines": 2, "segmentationMode": "rule", "silenceCut": "strong", "accelerationMode": "gpu", "subtitleTemplate": "high-contrast"},
         )
         self.assertEqual(baseline["version"], BASELINE_VERSION)
         self.assertEqual(baseline["timelineMapping"]["formula"], MAPPING_FORMULA)
