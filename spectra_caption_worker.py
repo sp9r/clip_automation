@@ -29,7 +29,7 @@ from auto_caption_contract import (
     parse_result,
 )
 from caption import generate_subtitles
-from transcribe import AccelerationMode, WhisperAccelerationError, transcribe_video
+from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelCache, transcribe_video
 
 
 PROGRESS_VERSION = "spectra.auto-caption.progress.v1"
@@ -194,6 +194,7 @@ def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
         "WHISPER_MODEL": f"model={_path_free_value(runtime.get('model'), fallback='unknown')}",
         "WHISPER_CUDA_AVAILABILITY": f"cudaAvailable={'true' if runtime.get('cudaAvailable') is True else 'false'}",
         "WHISPER_FALLBACK": f"fallbackReason={_path_free_value(runtime.get('fallbackReason'), fallback='unknown')}",
+        "WHISPER_CACHE": f"cache={'warm' if runtime.get('cacheHit') is True else 'cold'}",
     }
     return [{"level": "info", "code": code, "message": message} for code, message in values.items()]
 
@@ -323,6 +324,7 @@ def run_worker(
     caption_model: str = DEFAULT_CAPTION_MODEL,
     caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
     acceleration_mode: AccelerationMode = "auto",
+    model_cache: WhisperModelCache | None = None,
 ) -> dict:
     request = parse_request(request_input)
     cancel_event = cancel_event or threading.Event()
@@ -376,6 +378,7 @@ def run_worker(
                     cancel_event=cancel_event,
                     acceleration_mode=acceleration_mode,
                     diagnostics_callback=report_runtime,
+                    model_cache=model_cache,
                 )
         except WhisperAccelerationError as exc:
             progress.emit(

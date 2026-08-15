@@ -1,5 +1,8 @@
 import os
 import json
+import gc
+import subprocess
+import time
 from typing import Callable, Literal
 
 from runtime import configure_cuda_dll_paths
@@ -55,6 +58,101 @@ def _runtime_diagnostic(
         "cudaAvailable": bool(cuda_available),
         "fallbackReason": fallback_reason or "none",
     }
+
+
+def _cuda_fingerprint() -> str:
+    """Return a path-free identity for the currently visible CUDA devices."""
+
+    count = _cuda_device_count()
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "<default>")
+    uuids = "<unavailable>"
+    try:
+        completed = subprocess.run(
+            ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            shell=False,
+        )
+        if completed.returncode == 0:
+            uuids = ",".join(line.strip() for line in completed.stdout.splitlines() if line.strip()) or "<none>"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return f"count={count};visible={visible[:128]};uuids={uuids[:512]}"
+
+
+class WhisperModelCache:
+    """Process-local model cache with bounded lifetime and GPU invalidation."""
+
+    def __init__(
+        self,
+        *,
+        idle_timeout_seconds: float = 900.0,
+        clock: Callable[[], float] = time.monotonic,
+        gpu_fingerprint: Callable[[], str] = _cuda_fingerprint,
+        loader: Callable[..., tuple[object, dict]] | None = None,
+    ):
+        self.idle_timeout_seconds = max(0.0, float(idle_timeout_seconds))
+        self._clock = clock
+        self._gpu_fingerprint = gpu_fingerprint
+        self._loader = loader or load_whisper_model
+        self._model: object | None = None
+        self._key: tuple[str, str, str] | None = None
+        self._diagnostics: dict | None = None
+        self._last_used = 0.0
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    @property
+    def last_used(self) -> float:
+        return self._last_used
+
+    def _current_key(self, model_size: str, acceleration_mode: AccelerationMode) -> tuple[str, str, str]:
+        fingerprint = "cpu"
+        if acceleration_mode != "cpu":
+            fingerprint = self._gpu_fingerprint()
+        return model_size, acceleration_mode, fingerprint
+
+    def get_or_load(self, model_size: str, acceleration_mode: AccelerationMode) -> tuple[object, dict]:
+        now = self._clock()
+        self.release_if_idle(now=now)
+        requested_key = self._current_key(model_size, acceleration_mode)
+        if self._model is not None and self._key == requested_key and self._diagnostics is not None:
+            self._last_used = now
+            diagnostics = dict(self._diagnostics)
+            diagnostics["cacheHit"] = True
+            return self._model, diagnostics
+
+        self.clear()
+        model, diagnostics = self._loader(model_size, acceleration_mode=acceleration_mode)
+        actual_device = str(diagnostics.get("device", "unknown"))
+        actual_fingerprint = self._gpu_fingerprint() if actual_device == "cuda" else "cpu"
+        self._model = model
+        self._key = (model_size, acceleration_mode, actual_fingerprint)
+        self._diagnostics = dict(diagnostics)
+        self._last_used = now
+        diagnostics = dict(diagnostics)
+        diagnostics["cacheHit"] = False
+        return model, diagnostics
+
+    def release_if_idle(self, *, now: float | None = None) -> bool:
+        if self._model is None:
+            return False
+        current = self._clock() if now is None else now
+        if self.idle_timeout_seconds > 0 and current - self._last_used < self.idle_timeout_seconds:
+            return False
+        self.clear()
+        return True
+
+    def clear(self) -> None:
+        self._model = None
+        self._key = None
+        self._diagnostics = None
+        self._last_used = 0.0
+        gc.collect()
 
 
 def _load_cpu_model(
@@ -156,16 +254,17 @@ def transcribe_video(
     cancel_event=None,
     acceleration_mode: AccelerationMode = "auto",
     diagnostics_callback: Callable[[dict], None] | None = None,
+    model_cache: WhisperModelCache | None = None,
 ) -> list:
     """
     Transcribes the video using faster-whisper.
     Returns a list of segment data with word-level timestamps and saves to JSON if path provided.
     """
     print(f"Loading faster-whisper model '{model_size}' with acceleration '{acceleration_mode}'...")
-    model, runtime_diagnostics = load_whisper_model(
-        model_size,
-        acceleration_mode=acceleration_mode,
-    )
+    if model_cache is None:
+        model, runtime_diagnostics = load_whisper_model(model_size, acceleration_mode=acceleration_mode)
+    else:
+        model, runtime_diagnostics = model_cache.get_or_load(model_size, acceleration_mode)
     if diagnostics_callback:
         diagnostics_callback(runtime_diagnostics)
     
