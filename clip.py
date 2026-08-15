@@ -34,7 +34,7 @@ def _select_expression(edl: list[dict]) -> str:
 
 
 @lru_cache(maxsize=1)
-def nvenc_available() -> bool:
+def nvenc_diagnostic() -> dict:
     command = [
         "ffmpeg",
         "-hide_banner",
@@ -56,13 +56,79 @@ def nvenc_available() -> bool:
         result = subprocess.run(
             command,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
             timeout=15,
             check=False,
+            shell=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
+    except FileNotFoundError:
+        return {"available": False, "reason": "ffmpeg_unavailable"}
+    except subprocess.TimeoutExpired:
+        return {"available": False, "reason": "nvenc_probe_timeout"}
+    except OSError:
+        return {"available": False, "reason": "nvenc_probe_os_error"}
+    if result.returncode == 0:
+        return {"available": True, "reason": "none"}
+    stderr = (result.stderr or "").lower()
+    if "nvcuda" in stderr or "cuda" in stderr and "driver" in stderr:
+        reason = "cuda_runtime_unavailable"
+    elif "nvenc" in stderr and ("not found" in stderr or "no such" in stderr):
+        reason = "nvenc_encoder_unavailable"
+    elif "driver" in stderr:
+        reason = "nvenc_driver_unsupported"
+    else:
+        reason = f"nvenc_probe_exit_{result.returncode}"
+    return {"available": False, "reason": reason}
+
+
+def nvenc_available() -> bool:
+    return bool(nvenc_diagnostic()["available"])
+
+
+def hardware_decode_diagnostic(video_path: str) -> dict:
+    """Probe CUDA/NVDEC for one frame without changing the render filter graph."""
+
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-hwaccel",
+        "cuda",
+        "-i",
+        str(Path(video_path).resolve()),
+        "-frames:v",
+        "1",
+        "-an",
+        "-f",
+        "null",
+        "NUL" if os.name == "nt" else "/dev/null",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=15,
+            check=False,
+            shell=False,
+        )
+    except FileNotFoundError:
+        return {"mode": "software", "fallback": True, "fallbackReason": "ffmpeg_unavailable"}
+    except subprocess.TimeoutExpired:
+        return {"mode": "software", "fallback": True, "fallbackReason": "cuda_decode_probe_timeout"}
+    except OSError:
+        return {"mode": "software", "fallback": True, "fallbackReason": "cuda_decode_probe_os_error"}
+    if result.returncode == 0:
+        return {"mode": "cuda", "fallback": False, "fallbackReason": "none"}
+    stderr = (result.stderr or "").lower()
+    if "nvdec" in stderr or "cuda" in stderr:
+        reason = "cuda_decode_unavailable"
+    else:
+        reason = f"cuda_decode_probe_exit_{result.returncode}"
+    return {"mode": "software", "fallback": True, "fallbackReason": reason}
 
 
 def resolve_video_encoder(requested: str = "auto") -> str:
@@ -74,6 +140,35 @@ def resolve_video_encoder(requested: str = "auto") -> str:
     if requested == "auto":
         return "h264_nvenc" if nvenc_available() else "libx264"
     return requested
+
+
+def resolve_video_encoder_diagnostic(requested: str = "auto") -> dict:
+    requested = str(requested or "auto").lower()
+    if requested not in {"auto", "h264_nvenc", "libx264"}:
+        raise ValueError("動画エンコーダーはauto / h264_nvenc / libx264から選んでください。")
+    if requested == "libx264":
+        return {
+            "selected": "libx264",
+            "class": "cpu",
+            "fallback": False,
+            "fallbackReason": "explicit_cpu_encoder",
+        }
+    probe = nvenc_diagnostic()
+    if probe["available"]:
+        return {
+            "selected": "h264_nvenc",
+            "class": "gpu",
+            "fallback": False,
+            "fallbackReason": "none",
+        }
+    if requested == "h264_nvenc":
+        raise RuntimeError(f"この環境ではh264_nvencを初期化できません。理由: {probe['reason']}")
+    return {
+        "selected": "libx264",
+        "class": "cpu",
+        "fallback": True,
+        "fallbackReason": probe["reason"],
+    }
 
 
 def _encoder_arguments(encoder: str) -> list[str]:
@@ -117,6 +212,7 @@ def create_clip(
     output_height: int = 1080,
     output_fps: int = 60,
     encoder: str = "auto",
+    hardware_decode: str = "auto",
     progress_callback=None,
     cancel_event=None,
 ):
@@ -195,13 +291,28 @@ def create_clip(
     filter_lines.append(f"[0:a]aselect='{select_expression}',asetpts=N/SR/TB[final_a]")
     filter_script_path.write_text("\n".join(filter_lines), encoding="utf-8")
 
-    selected_encoder = resolve_video_encoder(encoder)
+    hardware_decode = str(hardware_decode or "auto").lower()
+    if hardware_decode not in {"auto", "cuda", "software"}:
+        raise ValueError("hardware_decodeはauto / cuda / softwareから選んでください。")
+    if hardware_decode == "cuda":
+        decode_info = hardware_decode_diagnostic(str(Path(video_path).resolve()))
+        if decode_info["mode"] != "cuda":
+            raise RuntimeError(f"CUDA decodeを初期化できません。理由: {decode_info['fallbackReason']}")
+    elif hardware_decode == "software":
+        decode_info = {"mode": "software", "fallback": False, "fallbackReason": "explicit_software_decode"}
+    else:
+        decode_info = hardware_decode_diagnostic(str(Path(video_path).resolve()))
+
+    encoder_info = resolve_video_encoder_diagnostic(encoder)
+    selected_encoder = encoder_info["selected"]
+    decode_arguments = ["-hwaccel", "cuda"] if decode_info["mode"] == "cuda" else []
     command = [
         "ffmpeg",
         "-y",
         "-hide_banner",
         "-loglevel",
         "warning",
+        *decode_arguments,
         "-i",
         str(Path(video_path).resolve()),
         *html_inputs,
@@ -228,7 +339,12 @@ def create_clip(
 
 
     if progress_callback:
-        progress_callback(0.0, f"{selected_encoder}で動画を生成しています。")
+        encoder_label = (
+            f"GPU encoder selected: {selected_encoder}"
+            if encoder_info["class"] == "gpu"
+            else f"CPU fallback: {selected_encoder} ({encoder_info['fallbackReason']})"
+        )
+        progress_callback(0.0, f"{encoder_label} / decode={decode_info['mode']}")
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     process = subprocess.Popen(
         command,
@@ -286,6 +402,13 @@ def create_clip(
     return {
         "output_path": str(output_path),
         "encoder": selected_encoder,
+        "encoder_class": encoder_info["class"],
+        "encoder_fallback": encoder_info["fallback"],
+        "encoder_fallback_reason": encoder_info["fallbackReason"],
+        "decode_mode": decode_info["mode"],
+        "decode_fallback": decode_info["fallback"],
+        "decode_fallback_reason": decode_info["fallbackReason"],
+        "filters": "software:select/scale/pad/fps/overlay/subtitles",
         "duration": expected_duration,
         "intervals": len(edl),
         "filter_script_path": str(filter_script_path),
