@@ -1,5 +1,13 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-16 Stage 17 Real GPU Performance Acceptance
+
+- 生成日本語QA media `stage8-ja.mp4`の先頭60秒でGPU cold/warmとexplicit CPUを実測。GPU Whisperは`cuda/float16`、CPU比較は`cpu/int8`で、GPU指定時のsilent CPU fallbackは発生しなかった。
+- GPU cold/warmの全体wall timeは207,124.9ms / 204,979.3ms、CPUは284,684.0ms。Whisper単体は24,573.5ms / 22,594.8ms対102,152.9ms。全体はOllama字幕LLM約182秒が支配し、今回のLLM最終methodは`llm+fallback`だった。
+- 実行中`nvidia-smi`でGPU process、utilization最大100%、Ollama `qwen2.5:14b` `100% GPU`を確認。legacy/acceleration renderは60秒 `h264_nvenc`＋CUDA decodeで6,082.4ms、H.264/AAC ffprobe PASS。
+- video_editor headless CLIは103.241秒を`libx264`で36,738.9ms。NVENC path自体はPASSだが、headless CLIとのencoder selection差は残課題。詳細は`docs/STAGE17_REAL_GPU_PERFORMANCE_ACCEPTANCE.md`。
+- Stage 18、planning、highlight、publishing、mass Human Reviewへは進まない。既存untracked/user filesは変更・stage・削除していない。
+
 ## 2026-08-15 Stage 2 Dedicated Auto Caption Worker
 
 - `spectra_caption_worker.py`を追加。Stage 1 requestを受け、選択source rangeだけをFFmpeg argv/

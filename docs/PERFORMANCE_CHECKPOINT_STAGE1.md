@@ -54,6 +54,16 @@ WDDM環境の`nvidia-smi` process memory attributionは権限制約で限定的�
 
 Stage 1ではarchitecture変更、backend設定変更、production pipeline変更を行わない。
 
+## 2026-08-16 Stage 17: Real GPU performance acceptance
+
+Stage 17の詳細は[`STAGE17_REAL_GPU_PERFORMANCE_ACCEPTANCE.md`](STAGE17_REAL_GPU_PERFORMANCE_ACCEPTANCE.md)へ分離した。生成日本語QA mediaの先頭60秒をGPU cold/warmとexplicit CPUで実測し、Whisper実backend、GPU process visibility、Ollama placement、NVENC render、video_editor headless renderを確認した。
+
+- GPU Whisper: `cuda/float16`、cold 24,573.5ms、warm 22,594.8ms。CPU explicit: `cpu/int8`、102,152.9ms。GPU指定時のsilent CPU fallbackなし。
+- 全体wall time: GPU cold 207,124.9ms、GPU warm 204,979.3ms、CPU 284,684.0ms。caption LLMが約182秒を占めるため、全体の絶対速度目標は設定しない。
+- GPU processは実行中`nvidia-smi`へ表示。Ollama `qwen2.5:14b`は`100% GPU`。
+- legacy/acceleration renderの60秒実renderは`h264_nvenc`＋CUDA decodeで6,082.4ms、ffprobe PASS。video_editor headless CLIは`libx264`で36,738.9ms、ffprobe PASS。両者のencoder selection差は残課題。
+- caption segmentationはLLM call後の`llm+fallback`だった。性能受入は完了したが、高品質字幕品質受入とは混同しない。
+
 ## 2026-08-16 Stage 7: High-Precision Silence Detection
 
 Stage 7では、旧`jumpcut.py`を無音判定へ直接利用せず、`silence_detection.py`のFFmpeg `silencedetect`を音声信号authorityとして使う経路を追加した。Whisper raw word intervalは、検出済み削除候補を保護するためだけに使い、word gapから無音を推定しない。フィラー分類・フィラー削除は行わない。
