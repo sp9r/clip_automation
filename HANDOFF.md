@@ -1221,3 +1221,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 
 - source absolute integerµsを正本とし、keep/removed range後のmappingとraw wordのcut plan invalidationはvideo_editorの共有mapperで行う。clip_automation側で字幕作成後のshiftやraw word削除は行わない。
 - `docs/STAGE10_SILENCE_CAPTION_MAPPING.md`へ責務境界を記録した。
+
+## 2026-08-16 Stage 12 Subtitle Template Model compatibility
+
+- video_editor側の`subtitleTemplate` user IDを受けられるよう、worker contractの識別子検証をbuilt-in固定からsafe identifierへ拡張した。path-like IDは従来どおり拒否する。
+- template本体、style、userData pathはworkerへ渡さず、`spectra.auto-caption.request.v1`の設定識別子だけを境界に通す。`edit_project.v1`と既存字幕アルゴリズムは変更していない。
+- `auto_caption_contract.py`と`tests/test_auto_caption_contract.py`のcontract回帰を更新した。

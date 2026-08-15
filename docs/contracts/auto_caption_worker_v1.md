@@ -28,6 +28,8 @@ result versionは`spectra.auto-caption.result.v1`です。`jobId`、source range
 
 result、progress、baselineにabsolute media path、project path、credential、tokenを含めません。consumer側でunknown field、range、ownership、size、malformed JSONを拒否します。
 
+`subtitleTemplate`は組み込みIDまたはmain processが検証したsafeなuser template IDを表します。workerはtemplateの保存pathを解決・保存せず、字幕生成設定の識別子としてのみ扱います。templateのstyle/maxChars/maxLinesの永続化はvideo_editorのuserData側で行い、edit_project.v1にはtemplate pathを追加しません。
+
 ## Processing
 
 workerはFFmpeg argvで要求範囲だけをtemporary audioへ抽出し、faster-whisper `word_timestamps=True`を実行します。字幕区切りは既存`caption.py`を再利用し、LLM unavailable時はrule fallbackとdiagnosticsを記録します。jumpcut、planning、highlight、render、publishは非対象です。

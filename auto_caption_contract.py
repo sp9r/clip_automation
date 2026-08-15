@@ -20,7 +20,6 @@ _MAX_TEXT_LENGTH = 100_000
 _SEGMENTATION_MODES = {"auto", "rule", "llm"}
 _SILENCE_CUT_MODES = {"off", "natural", "strong"}
 _ACCELERATION_MODES = {"auto", "gpu", "cpu"}
-_SUBTITLE_TEMPLATE_IDS = {"default", "high-contrast", "minimal"}
 _TEXT_STATUSES = {"as_transcribed", "display_normalized", "manually_corrected"}
 _PROVENANCES = {"caption_algorithm", "rule_fallback", "llm", "unknown"}
 _FORBIDDEN_KEYS = {
@@ -134,9 +133,7 @@ def parse_request(value: object) -> dict:
             raise AutoCaptionContractError("unsupported accelerationMode")
         result["accelerationMode"] = acceleration_mode
     if "subtitleTemplate" in request:
-        subtitle_template = _string(request["subtitleTemplate"], "subtitleTemplate", 32)
-        if subtitle_template not in _SUBTITLE_TEMPLATE_IDS:
-            raise AutoCaptionContractError("unsupported subtitleTemplate")
+        subtitle_template = _identifier(request["subtitleTemplate"], "subtitleTemplate")
         result["subtitleTemplate"] = subtitle_template
     return result
 

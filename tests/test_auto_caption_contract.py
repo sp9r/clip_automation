@@ -64,7 +64,7 @@ class AutoCaptionContractTests(unittest.TestCase):
         invalid["sourceStartUs"] = 1.5
         with self.assertRaises(AutoCaptionContractError):
             parse_request(invalid)
-        for field, value in (("silenceCut", "aggressive"), ("accelerationMode", "fallback"), ("subtitleTemplate", "unknown")):
+        for field, value in (("silenceCut", "aggressive"), ("accelerationMode", "fallback"), ("subtitleTemplate", "../unknown")):
             invalid = copy.deepcopy(request())
             invalid[field] = value
             with self.assertRaises(AutoCaptionContractError):
