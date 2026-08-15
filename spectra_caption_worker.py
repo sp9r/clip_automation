@@ -137,10 +137,18 @@ def extract_source_range(
 
 
 class ProgressEmitter:
-    def __init__(self, job_id: str, stream: TextIO | None = None, *, close_stream: bool = False):
+    def __init__(
+        self,
+        job_id: str,
+        stream: TextIO | None = None,
+        *,
+        close_stream: bool = False,
+        callback: Callable[[dict], None] | None = None,
+    ):
         self.job_id = job_id
         self.stream = stream
         self.close_stream = close_stream
+        self.callback = callback
 
     def emit(
         self,
@@ -164,6 +172,8 @@ class ProgressEmitter:
             payload["errorCode"] = error_code
         if diagnostics is not None:
             payload["diagnostics"] = diagnostics
+        if self.callback is not None:
+            self.callback(payload)
         self.stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         self.stream.flush()
 
@@ -356,10 +366,13 @@ def run_worker(
     acceleration_mode: AccelerationMode = "auto",
     model_cache: WhisperModelCache | None = None,
     collect_caption_runtime: bool = False,
+    prepared_audio_path: str | Path | None = None,
+    progress_callback: Callable[[dict], None] | None = None,
+    emit_completed: bool = True,
 ) -> dict:
     request = parse_request(request_input)
     cancel_event = cancel_event or threading.Event()
-    progress = ProgressEmitter(request["jobId"], progress_stream)
+    progress = ProgressEmitter(request["jobId"], progress_stream, callback=progress_callback)
     media_path = Path(request["mediaPath"]).expanduser().resolve()
     if not media_path.is_file():
         progress.emit("failed", 0.0, "入力メディアが見つかりません。", error_code="MEDIA_NOT_FOUND")
@@ -368,12 +381,22 @@ def run_worker(
         progress.emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
         raise WorkerCancelled("処理をキャンセルしました。")
 
-    with tempfile.TemporaryDirectory(prefix="spectra-caption-worker-") as temporary:
+    temporary_context = (
+        tempfile.TemporaryDirectory(prefix="spectra-caption-worker-")
+        if prepared_audio_path is None
+        else contextlib.nullcontext(str(Path(prepared_audio_path).resolve().parent))
+    )
+    with temporary_context as temporary:
         temp_dir = Path(temporary)
         progress.emit("preparing", 0.0, "自動字幕workerを準備中")
-        audio_path = range_extractor(
-            str(media_path), request["sourceStartUs"], request["sourceEndUs"], temp_dir, cancel_event, progress.emit
-        )
+        if prepared_audio_path is None:
+            audio_path = range_extractor(
+                str(media_path), request["sourceStartUs"], request["sourceEndUs"], temp_dir, cancel_event, progress.emit
+            )
+        else:
+            audio_path = Path(prepared_audio_path).resolve()
+            if not audio_path.is_file() or audio_path.stat().st_size <= 0:
+                raise WorkerFailure("準備済み音声が見つかりません。")
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
         transcript_path = temp_dir / "transcript.json"
@@ -456,7 +479,8 @@ def run_worker(
         )
         if output_path is not None:
             _write_json_atomically(Path(output_path), result)
-        progress.emit("completed", 1.0, "自動字幕を完了しました。")
+        if emit_completed:
+            progress.emit("completed", 1.0, "自動字幕を完了しました。")
         return result
 
 

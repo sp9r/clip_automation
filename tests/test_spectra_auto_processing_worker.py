@@ -1,0 +1,136 @@
+import json
+import io
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from spectra_auto_processing_worker import run_auto_processing
+
+
+def _request(media: Path) -> dict:
+    return {
+        "version": "spectra.auto-caption.request.v1",
+        "jobId": "parallel-job-1",
+        "mediaPath": str(media),
+        "sourceStartUs": 10_000_000,
+        "sourceEndUs": 11_000_000,
+        "language": "ja",
+        "maxChars": 32,
+        "maxLines": 2,
+        "segmentationMode": "rule",
+    }
+
+
+class ParallelAutoProcessingTests(unittest.TestCase):
+    def test_shared_range_preparation_and_parallel_jobs(self):
+        with tempfile.TemporaryDirectory(prefix="spectra-parallel-test-") as directory:
+            root = Path(directory)
+            media = root / "source.mp4"
+            media.write_bytes(b"fixture")
+            output = root / "result.json"
+            silence_output = root / "silence_analysis.json"
+            started = {"whisper": threading.Event(), "silence": threading.Event()}
+            prepared_paths = []
+
+            def fake_extract(_media, start_us, end_us, temp_dir, cancel_event, progress):
+                self.assertEqual((start_us, end_us), (10_000_000, 11_000_000))
+                path = Path(temp_dir) / "source-range.wav"
+                path.write_bytes(b"wav")
+                prepared_paths.append(path)
+                return path
+
+            def fake_analyze(audio_path, **_kwargs):
+                self.assertEqual(audio_path, prepared_paths[0])
+                started["silence"].set()
+                started["whisper"].wait(2)
+                return {
+                    "silences": [{"startUs": 200_000, "endUs": 800_000, "durationUs": 600_000}],
+                    "keepRanges": [{"startUs": 0, "endUs": 1_000_000, "durationUs": 1_000_000}],
+                    "removedDurationUs": 600_000,
+                    "settings": {
+                        "profile": "natural", "minSilenceUs": 600_000,
+                        "retainPauseUs": 180_000, "noiseDb": -35.0,
+                        "speechProtectionUs": 80_000, "fillerRemoval": False,
+                    },
+                    "diagnostics": [
+                        {"code": "AUDIO_SIGNAL_AUTHORITY", "message": "signal"},
+                        {"code": "WHISPER_WORD_PROTECTION", "message": "none"},
+                        {"code": "FILLER_REMOVAL_DISABLED", "message": "disabled"},
+                    ],
+                }
+
+            def fake_run_worker(request, **kwargs):
+                self.assertEqual(Path(kwargs["prepared_audio_path"]), prepared_paths[0])
+                started["whisper"].set()
+                started["silence"].wait(2)
+                kwargs["progress_callback"]({"state": "transcribing", "ratio": 0.5, "message": "Whisper"})
+                return {
+                    "version": "spectra.auto-caption.result.v1",
+                    "jobId": request["jobId"],
+                    "sourceStartUs": 10_000_000,
+                    "sourceEndUs": 11_000_000,
+                    "language": "ja",
+                    "provider": "faster-whisper+caption.py",
+                    "model": "test",
+                    "rawWords": [{"id": "source-word:0", "text": "テスト", "startUs": 10_500_000, "endUs": 10_600_000}],
+                    "captions": [{
+                        "id": "caption:0", "text": "テスト", "sourceWordIds": ["source-word:0"],
+                        "startUs": 10_500_000, "endUs": 10_600_000,
+                        "textStatus": "as_transcribed", "provenance": "caption_algorithm",
+                    }],
+                    "diagnostics": [],
+                    "fallback": {"used": False},
+                }
+
+            started_at = time.perf_counter()
+            progress = io.StringIO()
+            with patch("spectra_auto_processing_worker.extract_source_range", side_effect=fake_extract), \
+                 patch("spectra_auto_processing_worker.analyze_silences", side_effect=fake_analyze), \
+                 patch("spectra_auto_processing_worker.run_worker", side_effect=fake_run_worker):
+                result = run_auto_processing(
+                    _request(media), output_path=output, silence_output_path=silence_output,
+                    progress_stream=progress,
+                )
+            elapsed = time.perf_counter() - started_at
+            self.assertLess(elapsed, 1.0)
+            self.assertEqual(result["jobId"], "parallel-job-1")
+            self.assertTrue(output.is_file())
+            analysis = json.loads(silence_output.read_text(encoding="utf-8"))
+            self.assertEqual(analysis["silences"][0]["startUs"], 10_000_000 + 200_000)
+            self.assertEqual(analysis["settings"]["fillerRemoval"], False)
+            states = [json.loads(line)["state"] for line in progress.getvalue().splitlines()]
+            self.assertIn("transcribing", states)
+            self.assertIn("silence_analyzing", states)
+            self.assertEqual(states[-1], "completed")
+
+    def test_shared_cancel_does_not_publish_partial_outputs(self):
+        with tempfile.TemporaryDirectory(prefix="spectra-parallel-cancel-") as directory:
+            root = Path(directory)
+            media = root / "source.mp4"
+            media.write_bytes(b"fixture")
+            output = root / "result.json"
+            silence_output = root / "silence_analysis.json"
+
+            def fake_extract(_media, _start_us, _end_us, temp_dir, _cancel_event, _progress):
+                path = Path(temp_dir) / "source-range.wav"
+                path.write_bytes(b"wav")
+                return path
+
+            def cancel_worker(_request, **kwargs):
+                kwargs["cancel_event"].set()
+                raise RuntimeError("cancelled")
+
+            with patch("spectra_auto_processing_worker.extract_source_range", side_effect=fake_extract), \
+                 patch("spectra_auto_processing_worker.analyze_silences", return_value={"silences": [], "keepRanges": [], "removedDurationUs": 0, "settings": {}, "diagnostics": []}), \
+                 patch("spectra_auto_processing_worker.run_worker", side_effect=cancel_worker):
+                with self.assertRaises(RuntimeError):
+                    run_auto_processing(_request(media), output_path=output, silence_output_path=silence_output)
+            self.assertFalse(output.exists())
+            self.assertFalse(silence_output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
