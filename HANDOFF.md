@@ -1216,3 +1216,8 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 
 - Stage 9のclip_automation責務は変更せず、`silence_analysis`のsignal-authority `keepRanges`をvideo_editorへ渡すlocal contract boundaryを維持する。media file、timeline、historyは変更しない。
 - `docs/STAGE9_NON_DESTRUCTIVE_SILENCE_CUT.md`にvideo_editorとの責務境界を記録した。filler removalは禁止、raw Whisper word intervalはspeech protectionのみ。
+
+## 2026-08-16 Stage 10 Silence Cut + Caption Time Mapping
+
+- source absolute integerµsを正本とし、keep/removed range後のmappingとraw wordのcut plan invalidationはvideo_editorの共有mapperで行う。clip_automation側で字幕作成後のshiftやraw word削除は行わない。
+- `docs/STAGE10_SILENCE_CAPTION_MAPPING.md`へ責務境界を記録した。
