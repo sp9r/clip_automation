@@ -22,6 +22,7 @@ from typing import TextIO
 from auto_caption_contract import parse_request
 from silence_detection import (
     SilenceDetectionCancelled,
+    SilenceDetectionError,
     analyze_silences,
     apply_speech_protection,
     shift_silence_analysis,
@@ -56,6 +57,30 @@ def _relative_words(words: list[dict], source_start_us: int) -> list[dict]:
         }
         for word in words
     ]
+
+
+def _publish_results(
+    caption_result: dict,
+    signal_result: dict,
+    *,
+    output_path: str | Path,
+    silence_output_path: str | Path,
+) -> None:
+    """Publish the two worker artifacts only after both payloads are ready."""
+
+    output = Path(output_path)
+    silence_output = Path(silence_output_path)
+    output_existed = output.exists()
+    silence_existed = silence_output.exists()
+    try:
+        write_silence_analysis(signal_result, silence_output)
+        _write_json_atomically(output, caption_result)
+    except Exception:
+        if not output_existed:
+            output.unlink(missing_ok=True)
+        if not silence_existed:
+            silence_output.unlink(missing_ok=True)
+        raise
 
 
 def run_auto_processing(
@@ -174,8 +199,12 @@ def run_auto_processing(
             "code": "PARALLEL_SILENCE_ANALYSIS",
             "message": "Signal silence analysis overlapped Whisper transcription after one shared range extraction.",
         })
-        write_silence_analysis(signal_result, silence_output_path)
-        _write_json_atomically(Path(output_path), caption_result)
+        _publish_results(
+            caption_result,
+            signal_result,
+            output_path=output_path,
+            silence_output_path=silence_output_path,
+        )
         progress.emit("segmenting", 0.92, "字幕区切りを生成しました")
         progress.emit("completed", 1.0, "文字起こしと無音解析を完了しました")
         return caption_result
@@ -222,6 +251,14 @@ def main(argv: list[str] | None = None) -> int:
         ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
         print(str(exc), file=sys.stderr)
         return 2
+    except SilenceDetectionError as exc:
+        ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "無音解析に失敗しました。", error_code=exc.code)
+        print(str(exc), file=sys.stderr)
+        return 1
+    except WorkerFailure as exc:
+        ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動処理workerに失敗しました。", error_code=exc.code)
+        print(str(exc), file=sys.stderr)
+        return 1
     except Exception as exc:
         ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動処理workerに失敗しました。", error_code="WORKER_FAILED")
         print(str(exc), file=sys.stderr)

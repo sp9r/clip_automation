@@ -1,10 +1,8 @@
-"""Night 01 diagnostic: reproduce the current parallel silence timeout.
+"""Night 01 regression: prevent the parallel silence timeout.
 
-This is intentionally a reproduction test, not a workaround.  The current
-cancel-aware FFmpeg runner polls a child while both stdout and stderr are
-PIPEs, but does not drain either pipe until the child exits.  A child that
-emits more stderr than the Windows pipe buffer can hold therefore remains
-blocked and is killed by the runner timeout.
+The cancel-aware FFmpeg runner must drain stdout and stderr while the child is
+running.  A child that emits more stderr than the Windows pipe buffer used to
+remain blocked and was killed by the runner timeout.
 """
 
 import sys
@@ -12,19 +10,37 @@ import threading
 import time
 import unittest
 
-from silence_detection import SilenceDetectionError, _run
+from silence_detection import SilenceDetectionCancelled, _run
 
 
 class Night01SilenceTimeoutReproductionTests(unittest.TestCase):
-    def test_large_stderr_without_reader_reaches_current_timeout_path(self):
+    def test_large_stderr_is_drained_without_timeout(self):
         command = [
             sys.executable,
             "-c",
             "import sys; sys.stderr.write('x' * 1048576); sys.stderr.flush()",
         ]
         started = time.monotonic()
-        with self.assertRaisesRegex(SilenceDetectionError, "タイムアウト"):
-            _run(command, timeout=1, cancel_event=threading.Event())
+        result = _run(command, timeout=1, cancel_event=threading.Event())
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(result.stderr), 1048576)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_cancel_terminates_child_after_pipes_are_drained(self):
+        command = [
+            sys.executable,
+            "-c",
+            "import sys, time; sys.stderr.write('x' * 1048576); sys.stderr.flush(); time.sleep(30)",
+        ]
+        cancel_event = threading.Event()
+        timer = threading.Timer(0.1, cancel_event.set)
+        timer.start()
+        started = time.monotonic()
+        try:
+            with self.assertRaisesRegex(SilenceDetectionCancelled, "キャンセル"):
+                _run(command, timeout=5, cancel_event=cancel_event)
+        finally:
+            timer.cancel()
         self.assertLess(time.monotonic() - started, 5)
 
 

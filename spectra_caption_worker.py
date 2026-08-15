@@ -83,6 +83,8 @@ def build_range_extract_command(
         _seconds_decimal(source_start_us),
         "-t",
         _seconds_decimal(source_end_us - source_start_us),
+        "-map",
+        "0:a:0",
         "-vn",
         "-ac",
         "1",
@@ -133,6 +135,9 @@ def extract_source_range(
         # FFmpeg stderr can contain the absolute input/output path. Keep the
         # process diagnostic private to avoid leaking local paths through the
         # worker contract or its machine-readable error stream.
+        stderr_text = stderr.decode("utf-8", errors="replace").lower()
+        if "matches no streams" in stderr_text or "does not contain any stream" in stderr_text:
+            raise WorkerFailure("メディアに音声トラックがありません。", code="NO_AUDIO_STREAM")
         raise WorkerFailure("音声区間の抽出に失敗しました。")
     return output_path
 

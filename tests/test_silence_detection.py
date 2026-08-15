@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from silence_detection import (
+    SilenceDetectionError,
     analyze_silences,
     build_clean_transcript,
     parse_silencedetect_output,
@@ -90,6 +91,69 @@ class SilenceDetectionTests(unittest.TestCase):
             self.assertTrue(result["silences"])
             self.assertEqual(result["settings"]["minSilenceUs"], 400_000)
             self.assertEqual(result["settings"]["retainPauseUs"], 100_000)
+
+    def test_no_silence_is_a_normal_noop(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe is required")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir) / "continuous-tone.wav"
+            generated = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=1.0",
+                    "-c:a", "pcm_s16le", str(media),
+                ],
+                capture_output=True, text=True, check=False, shell=False,
+            )
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            result = analyze_silences(media)
+            self.assertEqual(result["silences"], [])
+            self.assertEqual(result["removedDurationUs"], 0)
+            self.assertEqual(result["settings"]["fillerRemoval"], False)
+
+    def test_no_audio_and_ffmpeg_failure_have_explicit_codes(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe is required")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            video_only = root / "video-only.mp4"
+            generated_video = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=16x16:d=0.5",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video_only),
+                ],
+                capture_output=True, text=True, check=False, shell=False,
+            )
+            self.assertEqual(generated_video.returncode, 0, generated_video.stderr)
+            with self.assertRaises(SilenceDetectionError) as no_audio:
+                analyze_silences(video_only)
+            self.assertEqual(no_audio.exception.code, "NO_AUDIO_STREAM")
+
+            audio = root / "audio.wav"
+            generated_audio = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=0.5",
+                    "-c:a", "pcm_s16le", str(audio),
+                ],
+                capture_output=True, text=True, check=False, shell=False,
+            )
+            self.assertEqual(generated_audio.returncode, 0, generated_audio.stderr)
+
+            def nonzero_runner(command, **_kwargs):
+                return subprocess.CompletedProcess(command, 1, "", "Stream map '0:a:0' matches no streams.")
+
+            with self.assertRaises(SilenceDetectionError) as nonzero:
+                analyze_silences(audio, runner=nonzero_runner)
+            self.assertEqual(nonzero.exception.code, "NO_AUDIO_STREAM")
+
+            def malformed_runner(command, **_kwargs):
+                return subprocess.CompletedProcess(command, 0, "", "silence_start: not-a-number")
+
+            with self.assertRaises(SilenceDetectionError) as malformed:
+                analyze_silences(audio, runner=malformed_runner)
+            self.assertEqual(malformed.exception.code, "FFMPEG_OUTPUT_MALFORMED")
 
 
 if __name__ == "__main__":

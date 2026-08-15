@@ -166,6 +166,47 @@ class ParallelAutoProcessingTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertFalse(silence_output.exists())
 
+    def test_result_pair_rolls_back_when_second_artifact_publish_fails(self):
+        with tempfile.TemporaryDirectory(prefix="spectra-parallel-publish-") as directory:
+            root = Path(directory)
+            media = root / "source.mp4"
+            media.write_bytes(b"fixture")
+            output = root / "result.json"
+            silence_output = root / "silence_analysis.json"
+
+            def fake_extract(_media, _start_us, _end_us, temp_dir, _cancel_event, _progress):
+                path = Path(temp_dir) / "source-range.wav"
+                path.write_bytes(b"wav")
+                return path
+
+            signal_result = {
+                "silences": [],
+                "keepRanges": [{"startUs": 0, "endUs": 1_000_000, "durationUs": 1_000_000}],
+                "removedDurationUs": 0,
+                "settings": {"fillerRemoval": False},
+                "diagnostics": [],
+            }
+            caption_result = {
+                "version": "spectra.auto-caption.result.v1",
+                "jobId": "parallel-job-1",
+                "sourceStartUs": 10_000_000,
+                "sourceEndUs": 11_000_000,
+                "language": "ja",
+                "rawWords": [],
+                "captions": [],
+            }
+
+            with patch("spectra_auto_processing_worker.extract_source_range", side_effect=fake_extract), \
+                 patch("spectra_auto_processing_worker.analyze_silences", return_value=signal_result), \
+                 patch("spectra_auto_processing_worker.run_worker", return_value=caption_result), \
+                 patch("spectra_auto_processing_worker._write_json_atomically", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    run_auto_processing(
+                        _request(media), output_path=output, silence_output_path=silence_output,
+                    )
+            self.assertFalse(output.exists())
+            self.assertFalse(silence_output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

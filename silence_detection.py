@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -29,11 +30,14 @@ _SILENCE_END = re.compile(r"silence_end:\s*(-?\d+(?:\.\d+)?)")
 
 
 class SilenceDetectionError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, code: str = "SILENCE_ANALYSIS_FAILED"):
+        super().__init__(message)
+        self.code = code
 
 
 class SilenceDetectionCancelled(SilenceDetectionError):
-    pass
+    def __init__(self, message: str = "無音解析をキャンセルしました。"):
+        super().__init__(message, code="CANCELLED")
 
 
 def _seconds_to_us(value: Any) -> int:
@@ -47,12 +51,38 @@ def _null_device() -> str:
     return "NUL" if os.name == "nt" else "/dev/null"
 
 
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+        finally:
+            process.wait(timeout=2)
+
+
+def _read_pipe(stream: Any, chunks: list[bytes]) -> None:
+    try:
+        data = stream.read()
+        if data:
+            chunks.append(data)
+    finally:
+        stream.close()
+
+
 def _run(
     command: list[str],
     *,
     timeout: int = 120,
     cancel_event: Any | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    process: subprocess.Popen[bytes] | None = None
+    readers: list[threading.Thread] = []
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
     try:
         if cancel_event is None:
             return subprocess.run(
@@ -71,30 +101,72 @@ def _run(
             stderr=subprocess.PIPE,
             shell=False,
         )
+        assert process.stdout is not None
+        assert process.stderr is not None
+        readers = [
+            threading.Thread(target=_read_pipe, args=(process.stdout, stdout_chunks), daemon=True),
+            threading.Thread(target=_read_pipe, args=(process.stderr, stderr_chunks), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
         deadline = time.monotonic() + timeout
         while process.poll() is None:
             if cancel_event.is_set():
-                process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=2)
-                raise SilenceDetectionCancelled("無音解析をキャンセルしました。")
+                _stop_process(process)
+                raise SilenceDetectionCancelled()
             if time.monotonic() >= deadline:
-                process.kill()
-                process.wait(timeout=2)
-                raise SilenceDetectionError("FFmpegの無音解析がタイムアウトしました。")
+                _stop_process(process)
+                raise SilenceDetectionError("FFmpegの無音解析がタイムアウトしました。", code="FFMPEG_TIMEOUT")
             time.sleep(0.05)
-        stdout, stderr = process.communicate()
+        returncode = process.wait()
+        for reader in readers:
+            reader.join(timeout=2)
         return subprocess.CompletedProcess(
             command,
-            process.returncode or 0,
-            stdout.decode("utf-8", errors="replace"),
-            stderr.decode("utf-8", errors="replace"),
+            returncode or 0,
+            b"".join(stdout_chunks).decode("utf-8", errors="replace"),
+            b"".join(stderr_chunks).decode("utf-8", errors="replace"),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise SilenceDetectionError("FFmpeg silence analysis could not start.") from exc
+    finally:
+        if process is not None and process.poll() is None:
+            _stop_process(process)
+        for reader in readers:
+            reader.join(timeout=2)
+
+
+def _ffmpeg_failure_code(stderr: str) -> str:
+    lowered = str(stderr or "").lower()
+    if (
+        "matches no streams" in lowered
+        or "does not contain any stream" in lowered
+        or "stream specifier" in lowered and "matches no streams" in lowered
+    ):
+        return "NO_AUDIO_STREAM"
+    if "invalid data found" in lowered or "error opening input" in lowered:
+        return "INVALID_MEDIA"
+    if "no such file" in lowered or "cannot open" in lowered:
+        return "INPUT_NOT_FOUND"
+    return "FFMPEG_NONZERO_EXIT"
+
+
+def _ffmpeg_failure_message(code: str) -> str:
+    return {
+        "NO_AUDIO_STREAM": "メディアに音声トラックがありません。",
+        "INVALID_MEDIA": "入力メディア形式を解析できません。",
+        "INPUT_NOT_FOUND": "入力メディアを開けません。",
+        "FFMPEG_NONZERO_EXIT": "FFmpegの無音解析に失敗しました。",
+    }.get(code, "FFmpegの無音解析に失敗しました。")
+
+
+def _has_malformed_silencedetect_event(text: str) -> bool:
+    for line in str(text or "").splitlines():
+        if "silence_start:" in line and _SILENCE_START.search(line) is None:
+            return True
+        if "silence_end:" in line and _SILENCE_END.search(line) is None:
+            return True
+    return False
 
 
 def probe_duration_us(
@@ -263,6 +335,7 @@ def analyze_silences(
         ffmpeg_path,
         "-hide_banner", "-loglevel", "info",
         "-i", str(media),
+        "-map", "0:a:0",
         "-vn", "-af", f"silencedetect=noise={float(noise_db):.2f}dB:d={min_silence_us / 1_000_000:.6f}",
         "-f", "null", _null_device(),
     ]
@@ -271,9 +344,16 @@ def analyze_silences(
     else:
         result = runner(command, capture_output=True, text=True, check=False, shell=False, timeout=120)
     if result.returncode != 0:
-        raise SilenceDetectionError("FFmpegの無音解析に失敗しました。")
+        code = _ffmpeg_failure_code(result.stderr)
+        raise SilenceDetectionError(_ffmpeg_failure_message(code), code=code)
+    combined_output = f"{result.stdout or ''}\n{result.stderr or ''}"
+    if _has_malformed_silencedetect_event(combined_output):
+        raise SilenceDetectionError(
+            "FFmpegの無音解析結果の形式が不正です。",
+            code="FFMPEG_OUTPUT_MALFORMED",
+        )
     detected = parse_silencedetect_output(
-        f"{result.stdout or ''}\n{result.stderr or ''}",
+        combined_output,
         duration_us=duration_us,
         min_silence_us=min_silence_us,
     )
