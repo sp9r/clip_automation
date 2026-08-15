@@ -153,3 +153,11 @@ Stage 5ではCPU使用率0%を目標にせず、heavy video decode/encodeをGPU�
 - GPU、Whisper、字幕AI、Renderのruntime statusをUIへ表示する。GPUはCTranslate2 CUDA＋実NVENC probe、字幕AIはOllama公式runtime endpointを根拠にする。
 - `gpu`ではWhisperのCPU fallback、legacy renderのlibx264 fallback、GPU未配置の字幕AIを成功扱いにしない。`auto`のみ既存の安全fallbackを許可する。`cpu`ではWhisperとlegacy FFmpegを明示CPUへ固定する。
 - v2は外部video_editor process境界を維持し、`edit_project.v1`へbackendを追加していない。v2 renderer内部のencoder policyはvideo_editor側の責務として残る。
+
+## 2026-08-16 Stage 18: Long-run stability
+
+詳細は[`STAGE18_LONG_RUN_STABILITY.md`](STAGE18_LONG_RUN_STABILITY.md)へ分離した。同一GPU direct worker processで5秒区間を3件連続処理し、Whisper cold 9,728.3ms → warm 1,791.7ms / 1,695.4ms、cancel → warm recovery 1,811.1msを確認した。GPU指定時のsilent CPU fallbackはなく、NVENC probe / CUDA decode probeもPASS。
+
+- GPU memory最大5,884 / 12,288MiB、process終了後約1,883MiB。persistent VRAM leakは観測なし。
+- `PipelineCancelled`を`WorkerCancelled`へ正規化し、cancel後のpartial result非公開とtemporary cleanupを維持。full unittest 291件、compileall PASS。
+- Ollama daemonは利用可能だが、今回active modelは保持していない。Stage 17の`qwen2.5:14b` 100% GPU実測は維持し、loaded-model同時VRAM stressは未実施。
