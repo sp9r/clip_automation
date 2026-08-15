@@ -134,6 +134,37 @@ baselineにもpath、credentials、tokenを含めない。人手reviewのrating�
 - Stage 1では現行`caption_bridge.py`の実行経路をformal v1へcutoverしない。
 - Stage 1ではUI、IPCのrequest形状、Whisper range decode、baseline persistence、Project Model adapterを実装しない。
 
+## Stage 2 worker implementation
+
+`spectra_caption_worker.py`は、このdraft contractを入出力とするstandalone workerである。
+CLIは次の形で起動する。
+
+```text
+python spectra_caption_worker.py --request request.json --output result.json --progress progress.jsonl
+```
+
+workerの責務は、選択されたsource rangeの一時WAV抽出、既存`transcribe.py`による
+`word_timestamps=True`のWhisper実行、既存`caption.py`／`caption_boundary_v2.py`
+経路によるcaption segmentation、resultのvalidationとatomic writeだけである。
+`jumpcut`、filler削除、planning、highlight、render、publish、旧pipelineはimport・実行しない。
+
+- FFmpegはargv配列を`subprocess.Popen(..., shell=False)`へ渡し、`sourceStartUs`と
+  `sourceEndUs`の差分だけをmono 16 kHz WAVへdecodeする。worker終了時は成功・失敗・cancelを問わず一時directoryをcleanupする。
+- Whisperのword text、start/end、confidenceはsource range相対結果へsourceStartUsを加算し、
+  `source-word:<index>` IDを付ける。wordを後処理で書き換えたり、存在しないcharacter-level
+  acoustic alignmentを推測したりしない。result diagnosticsへ`NO_FINE_ACOUSTIC_ALIGNMENT`を記録する。
+- `segmentationMode=auto|llm`は既存LLM経路を使用し、`llm+fallback`は
+  `fallback.used=true`と`LLM_SEGMENTATION_FALLBACK`を記録する。`rule`は明示的なrule経路として
+  `RULE_SEGMENTATION`を記録し、LLM fallbackとは区別する。
+- stdoutはJSONL progress専用、既存transcribe/captionの人間向けログと失敗理由はstderrへ分離する。
+  progress stateは`preparing`、`transcribing`、`segmenting`、`completed`で、失敗・cancelは
+  `failed`とerror codeを出す。result JSONは処理完了・contract validation成功後にだけatomic公開する。
+- result／diagnosticsへabsolute media path、project path、credentials、tokenを含めない。
+
+Stage 2ではvideo_editorへのIPC接続、Project Modelへのsubtitle adapter、baseline永続化、
+実Whisper常時受入をまだ行わない。fake transcriberによるcontract/range/ownership/fallback/cancel/
+cleanupテストを先に固定し、実Whisperは環境依存の短いsmokeとして別途扱う。
+
 ## 次の実装候補
 
 1. request生成をselected clipに接続し、source rangeをworkerへ渡す。

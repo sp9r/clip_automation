@@ -1,5 +1,20 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-15 Stage 2 Dedicated Auto Caption Worker
+
+- `spectra_caption_worker.py`を追加。Stage 1 requestを受け、選択source rangeだけをFFmpeg argv/
+  `shell=False`で一時WAV化し、既存faster-whisper（`word_timestamps=True`）と`caption.py`の
+  segmentationを実行してStage 1 resultを返す。full pipeline、jumpcut、planning、highlight、render、publishは呼ばない。
+- source-relative Whisper timingへ`sourceStartUs`を加算し、raw word text/timing/confidenceを保持する。
+  `source-word:<index>`とcaptionの`sourceWordIds`でownershipを出し、fine acoustic alignment未提供をdiagnosticへ記録する。
+- `auto`/`llm`のLLM成功、`llm+fallback`のrule fallback、明示`rule`をresultへ区別して記録する。
+  stdoutはmachine-readable progress JSONL、既存アルゴリズムのログはstderr。成功時だけresultをatomic writeし、
+  cancel/failureを含めtemporary directoryをcleanupする。
+- `tests/test_spectra_caption_worker.py`へfake transcriber/extractorによるrange、integer microseconds、
+  raw word ID、caption ownership、fallback、malformed/missing media、cancel、cleanup、CLI progress、禁止import境界のテストを追加。
+- 次はvideo_editor側のworker subprocess/IPC接続、result→Project Model adapter、baseline保存、実generated-media
+  smokeの順。Stage 2ではUI、旧pipeline、planning、publish、mass Human Reviewへ進まない。
+
 ## 2026-08-15 Stage 1 Auto Caption Worker Contract Draft
 
 - `docs/contracts/auto_caption_worker_v1_draft.md`に、`video_editor → versioned JSON → clip_automation worker`のlocal process boundaryを草案化した。requestは`jobId`、selected source range、language、caption settingsを持ち、resultはsource絶対integer microsecondsの`rawWords`／caption ownership／diagnostics／fallbackを返す。
