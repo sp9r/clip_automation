@@ -91,9 +91,9 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                         "speechProtectionUs": 80_000, "fillerRemoval": False,
                     },
                     "diagnostics": [
-                        {"code": "AUDIO_SIGNAL_AUTHORITY", "message": "signal"},
-                        {"code": "WHISPER_WORD_PROTECTION", "message": "none"},
-                        {"code": "FILLER_REMOVAL_DISABLED", "message": "disabled"},
+                        {"level": "info", "code": "AUDIO_SIGNAL_AUTHORITY", "message": "signal"},
+                        {"level": "info", "code": "WHISPER_WORD_PROTECTION", "message": "none"},
+                        {"level": "info", "code": "FILLER_REMOVAL_DISABLED", "message": "disabled"},
                     ],
                 }
 
@@ -136,6 +136,7 @@ class ParallelAutoProcessingTests(unittest.TestCase):
             analysis = json.loads(silence_output.read_text(encoding="utf-8"))
             self.assertEqual(analysis["silences"][0]["startUs"], 10_000_000 + 200_000)
             self.assertEqual(analysis["settings"]["fillerRemoval"], False)
+            self.assertTrue(all(set(item) == {"level", "code", "message"} for item in analysis["diagnostics"]))
             states = [json.loads(line)["state"] for line in progress.getvalue().splitlines()]
             self.assertIn("transcribing", states)
             self.assertIn("silence_analyzing", states)

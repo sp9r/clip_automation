@@ -370,9 +370,9 @@ def analyze_silences(
             "fillerRemoval": False,
         },
         "diagnostics": [
-            {"code": "AUDIO_SIGNAL_AUTHORITY", "message": "Silences came from FFmpeg silencedetect."},
-            {"code": "WHISPER_WORD_PROTECTION", "message": "No raw word intervals were supplied."},
-            {"code": "FILLER_REMOVAL_DISABLED", "message": "Filler classification and deletion were not run."},
+            {"level": "info", "code": "AUDIO_SIGNAL_AUTHORITY", "message": "Silences came from FFmpeg silencedetect."},
+            {"level": "info", "code": "WHISPER_WORD_PROTECTION", "message": "No raw word intervals were supplied."},
+            {"level": "info", "code": "FILLER_REMOVAL_DISABLED", "message": "Filler classification and deletion were not run."},
         ],
     }
     return apply_speech_protection(result, transcript)
@@ -436,6 +436,7 @@ def apply_speech_protection(
         if item.get("code") != "WHISPER_WORD_PROTECTION"
     ]
     result["diagnostics"].insert(1, {
+        "level": "info",
         "code": "WHISPER_WORD_PROTECTION",
         "message": f"Protected {len(words)} raw word intervals.",
     })

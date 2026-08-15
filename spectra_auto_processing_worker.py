@@ -196,6 +196,7 @@ def run_auto_processing(
         signal_result = apply_speech_protection(signal_result, relative_words)
         signal_result = shift_silence_analysis(signal_result, request["sourceStartUs"])
         signal_result["diagnostics"].append({
+            "level": "info",
             "code": "PARALLEL_SILENCE_ANALYSIS",
             "message": "Signal silence analysis overlapped Whisper transcription after one shared range extraction.",
         })

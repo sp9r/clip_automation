@@ -64,6 +64,7 @@ class SilenceDetectionTests(unittest.TestCase):
             self.assertEqual(result["settings"]["fillerRemoval"], False)
             self.assertEqual(result["diagnostics"][0]["code"], "AUDIO_SIGNAL_AUTHORITY")
             self.assertEqual(result["diagnostics"][2]["code"], "FILLER_REMOVAL_DISABLED")
+            self.assertTrue(all(set(item) == {"level", "code", "message"} for item in result["diagnostics"]))
             self.assertGreaterEqual(len(result["silences"][0]["removedRanges"]), 2)
             serialized = json.dumps(result, ensure_ascii=False)
             self.assertNotIn(str(media), serialized)

@@ -1243,3 +1243,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - video_editor側の`subtitleTemplate` user IDを受けられるよう、worker contractの識別子検証をbuilt-in固定からsafe identifierへ拡張した。path-like IDは従来どおり拒否する。
 - template本体、style、userData pathはworkerへ渡さず、`spectra.auto-caption.request.v1`の設定識別子だけを境界に通す。`edit_project.v1`と既存字幕アルゴリズムは変更していない。
 - `auto_caption_contract.py`と`tests/test_auto_caption_contract.py`のcontract回帰を更新した。
+
+## 2026-08-16 NIGHT 03 Auto Processing Silence Artifact Contract Fix
+
+- `silence_analysis.json`のdiagnosticsを、video_editor strict loaderが要求する`level`・`code`・`message`の3フィールドへ統一した。signal authority、Whisper speech protection、parallel analysisの全diagnosticをpath-free infoとして出力する。
+- NIGHT 01/02のsilence検出・cancel・atomic publish方針は維持し、filler removalは追加していない。これによりworkerのcompleted後にvideo_editor側のsilence validationで停止する契約不一致を解消した。
+- `test_silence_detection.py`、`test_spectra_auto_processing_worker.py`へdiagnostic schema回帰を追加。対象tests、full unittest 296件、compileall PASS。
