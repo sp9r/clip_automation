@@ -1,0 +1,212 @@
+import io
+import json
+import ast
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from auto_caption_contract import AutoCaptionContractError
+from spectra_caption_worker import (
+    WorkerCancelled,
+    WorkerFailure,
+    build_range_extract_command,
+    run_worker,
+)
+
+
+def request(media_path: str, *, mode: str = "auto") -> dict:
+    return {
+        "version": "spectra.auto-caption.request.v1",
+        "jobId": "worker-job-1",
+        "mediaPath": media_path,
+        "sourceStartUs": 10_000_000,
+        "sourceEndUs": 15_000_000,
+        "language": "ja",
+        "maxChars": 32,
+        "maxLines": 2,
+        "segmentationMode": mode,
+    }
+
+
+def fake_transcriber(_path: str, **kwargs) -> list[dict]:
+    if kwargs["cancel_event"].is_set():
+        raise WorkerCancelled("cancelled")
+    kwargs["progress_callback"](1.0, "done")
+    return [{
+        "start": 0.0,
+        "end": 1.2,
+        "text": " 私です",
+        "words": [
+            {"start": 0.5, "end": 0.8, "word": " 私", "probability": 0.91},
+            {"start": 0.9, "end": 1.1, "word": "です", "probability": 0.88},
+        ],
+    }]
+
+
+class FakeExtractor:
+    def __init__(self, *, cancel_after=False):
+        self.calls = []
+        self.created_path: Path | None = None
+        self.cancel_after = cancel_after
+
+    def __call__(self, media_path, source_start_us, source_end_us, temp_dir, cancel_event, progress):
+        self.calls.append((media_path, source_start_us, source_end_us))
+        self.created_path = Path(temp_dir) / "source-range.wav"
+        self.created_path.write_bytes(b"fake wav")
+        progress("preparing", 0.1, "prepared")
+        if self.cancel_after:
+            cancel_event.set()
+        return self.created_path
+
+
+def fake_captions(_transcript_path, _srt_path, **kwargs) -> dict:
+    return {
+        "method": "llm",
+        "captions": [{
+            "start": 0.5,
+            "end": 1.1,
+            "text": " 私です",
+            "start_word_id": 0,
+            "end_word_id": 1,
+            "text_status": "as_transcribed",
+        }],
+    }
+
+
+class SpectraCaptionWorkerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="spectra-worker-test-")
+        self.root = Path(self.temp.name)
+        self.media = self.root / "source with spaces.mp4"
+        self.media.write_bytes(b"fixture")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_range_command_is_argv_only_and_targets_requested_interval(self):
+        command = build_range_extract_command(
+            str(self.media), 10_000_000, 15_000_000, str(self.root / "range.wav"), ffmpeg_path="ffmpeg.exe"
+        )
+        self.assertEqual(command[0], "ffmpeg.exe")
+        self.assertIn("-ss", command)
+        self.assertEqual(command[command.index("-ss") + 1], "10.000000")
+        self.assertEqual(command[command.index("-t") + 1], "5.000000")
+        self.assertNotIn(" ".join(command), command)
+
+    def test_valid_request_preserves_raw_words_maps_range_and_cleans_temp(self):
+        extractor = FakeExtractor()
+        progress = io.StringIO()
+        output = self.root / "result.json"
+        with patch("spectra_caption_worker.generate_subtitles", side_effect=fake_captions):
+            result = run_worker(
+                request(str(self.media)), output_path=output, progress_stream=progress,
+                range_extractor=extractor, transcriber=fake_transcriber,
+            )
+        self.assertEqual(extractor.calls[0][1:], (10_000_000, 15_000_000))
+        self.assertEqual(result["rawWords"][0]["text"], " 私")
+        self.assertEqual(result["rawWords"][0]["startUs"], 10_500_000)
+        self.assertEqual(result["rawWords"][0]["id"], "source-word:0")
+        self.assertEqual(result["captions"][0]["sourceWordIds"], ["source-word:0", "source-word:1"])
+        self.assertEqual(result["captions"][0]["startUs"], 10_500_000)
+        self.assertEqual(result["diagnostics"][0]["code"], "NO_FINE_ACOUSTIC_ALIGNMENT")
+        self.assertTrue(output.is_file())
+        self.assertFalse(extractor.created_path.exists())
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        self.assertEqual([event["state"] for event in events], ["preparing", "preparing", "transcribing", "transcribing", "segmenting", "completed"])
+        self.assertNotIn(str(self.media), output.read_text(encoding="utf-8"))
+
+    def test_high_quality_success_and_rule_fallback_are_explicit(self):
+        with patch("spectra_caption_worker.generate_subtitles", return_value={
+            "method": "llm", "captions": [{"start": 0.5, "end": 1.1, "text": " 私です", "start_word_id": 0, "end_word_id": 1, "text_status": "as_transcribed"}]
+        }):
+            result = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        self.assertFalse(result["fallback"]["used"])
+        with patch("spectra_caption_worker.generate_subtitles", return_value={
+            "method": "llm+fallback", "captions": [{"start": 0.5, "end": 1.1, "text": " 私です", "start_word_id": 0, "end_word_id": 1, "text_status": "as_transcribed"}]
+        }):
+            result = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        self.assertTrue(result["fallback"]["used"])
+        self.assertEqual(result["diagnostics"][1]["code"], "LLM_SEGMENTATION_FALLBACK")
+
+    def test_rule_mode_does_not_claim_llm_fallback(self):
+        captured = {}
+
+        def generator(_transcript_path, _srt_path, **kwargs):
+            captured.update(kwargs)
+            return {"method": "heuristic", "captions": [{"start": 0.5, "end": 1.1, "text": " 私です", "start_word_id": 0, "end_word_id": 1, "text_status": "as_transcribed"}]}
+
+        with patch("spectra_caption_worker.generate_subtitles", side_effect=generator):
+            result = run_worker(request(str(self.media), mode="rule"), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        self.assertFalse(captured["use_llm"])
+        self.assertFalse(result["fallback"]["used"])
+        self.assertEqual(result["diagnostics"][1]["code"], "RULE_SEGMENTATION")
+
+    def test_malformed_request_and_missing_media_fail_without_result(self):
+        malformed = request(str(self.media))
+        malformed["sourceStartUs"] = 1.5
+        with self.assertRaises(AutoCaptionContractError):
+            run_worker(malformed)
+        progress = io.StringIO()
+        missing = request(str(self.root / "missing.mp4"))
+        with self.assertRaises(WorkerFailure):
+            run_worker(missing, progress_stream=progress)
+        self.assertIn('"errorCode":"MEDIA_NOT_FOUND"', progress.getvalue())
+
+    def test_cancel_and_transcriber_failure_cleanup_temporary_range(self):
+        cancelled = FakeExtractor(cancel_after=True)
+        with self.assertRaises(WorkerCancelled):
+            run_worker(request(str(self.media)), range_extractor=cancelled, transcriber=fake_transcriber)
+        self.assertFalse(cancelled.created_path.exists())
+        failed = FakeExtractor()
+
+        def failing_transcriber(_path: str, **_kwargs):
+            raise RuntimeError("transcriber failed")
+
+        with self.assertRaises(RuntimeError):
+            run_worker(request(str(self.media)), range_extractor=failed, transcriber=failing_transcriber)
+        self.assertFalse(failed.created_path.exists())
+
+    def test_worker_imports_only_transcription_and_caption_contracts(self):
+        worker_path = Path(__file__).resolve().parents[1] / "spectra_caption_worker.py"
+        tree = ast.parse(worker_path.read_text(encoding="utf-8"))
+        imported = {
+            alias.name.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        imported.update(
+            alias.name.split(".")[0]
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and node.module
+            for alias in node.names
+        )
+        self.assertNotIn("pipeline", imported)
+        self.assertNotIn("planning_pipeline", imported)
+        self.assertNotIn("highlight", imported)
+
+    def test_cli_failure_progress_keeps_request_job_id(self):
+        missing = request(str(self.root / "missing.mp4"))
+        request_path = self.root / "request.json"
+        progress_path = self.root / "progress.jsonl"
+        request_path.write_text(json.dumps(missing), encoding="utf-8")
+        from spectra_caption_worker import main
+
+        self.assertEqual(
+            main([
+                "--request", str(request_path),
+                "--output", str(self.root / "result.json"),
+                "--progress", str(progress_path),
+            ]),
+            1,
+        )
+        events = [json.loads(line) for line in progress_path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(events[-1]["jobId"], "worker-job-1")
+        self.assertEqual(events[-1]["errorCode"], "WORKER_FAILED")
+
+
+if __name__ == "__main__":
+    unittest.main()

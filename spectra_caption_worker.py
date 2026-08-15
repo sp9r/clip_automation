@@ -1,0 +1,413 @@
+"""Dedicated Spectra auto-caption worker.
+
+The worker intentionally owns only bounded transcription and caption
+segmentation.  It does not import or execute jumpcut, planning, highlight,
+render, publish, or the legacy editor pipeline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import math
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Callable, TextIO
+
+from auto_caption_contract import (
+    RESULT_VERSION,
+    AutoCaptionContractError,
+    parse_request,
+    parse_result,
+)
+from caption import generate_subtitles
+from transcribe import transcribe_video
+
+
+PROGRESS_VERSION = "spectra.auto-caption.progress.v1"
+DEFAULT_WHISPER_MODEL = "large-v3"
+DEFAULT_CAPTION_MODEL = "qwen2.5:14b"
+DEFAULT_CAPTION_TIMEOUT_SECONDS = 120
+
+
+class WorkerCancelled(RuntimeError):
+    """Raised when the worker receives cancellation or parent termination."""
+
+
+class WorkerFailure(RuntimeError):
+    """Raised for a worker failure that must not publish a result."""
+
+
+def _seconds_decimal(microseconds: int) -> str:
+    return f"{microseconds // 1_000_000}.{microseconds % 1_000_000:06d}"
+
+
+def build_range_extract_command(
+    media_path: str,
+    source_start_us: int,
+    source_end_us: int,
+    output_path: str,
+    *,
+    ffmpeg_path: str | None = None,
+) -> list[str]:
+    """Build an argv-only accurate audio extraction command."""
+
+    if source_end_us <= source_start_us:
+        raise ValueError("source range must have positive duration")
+    executable = ffmpeg_path or os.environ.get("SPECTRA_FFMPEG") or shutil.which("ffmpeg")
+    if not executable:
+        raise WorkerFailure("FFmpegが見つかりません。")
+    return [
+        executable,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        media_path,
+        "-ss",
+        _seconds_decimal(source_start_us),
+        "-t",
+        _seconds_decimal(source_end_us - source_start_us),
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "pcm_s16le",
+        output_path,
+    ]
+
+
+def _terminate_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)
+
+
+def extract_source_range(
+    media_path: str,
+    source_start_us: int,
+    source_end_us: int,
+    temp_dir: Path,
+    cancel_event: threading.Event,
+    progress: Callable[[str, float, str], None],
+    *,
+    popen_factory: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+) -> Path:
+    """Decode only the requested source range into a temporary mono WAV."""
+
+    output_path = temp_dir / "source-range.wav"
+    command = build_range_extract_command(media_path, source_start_us, source_end_us, str(output_path))
+    progress("preparing", 0.10, "selected source rangeを準備中")
+    process = popen_factory(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False)
+    while process.poll() is None:
+        if cancel_event.is_set():
+            _terminate_process(process)
+            raise WorkerCancelled("処理をキャンセルしました。")
+        time.sleep(0.05)
+    stdout, stderr = process.communicate()
+    if cancel_event.is_set():
+        raise WorkerCancelled("処理をキャンセルしました。")
+    if process.returncode != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
+        # FFmpeg stderr can contain the absolute input/output path. Keep the
+        # process diagnostic private to avoid leaking local paths through the
+        # worker contract or its machine-readable error stream.
+        raise WorkerFailure("音声区間の抽出に失敗しました。")
+    return output_path
+
+
+class ProgressEmitter:
+    def __init__(self, job_id: str, stream: TextIO | None = None, *, close_stream: bool = False):
+        self.job_id = job_id
+        self.stream = stream
+        self.close_stream = close_stream
+
+    def emit(self, state: str, ratio: float, message: str, *, error_code: str | None = None) -> None:
+        if self.stream is None:
+            return
+        payload = {
+            "version": PROGRESS_VERSION,
+            "jobId": self.job_id,
+            "state": state,
+            "ratio": max(0.0, min(1.0, float(ratio))),
+            "message": str(message),
+        }
+        if error_code:
+            payload["errorCode"] = error_code
+        self.stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self.stream.flush()
+
+    def close(self) -> None:
+        if self.close_stream and self.stream is not None:
+            self.stream.close()
+
+
+def _microseconds(seconds: object) -> int:
+    value = float(seconds)
+    if not math.isfinite(value) or value < 0:
+        raise WorkerFailure("Whisper timingが不正です。")
+    return int(round(value * 1_000_000))
+
+
+def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
+    words = []
+    for segment in transcript:
+        for word in segment.get("words") or []:
+            text = str(word.get("word", ""))
+            if not text:
+                continue
+            start_us = source_start_us + _microseconds(word.get("start", 0.0))
+            end_us = source_start_us + _microseconds(word.get("end", word.get("start", 0.0)))
+            if end_us < start_us:
+                raise WorkerFailure("Whisper word timingが逆行しています。")
+            item = {
+                "id": f"source-word:{len(words)}",
+                "text": text,
+                "startUs": start_us,
+                "endUs": end_us,
+            }
+            probability = word.get("probability")
+            if probability is not None:
+                item["confidence"] = float(probability)
+            words.append(item)
+    if not words:
+        raise WorkerFailure("発話を検出できませんでした。")
+    return words
+
+
+def _method_metadata(method: str, segmentation_mode: str) -> tuple[str, bool, str | None, list[dict]]:
+    if method == "llm":
+        return "llm", False, None, []
+    if method == "llm+fallback":
+        return "rule_fallback", True, "LLM semantic segmentation was unavailable; rule segmentation was used.", [{
+            "level": "warning",
+            "code": "LLM_SEGMENTATION_FALLBACK",
+            "message": "LLM semantic segmentation was unavailable; rule segmentation was used.",
+        }]
+    if method == "heuristic" and segmentation_mode == "rule":
+        return "caption_algorithm", False, None, [{
+            "level": "info",
+            "code": "RULE_SEGMENTATION",
+            "message": "Rule-based caption segmentation was explicitly requested.",
+        }]
+    raise WorkerFailure("caption segmentation method is unsupported")
+
+
+def _build_result(
+    request: dict,
+    transcript: list[dict],
+    caption_result: dict,
+    *,
+    whisper_model: str,
+) -> dict:
+    source_start_us = request["sourceStartUs"]
+    source_end_us = request["sourceEndUs"]
+    raw_words = _raw_words(transcript, source_start_us)
+    provenance, fallback_used, fallback_reason, diagnostics = _method_metadata(
+        str(caption_result.get("method", "")), request["segmentationMode"]
+    )
+    diagnostics = [{
+        "level": "info",
+        "code": "NO_FINE_ACOUSTIC_ALIGNMENT",
+        "message": "Whisper word timing is preserved; character-level acoustic alignment is not available.",
+    }, *diagnostics]
+    captions = []
+    for index, caption in enumerate(caption_result.get("captions") or []):
+        start_word_id = caption.get("start_word_id")
+        end_word_id = caption.get("end_word_id")
+        if not isinstance(start_word_id, int) or not isinstance(end_word_id, int):
+            raise WorkerFailure("caption word ownershipがありません。")
+        if start_word_id < 0 or end_word_id < start_word_id or end_word_id >= len(raw_words):
+            raise WorkerFailure("caption word ownershipの範囲が不正です。")
+        start_us = source_start_us + _microseconds(caption.get("start", 0.0))
+        end_us = source_start_us + _microseconds(caption.get("end", 0.0))
+        captions.append({
+            "id": f"caption:{index}",
+            "text": str(caption.get("text", "")),
+            "sourceWordIds": [word["id"] for word in raw_words[start_word_id : end_word_id + 1]],
+            "startUs": start_us,
+            "endUs": end_us,
+            "textStatus": str(caption.get("text_status", "as_transcribed")),
+            "provenance": provenance,
+        })
+    if not captions:
+        raise WorkerFailure("caption algorithm produced no usable captions")
+    result = {
+        "version": RESULT_VERSION,
+        "jobId": request["jobId"],
+        "sourceStartUs": source_start_us,
+        "sourceEndUs": source_end_us,
+        "language": request["language"],
+        "provider": "faster-whisper+caption.py",
+        "model": whisper_model,
+        "rawWords": raw_words,
+        "captions": captions,
+        "diagnostics": diagnostics,
+        "fallback": {"used": fallback_used, **({"reason": fallback_reason} if fallback_reason else {})},
+    }
+    try:
+        return parse_result(result)
+    except AutoCaptionContractError as exc:
+        raise WorkerFailure(f"worker result validation failed: {exc}") from exc
+
+
+def _write_json_atomically(target: Path, payload: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def run_worker(
+    request_input: dict,
+    *,
+    output_path: str | Path | None = None,
+    progress_stream: TextIO | None = None,
+    cancel_event: threading.Event | None = None,
+    transcriber: Callable[..., list[dict]] = transcribe_video,
+    range_extractor: Callable[..., Path] = extract_source_range,
+    whisper_model: str = DEFAULT_WHISPER_MODEL,
+    caption_model: str = DEFAULT_CAPTION_MODEL,
+    caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
+) -> dict:
+    request = parse_request(request_input)
+    cancel_event = cancel_event or threading.Event()
+    progress = ProgressEmitter(request["jobId"], progress_stream)
+    media_path = Path(request["mediaPath"]).expanduser().resolve()
+    if not media_path.is_file():
+        progress.emit("failed", 0.0, "入力メディアが見つかりません。", error_code="MEDIA_NOT_FOUND")
+        raise WorkerFailure("入力メディアが見つかりません。")
+    if cancel_event.is_set():
+        progress.emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
+        raise WorkerCancelled("処理をキャンセルしました。")
+
+    with tempfile.TemporaryDirectory(prefix="spectra-caption-worker-") as temporary:
+        temp_dir = Path(temporary)
+        progress.emit("preparing", 0.0, "自動字幕workerを準備中")
+        audio_path = range_extractor(
+            str(media_path), request["sourceStartUs"], request["sourceEndUs"], temp_dir, cancel_event, progress.emit
+        )
+        if cancel_event.is_set():
+            raise WorkerCancelled("処理をキャンセルしました。")
+        transcript_path = temp_dir / "transcript.json"
+        with transcript_path.open("w", encoding="utf-8") as file:
+            json.dump([], file)
+        progress.emit("transcribing", 0.15, "Whisperで単語時刻を取得中")
+
+        def report_transcription(ratio: float, _message: str) -> None:
+            progress.emit("transcribing", 0.15 + max(0.0, min(1.0, ratio)) * 0.55, "Whisperで単語時刻を取得中")
+
+        with contextlib.redirect_stdout(sys.stderr):
+            transcript = transcriber(
+                str(audio_path),
+                model_size=whisper_model,
+                output_json=str(transcript_path),
+                language=request["language"],
+                progress_callback=report_transcription,
+                cancel_event=cancel_event,
+            )
+        if cancel_event.is_set():
+            raise WorkerCancelled("処理をキャンセルしました。")
+        transcript_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
+        progress.emit("segmenting", 0.72, "字幕区切りを生成中")
+        use_llm = request["segmentationMode"] in {"auto", "llm"}
+        with contextlib.redirect_stdout(sys.stderr):
+            caption_result = generate_subtitles(
+                str(transcript_path),
+                str(temp_dir / "captions.srt"),
+                use_llm=use_llm,
+                model=caption_model,
+                timeout=caption_timeout,
+                max_chars=request["maxChars"],
+                max_lines=request.get("maxLines", 2),
+            )
+        if cancel_event.is_set():
+            raise WorkerCancelled("処理をキャンセルしました。")
+        result = _build_result(request, transcript, caption_result, whisper_model=whisper_model)
+        if output_path is not None:
+            _write_json_atomically(Path(output_path), result)
+        progress.emit("completed", 1.0, "自動字幕を完了しました。")
+        return result
+
+
+def _load_request(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WorkerFailure("request JSONを読み込めません。") from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Spectra bounded auto-caption worker")
+    parser.add_argument("--request", required=True, help="Stage 1 request JSON")
+    parser.add_argument("--output", required=True, help="Stage 1 result JSON")
+    parser.add_argument("--progress", help="JSONL progress output path; default is stdout")
+    parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
+    parser.add_argument("--caption-model", default=DEFAULT_CAPTION_MODEL)
+    parser.add_argument("--caption-timeout", type=int, default=DEFAULT_CAPTION_TIMEOUT_SECONDS)
+    args = parser.parse_args(argv)
+    cancel_event = threading.Event()
+
+    def request_cancel(_signum: int, _frame: object) -> None:
+        cancel_event.set()
+
+    signal.signal(signal.SIGINT, request_cancel)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, request_cancel)
+    progress_file: TextIO | None = None
+    job_id = "unknown"
+    try:
+        request_payload = _load_request(Path(args.request))
+        if isinstance(request_payload.get("jobId"), str):
+            job_id = request_payload["jobId"]
+        if args.progress:
+            progress_path = Path(args.progress)
+            progress_path.parent.mkdir(parents=True, exist_ok=True)
+            progress_file = progress_path.open("w", encoding="utf-8")
+        else:
+            progress_file = sys.stdout
+        run_worker(
+            request_payload,
+            output_path=args.output,
+            progress_stream=progress_file,
+            cancel_event=cancel_event,
+            whisper_model=args.whisper_model,
+            caption_model=args.caption_model,
+            caption_timeout=args.caption_timeout,
+        )
+        return 0
+    except WorkerCancelled as exc:
+        if progress_file is not None:
+            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
+        print(str(exc), file=sys.stderr)
+        return 2
+    except (WorkerFailure, AutoCaptionContractError, ValueError) as exc:
+        if progress_file is not None:
+            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code="WORKER_FAILED")
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        if args.progress and progress_file is not None:
+            progress_file.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
