@@ -1,5 +1,12 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-15 Standalone Auto Caption Bridge
+
+- `caption_bridge.py`を追加。既存の`transcribe.py`（faster-whisper word timestamps）と`caption.py`の境界アルゴリズムを実行し、`spectra.caption_bridge.v1`のword-bearing transcript JSONだけを一時出力する。
+- bridgeはrun、planning、highlight、publish、既存のcaption/transcript正本を変更しない。video_editorとは外部process boundaryで接続し、video_editorからclip_automation moduleを直接importしない。
+- `transcribe_video()`へlanguage引数を追加したが既定値は従来どおり`ja`。caption生成はbridge既定でOllamaを使わないheuristic経路とし、必要時だけ`--use-llm`を明示する。
+- 生成合成日本語音声/videoでlarge-v3 CUDA実行と字幕1件・word timing出力を受入確認。`tests/test_caption_bridge.py`を追加。
+
 ## Phase 3.4 CLOSED / Step 3.5A checkpoint (2026-08-15)
 
 - Accepted branch/HEAD at checkpoint start: `refactor/split-video-editor` / `708bacc55592d53f585c0669d8584c21e7c992d6`.
