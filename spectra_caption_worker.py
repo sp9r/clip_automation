@@ -320,7 +320,9 @@ def run_worker(
                 str(audio_path),
                 model_size=whisper_model,
                 output_json=str(transcript_path),
-                language=request["language"],
+                # The UI contract uses "auto" as a portable sentinel.  The
+                # faster-whisper API uses None for language detection.
+                language=None if request["language"] == "auto" else request["language"],
                 progress_callback=report_transcription,
                 cancel_event=cancel_event,
             )

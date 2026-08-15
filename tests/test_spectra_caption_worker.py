@@ -188,6 +188,17 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertNotIn("planning_pipeline", imported)
         self.assertNotIn("highlight", imported)
 
+    def test_auto_language_uses_whisper_language_detection(self):
+        captured = {}
+
+        def transcriber(_path: str, **kwargs):
+            captured["language"] = kwargs["language"]
+            return fake_transcriber(_path, **kwargs)
+
+        with patch("spectra_caption_worker.generate_subtitles", side_effect=fake_captions):
+            run_worker({**request(str(self.media)), "language": "auto"}, range_extractor=FakeExtractor(), transcriber=transcriber)
+        self.assertIsNone(captured["language"])
+
     def test_cli_failure_progress_keeps_request_job_id(self):
         missing = request(str(self.root / "missing.mp4"))
         request_path = self.root / "request.json"
