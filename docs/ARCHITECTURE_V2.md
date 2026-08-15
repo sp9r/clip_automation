@@ -44,7 +44,8 @@ flowchart LR
 |---|---|---|---|
 | `download.py` / `pipeline.py` acquire | YouTube・ローカル動画取得 | `clip_automation` | 維持 |
 | `transcribe.py` | Whisper文字起こし・word時刻 | `clip_automation` transcript生成 | 維持 |
-| `jumpcut.py` | 無音・フィラー除去、EDL、clean transcript | `clip_automation` 解析・区間候補 | 維持。将来のedit plan入力へ整理 |
+| `silence_detection.py` | 音声信号ベースの無音検出、EDL、clean transcript | `clip_automation` 解析・区間候補 | Stage 7 production path。フィラー削除なし |
+| `jumpcut.py` | legacyの無音・フィラー除去、EDL、clean transcript | legacy互換 / 既存run | 維持。production silence authorityには使わない |
 | `caption.py` / `subtitle_project.py` | 字幕分割、SRT/ASS、字幕project v1 | `clip_automation` 字幕生成 | 維持 |
 | `timeline_project.py` / `timeline_preparation.py` | `caption_project.v2.json`と`transcript_words.json` | `clip_automation`内の字幕専用互換資産 | 汎用化しない |
 | `highlight.py` / `feedback.py` | 旧LLM候補抽出、候補検証、feedback | legacy互換。新planning pathの入力資産 | 削除・破壊的変更をしない |
@@ -121,7 +122,8 @@ flowchart TD
 |---|---|---|---|
 | 入力動画 | run内の取得済みsourceまたは指定local file | `clip_automation` | `source_media`から参照。editorはpathを所有しない |
 | `transcript.json` | Whisperの原文・segment/word | `clip_automation` | 編集禁止の入力資料 |
-| `edl.json` | 無音・フィラー後のsource区間 | `clip_automation` | 解析成果物。必要ならedit planへ変換 |
+| `silence_analysis.json` | 音声信号silence、keep range、削除候補、診断 | `clip_automation` | Stage 7 silence analysisの整数µs正本 |
+| `edl.json` | silence cut後のsource区間（既存consumer向け秒表現） | `clip_automation` | 互換解析成果物。必要ならedit planへ変換 |
 | `clean_transcript.json` | jumpcut後の文字起こし | `clip_automation` | 字幕・候補の入力 |
 | `transcript_words.json` | 不変word IDとsource/timeline時刻 | `clip_automation` | 字幕専用正本。直接汎用化しない |
 | `caption_project.v2.json` | 字幕の範囲、表示文字、style、revision | `clip_automation` / legacy caption editor | 字幕モデルとして保持 |

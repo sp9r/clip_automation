@@ -1195,4 +1195,13 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - `tests/test_processing_device.py`を追加。userData round-trip、malformed fallback、policy mapping、GPU status/failureを検証。全283 tests、compileall、editor_frontend build PASS。
 - v2の外部video_editor rendererは内部encoder policyを保持する。edit_project.v1へbackendを追加せず、別repoのrenderer境界を越えてmachine settingを固定しない。
 
+## 2026-08-16 Stage 7 High-Precision Silence Detection
+
+- productionの無音カットは`silence_detection.py`へ分離した。FFmpeg `silencedetect`の音声信号を判定authorityとし、Whisper raw word intervalはspeech protectionだけに使う。
+- Naturalはmin silence 0.60秒 / retain pause 0.18秒、Strongは0.40秒 / 0.10秒。結果は`silence_analysis.json`へ整数µsの`silences`、`keepRanges`、`removedDurationUs`、settings、diagnosticsとして保存する。
+- フィラー分類・フィラー削除はStage 7の対象外であり、生成結果へ`fillerRemoval=false`と無効診断を残す。`clean_transcript.json`もwordを削除せずkeep range後の時刻へ写像する。
+- 生成QA media約103.241秒でNaturalを実測し、28 silence intervals、29 keep ranges、削除候補21,024,959µsを確認した。media absolute pathの漏洩はなかった。
+- legacy stage IDと`jumpcut.py`は既存run・互換hookのため残すが、通常production executionでは呼ばない。Phase 6の明示注入hookテストは維持し、通常値は`None`である。
+- 全288 tests、compileall PASS。未追跡の既存ユーザー変更は未stage・未削除。次のStageへ進める前の今回のhardeningはここで完了。
+
 ---

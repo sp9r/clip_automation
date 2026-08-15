@@ -26,7 +26,7 @@ Phase 7の投稿、YouTube/TikTok/Instagram、OAuth、thumbnail、旧editor削�
 |---|---:|---|
 | acquire | 0.10 | source media |
 | transcribe | 0.25 | `transcript.json` |
-| jumpcut | 0.05 | `edl.json`, `clean_transcript.json` |
+| jumpcut | 0.05 | `edl.json`, `clean_transcript.json`, `silence_analysis.json` |
 | captions | 0.10 | `captions.srt`, `caption_project.json`, `caption_project.v2.json`, `transcript_words.json`, `migration_report.json` |
 | planning | 0.15 | planning manifest、candidate/evaluation/decision、全clip plan/project |
 | render | 0.35 | `render_manifest.v1.json`とclip出力 |

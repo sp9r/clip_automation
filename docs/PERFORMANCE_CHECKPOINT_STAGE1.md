@@ -54,6 +54,14 @@ WDDM環境の`nvidia-smi` process memory attributionは権限制約で限定的�
 
 Stage 1ではarchitecture変更、backend設定変更、production pipeline変更を行わない。
 
+## 2026-08-16 Stage 7: High-Precision Silence Detection
+
+Stage 7では、旧`jumpcut.py`を無音判定へ直接利用せず、`silence_detection.py`のFFmpeg `silencedetect`を音声信号authorityとして使う経路を追加した。Whisper raw word intervalは、検出済み削除候補を保護するためだけに使い、word gapから無音を推定しない。フィラー分類・フィラー削除は行わない。
+
+生成済みの安全な日本語QA media（約103.241秒）の読み取り専用実測では、Natural設定で28 silence intervals、29 keep ranges、削除候補21,024,959µsを得た。結果の`silence_analysis.json`は整数µsで、`AUDIO_SIGNAL_AUTHORITY`、`WHISPER_WORD_PROTECTION`、`FILLER_REMOVAL_DISABLED`を記録した。出力にmedia absolute pathは含めない。
+
+Stage 7の対象はsilence cutだけであり、filler removal、planning、highlight、publishへ拡張していない。既存manifest互換のstage ID `jumpcut`とlegacy `jumpcut.py`は残すが、通常production pipelineは新解析器を使う。
+
 ## Stage 3: Whisper worker lifecycle benchmark (2026-08-15)
 
 Stage 1で計測した31.508秒の`model load + inference`境界を分離するため、生成QA media `stage8-ja.mp4`の先頭5秒を、同一process内の`WhisperModelCache`へ2回投入した。実行は`large-v3`、`device=cuda`、`compute_type=float16`、`segmentationMode=rule`である。
