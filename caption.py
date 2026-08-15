@@ -279,6 +279,57 @@ def _ollama_generate(prompt: str, model: str, timeout: int) -> str:
     return str(envelope.get("response", ""))
 
 
+def get_ollama_runtime_diagnostic(model: str, timeout: float = 2.0) -> dict:
+    """Read official Ollama /api/ps runtime state without changing server settings."""
+
+    model_name = str(model)
+    if not model_name or "/" in model_name or "\\" in model_name:
+        model_name = "configured-model"
+    request = urllib.request.Request("http://localhost:11434/api/ps", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return {"status": "unavailable", "model": model_name, "reason": "ollama_api_unavailable"}
+
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return {"status": "unavailable", "model": model_name, "reason": "invalid_ollama_runtime"}
+    loaded = next(
+        (
+            item for item in models
+            if isinstance(item, dict)
+            and item.get("name") in {model, model_name}
+            or isinstance(item, dict)
+            and item.get("model") in {model, model_name}
+        ),
+        None,
+    )
+    if loaded is None:
+        return {"status": "unavailable", "model": model_name, "reason": "model_not_loaded"}
+
+    try:
+        total_bytes = int(loaded["size"])
+        vram_bytes = int(loaded["size_vram"])
+    except (KeyError, TypeError, ValueError):
+        return {"status": "unavailable", "model": model_name, "reason": "runtime_memory_unavailable"}
+    if total_bytes <= 0 or vram_bytes < 0:
+        return {"status": "unavailable", "model": model_name, "reason": "runtime_memory_invalid"}
+    if vram_bytes == 0:
+        status = "cpu"
+    elif vram_bytes >= total_bytes:
+        status = "gpu"
+    else:
+        status = "mixed"
+    return {
+        "status": status,
+        "model": model_name,
+        "sizeBytes": total_bytes,
+        "vramBytes": vram_bytes,
+        "source": "ollama_api_ps",
+    }
+
+
 def _build_subtitles_from_caption_texts(
     words: list[dict], captions: list[str]
 ) -> list[dict]:

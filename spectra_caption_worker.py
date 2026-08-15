@@ -12,6 +12,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -28,7 +29,7 @@ from auto_caption_contract import (
     parse_request,
     parse_result,
 )
-from caption import generate_subtitles
+from caption import generate_subtitles, get_ollama_runtime_diagnostic
 from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelCache, transcribe_video
 
 
@@ -185,6 +186,13 @@ def _path_free_value(value: object, *, fallback: str) -> str:
     return text[:256]
 
 
+def _safe_model_value(value: object, *, fallback: str = "configured-model") -> str:
+    text = str(value)
+    if re.fullmatch(r"[A-Za-z0-9_.:@+\-]{1,128}", text):
+        return text
+    return fallback
+
+
 def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
     if not runtime:
         return []
@@ -197,6 +205,27 @@ def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
         "WHISPER_CACHE": f"cache={'warm' if runtime.get('cacheHit') is True else 'cold'}",
     }
     return [{"level": "info", "code": code, "message": message} for code, message in values.items()]
+
+
+def _caption_runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
+    if not runtime:
+        return []
+    status = runtime.get("status")
+    if status not in {"gpu", "cpu", "mixed", "unavailable"}:
+        status = "unavailable"
+    model = _safe_model_value(runtime.get("model"))
+    entries = [
+        {"level": "info" if status != "unavailable" else "warning", "code": "CAPTION_AI_RUNTIME", "message": f"status={status}"},
+        {"level": "info", "code": "CAPTION_AI_MODEL", "message": f"model={model}"},
+    ]
+    for key, code_suffix, label in (("sizeBytes", "MODEL_SIZE_BYTES", "modelBytes"), ("vramBytes", "VRAM_BYTES", "vramBytes")):
+        value = runtime.get(key)
+        if isinstance(value, int) and value >= 0:
+            entries.append({"level": "info", "code": f"CAPTION_AI_{code_suffix}", "message": f"{label}={value}"})
+    reason = _path_free_value(runtime.get("reason") or "none", fallback="none")
+    if status == "unavailable" or reason != "none":
+        entries.append({"level": "warning", "code": "CAPTION_AI_RUNTIME_REASON", "message": f"reason={reason}"})
+    return entries
 
 
 def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
@@ -250,6 +279,7 @@ def _build_result(
     *,
     whisper_model: str,
     whisper_runtime: dict | None = None,
+    caption_runtime: dict | None = None,
 ) -> dict:
     source_start_us = request["sourceStartUs"]
     source_end_us = request["sourceEndUs"]
@@ -261,7 +291,7 @@ def _build_result(
         "level": "info",
         "code": "NO_FINE_ACOUSTIC_ALIGNMENT",
         "message": "Whisper word timing is preserved; character-level acoustic alignment is not available.",
-    }, *diagnostics, *_runtime_diagnostic_entries(whisper_runtime)]
+    }, *diagnostics, *_runtime_diagnostic_entries(whisper_runtime), *_caption_runtime_diagnostic_entries(caption_runtime)]
     captions = []
     for index, caption in enumerate(caption_result.get("captions") or []):
         start_word_id = caption.get("start_word_id")
@@ -325,6 +355,7 @@ def run_worker(
     caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
     acceleration_mode: AccelerationMode = "auto",
     model_cache: WhisperModelCache | None = None,
+    collect_caption_runtime: bool = False,
 ) -> dict:
     request = parse_request(request_input)
     cancel_event = cancel_event or threading.Event()
@@ -394,6 +425,7 @@ def run_worker(
         transcript_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
         progress.emit("segmenting", 0.72, "字幕区切りを生成中")
         use_llm = request["segmentationMode"] in {"auto", "llm"}
+        caption_runtime = None
         with contextlib.redirect_stdout(sys.stderr):
             caption_result = generate_subtitles(
                 str(transcript_path),
@@ -404,6 +436,14 @@ def run_worker(
                 max_chars=request["maxChars"],
                 max_lines=request.get("maxLines", 2),
             )
+        if collect_caption_runtime and use_llm:
+            caption_runtime = get_ollama_runtime_diagnostic(caption_model)
+            progress.emit(
+                "segmenting",
+                0.9,
+                "字幕AIのruntimeを確認中",
+                diagnostics=_caption_runtime_diagnostic_entries(caption_runtime),
+            )
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
         result = _build_result(
@@ -412,6 +452,7 @@ def run_worker(
             caption_result,
             whisper_model=whisper_model,
             whisper_runtime=whisper_runtime,
+            caption_runtime=caption_runtime,
         )
         if output_path is not None:
             _write_json_atomically(Path(output_path), result)
@@ -465,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             caption_model=args.caption_model,
             caption_timeout=args.caption_timeout,
             acceleration_mode=args.acceleration_mode,
+            collect_caption_runtime=True,
         )
         return 0
     except WorkerCancelled as exc:

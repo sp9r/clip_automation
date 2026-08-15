@@ -130,6 +130,7 @@ def run_server(
                     cancel_event=event,
                     model_cache=cache,
                     acceleration_mode=acceleration_mode,
+                    **({"collect_caption_runtime": True} if worker_runner is run_worker else {}),
                 )
                 writer.write({
                     "version": SERVER_EVENT_VERSION,
