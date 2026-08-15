@@ -30,6 +30,7 @@ from auto_caption_contract import (
     parse_result,
 )
 from caption import generate_subtitles, get_ollama_runtime_diagnostic
+from job_control import PipelineCancelled
 from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelCache, transcribe_video
 
 
@@ -391,9 +392,12 @@ def run_worker(
         temp_dir = Path(temporary)
         progress.emit("preparing", 0.0, "自動字幕workerを準備中")
         if prepared_audio_path is None:
-            audio_path = range_extractor(
-                str(media_path), request["sourceStartUs"], request["sourceEndUs"], temp_dir, cancel_event, progress.emit
-            )
+            try:
+                audio_path = range_extractor(
+                    str(media_path), request["sourceStartUs"], request["sourceEndUs"], temp_dir, cancel_event, progress.emit
+                )
+            except PipelineCancelled as exc:
+                raise WorkerCancelled("処理をキャンセルしました。") from exc
         else:
             audio_path = Path(prepared_audio_path).resolve()
             if not audio_path.is_file() or audio_path.stat().st_size <= 0:
@@ -435,6 +439,8 @@ def run_worker(
                     diagnostics_callback=report_runtime,
                     model_cache=model_cache,
                 )
+        except PipelineCancelled as exc:
+            raise WorkerCancelled("処理をキャンセルしました。") from exc
         except WhisperAccelerationError as exc:
             progress.emit(
                 "failed",

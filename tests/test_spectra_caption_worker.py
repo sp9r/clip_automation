@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from auto_caption_contract import AutoCaptionContractError
+from job_control import PipelineCancelled
 from spectra_caption_worker import (
     WorkerCancelled,
     WorkerFailure,
@@ -168,6 +169,19 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             run_worker(request(str(self.media)), range_extractor=failed, transcriber=failing_transcriber)
         self.assertFalse(failed.created_path.exists())
+
+        cancelled_by_pipeline = FakeExtractor()
+
+        def pipeline_cancelled_transcriber(_path: str, **_kwargs):
+            raise PipelineCancelled("cancelled")
+
+        with self.assertRaises(WorkerCancelled):
+            run_worker(
+                request(str(self.media)),
+                range_extractor=cancelled_by_pipeline,
+                transcriber=pipeline_cancelled_transcriber,
+            )
+        self.assertFalse(cancelled_by_pipeline.created_path.exists())
 
     def test_worker_imports_only_transcription_and_caption_contracts(self):
         worker_path = Path(__file__).resolve().parents[1] / "spectra_caption_worker.py"
