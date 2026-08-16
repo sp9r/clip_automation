@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from caption_boundary_v2 import optimize_boundaries
 from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
-from caption_text import align_caption_word_ownership, normalize_caption_display_text
+from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text
 
 
 TARGET_MIN_CHARS = 4
@@ -194,6 +194,83 @@ def _heuristic_break_indices(
         words,
         max_chars=max_chars,
     )
+
+
+def _failsafe_subtitles(
+    words: list[dict],
+    *,
+    max_chars: int = HARD_MAX_CHARS,
+    max_duration: float = HARD_MAX_DURATION_SECONDS,
+) -> list[dict]:
+    """Build a lossless caption sequence without LLM or quality heuristics.
+
+    This is deliberately boring: it consumes at least one raw word per
+    iteration and starts a new block before the next word would violate the
+    display constraints. A single raw word that is itself longer than a
+    constraint is kept intact rather than being rewritten or discarded.
+    """
+    if not words:
+        raise ValueError("字幕に使用できる発話語がありません。")
+    if max_chars <= 0 or max_duration <= 0:
+        raise ValueError("failsafe caption constraints must be positive")
+
+    breaks: list[int] = []
+    block_start = 0
+    block_chars = len(str(words[0]["word"]))
+    for index in range(1, len(words)):
+        word = words[index]
+        candidate_chars = block_chars + len(str(word["word"]))
+        candidate_duration = float(word["end"]) - float(words[block_start]["start"])
+        if candidate_chars > max_chars or candidate_duration > max_duration:
+            breaks.append(index - 1)
+            block_start = index
+            block_chars = len(str(word["word"]))
+        else:
+            block_chars = candidate_chars
+    breaks.append(len(words) - 1)
+    subtitles = _build_subtitles(words, breaks)
+    if not subtitles or any(not subtitle["text"] for subtitle in subtitles):
+        raise ValueError("failsafe caption generation produced an empty caption")
+    return subtitles
+
+
+def _caption_fallback_diagnostic(code: str, message: str) -> dict:
+    return {"level": "warning", "code": code, "message": message}
+
+
+def _align_exact_caption_word_ownership(captions: list[dict], words: list[dict]) -> list[dict]:
+    """Attach ownership to failsafe captions without display normalization."""
+    if not captions or not words:
+        raise ValueError("failsafe caption ownership input is empty")
+    result: list[dict] = []
+    cursor = 0
+    for caption_index, caption in enumerate(captions, 1):
+        text = str(caption.get("text", ""))
+        if not text:
+            raise ValueError(f"failsafe caption {caption_index} is empty")
+        start_id = cursor
+        assembled = ""
+        while cursor < len(words) and assembled != text:
+            token = str(words[cursor].get("word", ""))
+            candidate = assembled + token
+            if not text.startswith(candidate):
+                raise ValueError(f"failsafe caption {caption_index} does not match raw words")
+            assembled = candidate
+            cursor += 1
+        if assembled != text:
+            raise ValueError(f"failsafe caption {caption_index} does not consume raw words")
+        end_id = cursor - 1
+        source_text = "".join(str(word.get("word", "")) for word in words[start_id : end_id + 1])
+        result.append({
+            **caption,
+            "start_word_id": start_id,
+            "end_word_id": end_id,
+            "source_text": source_text,
+            "text_status": classify_caption_text_status(source_text, text),
+        })
+    if cursor != len(words):
+        raise ValueError("failsafe captions did not consume the final raw word")
+    return result
 
 
 
@@ -807,9 +884,22 @@ def generate_subtitles(
         segments = json.load(file)
 
     words = _flatten_words(segments)
+    diagnostics: list[dict] = []
+
+    def add_diagnostic(code: str, message: str) -> None:
+        if not any(item["code"] == code for item in diagnostics):
+            diagnostics.append(_caption_fallback_diagnostic(code, message))
+
     def heuristic_subtitles() -> list[dict]:
         breaks = _heuristic_break_indices(words, max_chars=int(max_chars))
         return _build_subtitles(words, breaks)
+
+    def failsafe_subtitles() -> list[dict]:
+        add_diagnostic(
+            "CAPTION_FAILSAFE_FALLBACK",
+            "Caption quality processing failed; deterministic lossless segmentation was used.",
+        )
+        return _failsafe_subtitles(words, max_chars=int(max_chars))
 
     if use_llm:
         try:
@@ -821,14 +911,50 @@ def generate_subtitles(
             )
         except (OSError, urllib.error.URLError, TimeoutError, ValueError, RuntimeError) as exc:
             # A malformed or internally inconsistent LLM boundary must not
-            # block a real auto-caption run.  The heuristic path preserves
-            # every Whisper word and is reported as an explicit fallback.
+            # block a real auto-caption run. The heuristic path is tried
+            # before the deterministic failsafe.
             print(f"LLM字幕分割の整合性検証に失敗したためルール方式へ切り替えます: {exc}")
-            subtitles = heuristic_subtitles()
-            method = "llm+fallback"
+            add_diagnostic(
+                "CAPTION_LLM_FALLBACK",
+                "LLM semantic segmentation failed; heuristic segmentation was attempted.",
+            )
+            try:
+                subtitles = heuristic_subtitles()
+                add_diagnostic(
+                    "CAPTION_HEURISTIC_FALLBACK",
+                    "Heuristic segmentation was used after the LLM segmentation failure.",
+                )
+                method = "llm+fallback"
+            except Exception as heuristic_error:
+                print(f"ルール字幕分割にも失敗したため安全方式へ切り替えます: {heuristic_error}")
+                add_diagnostic(
+                    "CAPTION_HEURISTIC_FALLBACK",
+                    "Heuristic segmentation failed; deterministic segmentation was attempted.",
+                )
+                subtitles = failsafe_subtitles()
+                method = "llm+failsafe"
     else:
-        subtitles = heuristic_subtitles()
-        method = "heuristic"
+        try:
+            subtitles = heuristic_subtitles()
+            method = "heuristic"
+        except Exception as heuristic_error:
+            print(f"ルール字幕分割に失敗したため安全方式へ切り替えます: {heuristic_error}")
+            add_diagnostic(
+                "CAPTION_HEURISTIC_FALLBACK",
+                "Heuristic segmentation failed; deterministic segmentation was used.",
+            )
+            subtitles = failsafe_subtitles()
+            method = "failsafe"
+
+    if method == "llm+fallback":
+        add_diagnostic(
+            "CAPTION_LLM_FALLBACK",
+            "LLM semantic segmentation failed; heuristic segmentation was used.",
+        )
+        add_diagnostic(
+            "CAPTION_HEURISTIC_FALLBACK",
+            "Heuristic segmentation was used after the LLM segmentation failure.",
+        )
 
     # LLM経路・ヒューリスティック経路の両方に同じ後処理を適用する。
     # これにより、モデルが提案した境界とルール境界で品質差が出ない。
@@ -838,36 +964,35 @@ def generate_subtitles(
         subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars)
         captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
         subtitles = _build_subtitles_from_caption_texts(words, captions)
-    except (ValueError, RuntimeError) as exc:
-        if not use_llm:
-            raise
-        print(f"LLM字幕後処理の整合性検証に失敗したためルール方式へ切り替えます: {exc}")
-        # An earlier LLM batch may already have fallen back to heuristic
-        # boundaries.  That fallback is still subject to the same postprocess
-        # validation, so re-raising here can block the whole job.  Rebuild
-        # from the immutable Whisper words once more and publish the explicit
-        # rule result instead of exposing a partial caption artifact.
-        subtitles = heuristic_subtitles()
-        method = "llm+fallback"
+    except Exception as exc:
+        print(f"字幕品質後処理に失敗したため安全方式へ切り替えます: {exc}")
+        add_diagnostic(
+            "CAPTION_HEURISTIC_FALLBACK",
+            "Caption quality post-processing failed; deterministic segmentation was used.",
+        )
+        subtitles = failsafe_subtitles()
+        method = "llm+failsafe" if use_llm else "failsafe"
 
-    def normalize_and_align(candidate_subtitles: list[dict]) -> list[dict]:
+    def normalize_and_align(candidate_subtitles: list[dict], *, normalize_display: bool = True) -> list[dict]:
         # 表示文字列を後からword列へ推測で戻さず、最終captionへsource ownershipを
         # 明示的に固定する。ここで失敗した場合はword途中境界を黙って生成しない。
+        if not normalize_display:
+            return _align_exact_caption_word_ownership(candidate_subtitles, words)
         for subtitle in candidate_subtitles:
             subtitle["text"] = normalize_caption_display_text(subtitle["text"])
         return align_caption_word_ownership(candidate_subtitles, words)
 
     try:
-        subtitles = normalize_and_align(subtitles)
-    except ValueError as exc:
-        if not use_llm:
-            raise
-        print(f"LLM字幕のword ownership検証に失敗したためルール方式へ切り替えます: {exc}")
-        # Ownership failure is a caption-quality failure only while the
-        # immutable Whisper word list is still available. Rebuild every
-        # caption from that list; never repair ownership by guessing text.
-        subtitles = normalize_and_align(heuristic_subtitles())
-        method = "llm+fallback"
+        subtitles = normalize_and_align(subtitles, normalize_display=method not in {"failsafe", "llm+failsafe"})
+    except Exception as exc:
+        print(f"字幕のword ownership検証に失敗したため安全方式へ切り替えます: {exc}")
+        add_diagnostic(
+            "CAPTION_HEURISTIC_FALLBACK",
+            "Caption ownership validation failed; deterministic segmentation was used.",
+        )
+        subtitles = failsafe_subtitles()
+        subtitles = normalize_and_align(subtitles, normalize_display=False)
+        method = "llm+failsafe" if use_llm else "failsafe"
 
     caption_ai_runtime = None
     if use_llm and (collect_runtime or processing_device == "gpu"):
@@ -901,6 +1026,7 @@ def generate_subtitles(
             "max_lines": max_lines,
             "max_lines_application": "renderer_owned",
         },
+        "diagnostics": diagnostics,
     }
     if caption_ai_runtime is not None:
         result["caption_ai_runtime"] = caption_ai_runtime

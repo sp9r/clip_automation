@@ -40,6 +40,16 @@ result、progress、baselineにabsolute media path、project path、credential�
 
 workerはFFmpeg argvで要求範囲だけをtemporary audioへ抽出し、faster-whisper `word_timestamps=True`を実行します。字幕区切りは既存`caption.py`を再利用し、LLM unavailable時はrule fallbackとdiagnosticsを記録します。jumpcut、planning、highlight、render、publishは非対象です。
 
+### Caption segmentation safety fallback
+
+raw Whisper wordsが有効な場合、字幕品質処理の失敗だけでworkerを失敗扱いにしません。区切りは次の順で試行します。
+
+1. LLM semantic segmentation
+2. 既存heuristic / boundary optimizer
+3. LLM・heuristic・post-processingを使わないdeterministic greedy failsafe
+
+Tier 3はraw wordを時系列順に一度だけ消費し、最後のwordまでcaption coverageを保証します。`maxChars`または5秒のhard durationを次word追加前に適用しますが、単一wordが制約を超える場合はそのwordを単独captionとして保持します。source wordのtext・timingは書き換えず、LLM不正JSON、timeout、heuristic例外、品質post-processing例外では`CAPTION_LLM_FALLBACK`、`CAPTION_HEURISTIC_FALLBACK`、`CAPTION_FAILSAFE_FALLBACK`等のpath-free diagnosticsをresultへ記録します。raw wordsが空・timing不正・source mapping不能・worker fatal errorは従来どおりfail closedです。
+
 ## Whisper acceleration policy
 
 worker CLIは`--acceleration-mode auto|gpu|cpu`を受け取ります。省略時は`auto`です。

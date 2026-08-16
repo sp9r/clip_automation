@@ -153,6 +153,23 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertFalse(result["fallback"]["used"])
         self.assertEqual(result["diagnostics"][1]["code"], "RULE_SEGMENTATION")
 
+    def test_failsafe_segmentation_is_success_with_path_free_diagnostics(self):
+        with patch("spectra_caption_worker.generate_subtitles", return_value={
+            "method": "failsafe",
+            "diagnostics": [
+                {"level": "warning", "code": "CAPTION_HEURISTIC_FALLBACK", "message": "heuristic failed; safe segmentation used"},
+                {"level": "warning", "code": "CAPTION_FAILSAFE_FALLBACK", "message": "deterministic segmentation used"},
+            ],
+            "captions": [{"start": 0.5, "end": 1.1, "text": " 私です", "start_word_id": 0, "end_word_id": 1, "text_status": "as_transcribed"}],
+        }):
+            result = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+
+        self.assertTrue(result["fallback"]["used"])
+        self.assertEqual(result["fallback"]["reason"], "Deterministic lossless caption segmentation was used.")
+        codes = {item["code"] for item in result["diagnostics"]}
+        self.assertIn("CAPTION_HEURISTIC_FALLBACK", codes)
+        self.assertIn("CAPTION_FAILSAFE_FALLBACK", codes)
+
     def test_point_word_caption_run_gets_derived_display_interval_without_mutating_raw_words(self):
         def point_transcriber(_path: str, **kwargs) -> list[dict]:
             return [{

@@ -1,5 +1,12 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-17 Stage 31.2 Caption segmentation fail-safe
+
+- `caption.py`へLLM → heuristic → deterministic greedy failsafeの3段階を追加。raw Whisper wordsが有効な限り、LLM JSON不良・timeout・heuristic optimizer/validation例外・品質post-processing例外で字幕jobを失敗させない。
+- Tier 3はraw wordを一度だけ時系列順に消費し、`maxChars`／5秒hard durationを可能な範囲で守る。単一wordが制約超過でも分割・削除せず単独captionとして保持する。
+- result diagnosticsへ`CAPTION_LLM_FALLBACK`、`CAPTION_HEURISTIC_FALLBACK`、`CAPTION_FAILSAFE_FALLBACK`をpath-freeで伝播。raw words空、timing不正、mapping不能、worker fatalはfail closedのまま。
+- 最新production-like failed jobのraw transcript/result artifactは保存場所から確認できず、実ケースのexact exceptionは未確定。コード上のpost-process/heuristic failure holeを最小fixtureで再現し、16 caption tests・39 worker/contract testsをPASS。
+
 ## 2026-08-16 Stage 25 Lunch Run
 
 - Silence Cutへ`youtube` profile（最小無音150,000µs、保持余白0µs）を追加した。Natural/Strongは変更せず、FFmpeg音声信号をauthority、raw Whisper wordをspeech protectionとして維持する。filler removalは行わない。`silenceMinUs`で50,000〜2,000,000µsの範囲を明示的に上書きできる。

@@ -295,6 +295,8 @@ def _method_metadata(method: str, segmentation_mode: str) -> tuple[str, bool, st
             "code": "LLM_SEGMENTATION_FALLBACK",
             "message": "LLM semantic segmentation was unavailable; rule segmentation was used.",
         }]
+    if method in {"failsafe", "llm+failsafe"}:
+        return "rule_fallback", True, "Deterministic lossless caption segmentation was used.", []
     if method == "heuristic" and segmentation_mode == "rule":
         return "caption_algorithm", False, None, [{
             "level": "info",
@@ -366,7 +368,20 @@ def _build_result(
         "level": "info",
         "code": "NO_FINE_ACOUSTIC_ALIGNMENT",
         "message": "Whisper word timing is preserved; character-level acoustic alignment is not available.",
-    }, *diagnostics, *_runtime_diagnostic_entries(whisper_runtime), *_caption_runtime_diagnostic_entries(caption_runtime)]
+    }, *diagnostics]
+    for item in caption_result.get("diagnostics") or []:
+        if not isinstance(item, dict):
+            continue
+        code = item.get("code")
+        message = item.get("message")
+        level = item.get("level", "warning")
+        if not isinstance(code, str) or not isinstance(message, str) or level not in {"info", "warning", "error"}:
+            continue
+        if any(existing["code"] == code for existing in diagnostics):
+            continue
+        diagnostics.append({"level": level, "code": code, "message": message})
+    diagnostics.extend(_runtime_diagnostic_entries(whisper_runtime))
+    diagnostics.extend(_caption_runtime_diagnostic_entries(caption_runtime))
     captions = []
     for index, caption in enumerate(caption_result.get("captions") or []):
         start_word_id = caption.get("start_word_id")
