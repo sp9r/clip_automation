@@ -1,5 +1,6 @@
 import json
 import io
+import sys
 import tempfile
 import threading
 import time
@@ -7,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from spectra_auto_processing_worker import run_auto_processing
+from spectra_auto_processing_worker import main, run_auto_processing
 
 
 def _request(media: Path) -> dict:
@@ -25,6 +26,26 @@ def _request(media: Path) -> dict:
 
 
 class ParallelAutoProcessingTests(unittest.TestCase):
+    def test_cli_emits_one_terminal_failure_for_missing_media(self):
+        with tempfile.TemporaryDirectory(prefix="spectra-parallel-missing-media-") as directory:
+            root = Path(directory)
+            request_path = root / "request.json"
+            output_path = root / "result.json"
+            silence_path = root / "silence.json"
+            request_path.write_text(json.dumps({**_request(root / "missing.mp4"), "jobId": "missing-media-job"}), encoding="utf-8")
+            progress = io.StringIO()
+            with patch.object(sys, "stdout", progress):
+                exit_code = main([
+                    "--request", str(request_path),
+                    "--output", str(output_path),
+                    "--silence-output", str(silence_path),
+                ])
+            events = [json.loads(line) for line in progress.getvalue().splitlines() if line.strip()]
+            self.assertEqual(exit_code, 1)
+            self.assertEqual([(event["state"], event.get("errorCode")) for event in events], [("failed", "MEDIA_NOT_FOUND")])
+            self.assertFalse(output_path.exists())
+            self.assertFalse(silence_path.exists())
+
     def test_silence_off_skips_signal_analysis_and_publishes_caption_only(self):
         with tempfile.TemporaryDirectory(prefix="spectra-caption-only-") as directory:
             root = Path(directory)

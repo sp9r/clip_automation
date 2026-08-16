@@ -100,11 +100,15 @@ def run_auto_processing(
     progress = ProgressEmitter(request["jobId"], progress_stream)
     media_path = Path(request["mediaPath"]).expanduser().resolve()
     if not media_path.is_file():
-        progress.emit("failed", 0.0, "入力メディアが見つかりません。", error_code="MEDIA_NOT_FOUND")
-        raise WorkerFailure("入力メディアが見つかりません。")
+        failure = WorkerFailure("入力メディアが見つかりません。", code="MEDIA_NOT_FOUND")
+        progress.emit("failed", 0.0, "入力メディアが見つかりません。", error_code=failure.code)
+        failure.progress_emitted = True
+        raise failure
     if cancel_event.is_set():
+        failure = WorkerCancelled("処理をキャンセルしました。")
         progress.emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
-        raise WorkerCancelled("処理をキャンセルしました。")
+        failure.progress_emitted = True
+        raise failure
 
     progress.emit("preparing", 0.0, "選択範囲の音声を一度だけ準備中")
     with tempfile.TemporaryDirectory(prefix="spectra-auto-processing-") as temporary:
@@ -249,7 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     except (WorkerCancelled, SilenceDetectionCancelled) as exc:
-        ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
+        if not getattr(exc, "progress_emitted", False):
+            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
         print(str(exc), file=sys.stderr)
         return 2
     except SilenceDetectionError as exc:
@@ -257,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except WorkerFailure as exc:
-        ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動処理workerに失敗しました。", error_code=exc.code)
+        if not getattr(exc, "progress_emitted", False):
+            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動処理workerに失敗しました。", error_code=exc.code)
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:
