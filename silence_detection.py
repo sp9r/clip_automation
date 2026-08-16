@@ -22,9 +22,9 @@ PROFILE_SETTINGS = {
     "strong": {"min_silence_us": 400_000, "retain_pause_us": 100_000},
     # Strong, but still conservative enough to keep a short edit-friendly gap.
     # This is a signal-silence profile; it does not classify or remove fillers.
-    "youtube": {"min_silence_us": 300_000, "retain_pause_us": 80_000},
+    "youtube": {"min_silence_us": 150_000, "retain_pause_us": 0},
 }
-DEFAULT_PROFILE = "natural"
+DEFAULT_PROFILE = "youtube"
 DEFAULT_NOISE_DB = -35.0
 DEFAULT_SPEECH_PROTECTION_US = 80_000
 
@@ -316,6 +316,7 @@ def analyze_silences(
     transcript: str | os.PathLike | list[dict] | None = None,
     *,
     profile: str = DEFAULT_PROFILE,
+    min_silence_us: int | None = None,
     noise_db: float = DEFAULT_NOISE_DB,
     speech_protection_us: int = DEFAULT_SPEECH_PROTECTION_US,
     ffmpeg_path: str = "ffmpeg",
@@ -328,7 +329,12 @@ def analyze_silences(
     if int(speech_protection_us) < 0:
         raise ValueError("speech_protection_us must be non-negative")
     settings = PROFILE_SETTINGS[profile]
-    min_silence_us = int(settings["min_silence_us"])
+    if min_silence_us is None:
+        min_silence_us = int(settings["min_silence_us"])
+    else:
+        min_silence_us = int(min_silence_us)
+        if min_silence_us < 50_000 or min_silence_us > 2_000_000:
+            raise ValueError("min_silence_us must be between 50000 and 2000000")
     retain_pause_us = int(settings["retain_pause_us"])
     media = Path(media_path).resolve()
     if not media.is_file():

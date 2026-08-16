@@ -21,6 +21,7 @@ from typing import TextIO
 
 from auto_caption_contract import parse_request
 from silence_detection import (
+    PROFILE_SETTINGS,
     SilenceDetectionCancelled,
     SilenceDetectionError,
     analyze_silences,
@@ -122,7 +123,7 @@ def run_auto_processing(
             progress.emit,
         )
         effective_acceleration_mode = request.get("accelerationMode", acceleration_mode)
-        if request.get("silenceCut", "natural") == "off":
+        if request.get("silenceCut", "youtube") == "off":
             caption_result = run_worker(
                 request,
                 output_path=None,
@@ -167,9 +168,11 @@ def run_auto_processing(
                 )
 
         def analyze_signal() -> dict:
+            profile = request.get("silenceCut", "youtube")
             result = analyze_silences(
                 audio_path,
-                profile=request.get("silenceCut", "natural"),
+                profile=profile,
+                min_silence_us=request.get("silenceMinUs", PROFILE_SETTINGS[profile]["min_silence_us"]),
                 cancel_event=cancel_event,
             )
             with emit_lock:

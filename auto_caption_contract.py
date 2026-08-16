@@ -100,7 +100,7 @@ def _no_forbidden_fields(value: object, label: str = "contract") -> None:
 
 def parse_request(value: object) -> dict:
     request = _record(value, "auto-caption request")
-    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
+    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
     if _required(request, "version", "request") != REQUEST_VERSION:
         raise AutoCaptionContractError("unsupported auto-caption request version")
     source_start = _integer_us(_required(request, "sourceStartUs", "request"), "sourceStartUs")
@@ -127,6 +127,8 @@ def parse_request(value: object) -> dict:
         if silence_cut not in _SILENCE_CUT_MODES:
             raise AutoCaptionContractError("unsupported silenceCut")
         result["silenceCut"] = silence_cut
+    if "silenceMinUs" in request:
+        result["silenceMinUs"] = _bounded_integer(request["silenceMinUs"], "silenceMinUs", 50_000, 2_000_000)
     if "accelerationMode" in request:
         acceleration_mode = _string(request["accelerationMode"], "accelerationMode", 16)
         if acceleration_mode not in _ACCELERATION_MODES:
@@ -272,7 +274,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
     _keys(clip, {"clipId", "assetId", "startUs", "sourceInUs", "durationUs"}, "sourceClip")
     if _integer_us(_required(clip, "durationUs", "sourceClip"), "sourceClip.durationUs", positive=True) <= 0:
         raise AutoCaptionContractError("baseline source clip duration must be positive")
-    _keys(settings, {"language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "accelerationMode", "subtitleTemplate"}, "settings")
+    _keys(settings, {"language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "settings")
     parse_request({
         "version": REQUEST_VERSION,
         "jobId": "settings-validation",
@@ -282,7 +284,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
         "language": settings.get("language"),
         "maxChars": settings.get("maxChars"),
         "segmentationMode": settings.get("segmentationMode"),
-        **{key: settings[key] for key in ("maxLines", "silenceCut", "accelerationMode", "subtitleTemplate") if key in settings},
+        **{key: settings[key] for key in ("maxLines", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate") if key in settings},
     })
     baseline = {
         "version": BASELINE_VERSION,

@@ -75,6 +75,14 @@ class AutoCaptionContractTests(unittest.TestCase):
         payload["silenceCut"] = "youtube"
         self.assertEqual(parse_request(payload)["silenceCut"], "youtube")
 
+    def test_request_accepts_bounded_custom_silence_threshold(self):
+        payload = request()
+        payload["silenceMinUs"] = 150_000
+        self.assertEqual(parse_request(payload)["silenceMinUs"], 150_000)
+        payload["silenceMinUs"] = 49_999
+        with self.assertRaises(AutoCaptionContractError):
+            parse_request(payload)
+
     def test_result_rejects_secrets_and_unknown_word_ownership(self):
         parsed = parse_result(result())
         self.assertEqual(parsed["captions"][0]["sourceWordIds"], ["word-1", "word-2"])

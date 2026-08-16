@@ -101,6 +101,7 @@ class ParallelAutoProcessingTests(unittest.TestCase):
             def fake_analyze(audio_path, **kwargs):
                 self.assertEqual(audio_path, prepared_paths[0])
                 self.assertEqual(kwargs["profile"], "youtube")
+                self.assertEqual(kwargs["min_silence_us"], 150_000)
                 started["silence"].set()
                 started["whisper"].wait(2)
                 return {
@@ -108,8 +109,8 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                     "keepRanges": [{"startUs": 0, "endUs": 1_000_000, "durationUs": 1_000_000}],
                     "removedDurationUs": 600_000,
                     "settings": {
-                        "profile": "youtube", "minSilenceUs": 300_000,
-                        "retainPauseUs": 80_000, "noiseDb": -35.0,
+                        "profile": "youtube", "minSilenceUs": 150_000,
+                        "retainPauseUs": 0, "noiseDb": -35.0,
                         "speechProtectionUs": 80_000, "fillerRemoval": False,
                     },
                     "diagnostics": [

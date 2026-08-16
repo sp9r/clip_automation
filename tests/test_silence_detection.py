@@ -112,9 +112,26 @@ class SilenceDetectionTests(unittest.TestCase):
             result = analyze_silences(media, profile="youtube")
             self.assertTrue(result["silences"])
             self.assertEqual(result["settings"]["profile"], "youtube")
-            self.assertEqual(result["settings"]["minSilenceUs"], 300_000)
-            self.assertEqual(result["settings"]["retainPauseUs"], 80_000)
+            self.assertEqual(result["settings"]["minSilenceUs"], 150_000)
+            self.assertEqual(result["settings"]["retainPauseUs"], 0)
             self.assertFalse(result["settings"]["fillerRemoval"])
+
+    def test_custom_minimum_silence_threshold_is_bounded_and_reported(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe is required")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir) / "custom-threshold.wav"
+            generated = subprocess.run([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=0.2",
+                "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=16000:duration=0.2",
+                "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=16000:duration=0.2",
+                "-filter_complex", "[0][1][2]concat=n=3:v=0:a=1[a]", "-map", "[a]", "-c:a", "pcm_s16le", str(media),
+            ], capture_output=True, text=True, check=False, shell=False)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            result = analyze_silences(media, profile="youtube", min_silence_us=50_000)
+            self.assertEqual(result["settings"]["minSilenceUs"], 50_000)
+            self.assertEqual(result["settings"]["retainPauseUs"], 0)
 
     def test_no_silence_is_a_normal_noop(self):
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
