@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from auto_caption_contract import AutoCaptionContractError
+from auto_caption_contract import AutoCaptionContractError, parse_result
 from job_control import PipelineCancelled
 from spectra_caption_worker import (
     ProgressEmitter,
@@ -169,6 +169,24 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         codes = {item["code"] for item in result["diagnostics"]}
         self.assertIn("CAPTION_HEURISTIC_FALLBACK", codes)
         self.assertIn("CAPTION_FAILSAFE_FALLBACK", codes)
+
+    def test_real_worker_path_failsafe_result_round_trips_through_v1_contract(self):
+        output = self.root / "failsafe-result.json"
+        with patch("caption._llm_subtitles", side_effect=RuntimeError("synthetic LLM failure")), \
+             patch("caption._heuristic_break_indices", side_effect=RuntimeError("synthetic heuristic failure")):
+            result = run_worker(
+                request(str(self.media)), output_path=output,
+                range_extractor=FakeExtractor(), transcriber=fake_transcriber,
+            )
+
+        parsed = parse_result(json.loads(output.read_text(encoding="utf-8")))
+        self.assertEqual(parsed["jobId"], "worker-job-1")
+        self.assertEqual([word["id"] for word in parsed["rawWords"]], ["source-word:0", "source-word:1"])
+        self.assertEqual([word_id for caption in parsed["captions"] for word_id in caption["sourceWordIds"]], ["source-word:0", "source-word:1"])
+        self.assertEqual(parsed["rawWords"][-1]["endUs"], parsed["captions"][-1]["endUs"])
+        self.assertTrue(parsed["fallback"]["used"])
+        self.assertIn("CAPTION_FAILSAFE_FALLBACK", {item["code"] for item in parsed["diagnostics"]})
+        self.assertEqual(result["rawWords"], parsed["rawWords"])
 
     def test_point_word_caption_run_gets_derived_display_interval_without_mutating_raw_words(self):
         def point_transcriber(_path: str, **kwargs) -> list[dict]:

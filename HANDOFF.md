@@ -1294,3 +1294,9 @@ Phase 5、planning、highlight、publishing、mass Human Review、caption algori
 - full rangeで同時刻point wordsからpositive durationでないcaptionが生成されるworker bugを再現。raw word timingを変更せず、隣接する実時間をdisplay captionへ分配し、`POINT_WORD_DISPLAY_TIMING` diagnosticを追加。分配不能時はfail-closed。
 - video_editorの一時acceptance harnessでlinked A/V、source/timeline/duration、shared silence mapper、raw word protection、SubtitleWord/EditUnit、Undo/Redo、Save/reopen、実video+audio final renderを確認。後半drift、frame gap、duplicate audioは確認されなかった。
 - 詳細: [`docs/NIGHT15_REAL_AV_CAPTION_MAPPING_QA.md`](docs/NIGHT15_REAL_AV_CAPTION_MAPPING_QA.md)。
+
+## 2026-08-17 Stage 31.3 Caption reliability E2E checkpoint
+
+- `tests/test_spectra_caption_worker.py`へ、実worker実行→LLM／heuristic failure注入→deterministic failsafe→result JSON→`parse_result()`のv1 contract round-tripを追加した。raw word IDs、exact ownership、最終word、fallback diagnosticsを確認する。
+- raw Whisper inputが空・不正な場合のfail-closed挙動は維持。実ユーザー元jobの永続artifactは未発見のため、実動画の元ケース再実行結果は未取得。
+- video_editor側では`.spectra`のsource-range silence restore baselineを実装。clip_automationはcaption worker testsを中心にtargeted回帰する。既存untracked解析物は保全し、stageしない。
