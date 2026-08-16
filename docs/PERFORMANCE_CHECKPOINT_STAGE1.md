@@ -161,3 +161,22 @@ Stage 5ではCPU使用率0%を目標にせず、heavy video decode/encodeをGPU�
 - GPU memory最大5,884 / 12,288MiB、process終了後約1,883MiB。persistent VRAM leakは観測なし。
 - `PipelineCancelled`を`WorkerCancelled`へ正規化し、cancel後のpartial result非公開とtemporary cleanupを維持。full unittest 291件、compileall PASS。
 - Ollama daemonは利用可能だが、今回active modelは保持していない。Stage 17の`qwen2.5:14b` 100% GPU実測は維持し、loaded-model同時VRAM stressは未実施。
+
+## 2026-08-16 NIGHT 22: Full regression / performance acceptance
+
+実人間日本語QA corpus A（188.600秒、video+audio）を新しいjobId・一時artifactで全範囲処理した。最初のauto+Natural実行は、LLM fallback後の字幕後処理例外でresultを公開できない不具合を再現した。`caption.py`がimmutable Whisper wordsから最終rule fallbackを再構築するよう修正後、同じ範囲がcompletedし、result/silence artifactをatomic生成した。
+
+| Stage | Evidence |
+|---|---|
+| audio preparation | FFmpeg bounded extract 0.839s、188.6s mono 16kHz WAV |
+| Whisper cold | 50.898s、666 raw words / 47 segments |
+| Whisper warm | 38.472s、666 raw words / 47 segments、same-process cache hit |
+| Whisper runtime | `large-v3`, `cuda`, `float16`, `cudaAvailable=true`, fallback none |
+| silence analysis | 0.363s、3 signal silence ranges、removed 3,839,660us |
+| caption segmentation | 124.149s、85 captions、LLM timeout後に`llm+fallback`を明示 |
+| integrated worker | 97.563s、auto + Natural、completed、666/85、silence 3件 |
+| render | FFmpeg実機 `h264_nvenc` 8.721s、188.600s H.264/AAC、ffprobe PASS |
+
+Whisperの「爆速」は短いrange・stale result・skipではなかった。full 188.6秒を対象にsource rangeを抽出し、raw wordsが666件、冒頭・中盤・後半coverageがあり、runtime diagnosticsがCUDA/float16、jobIdとresultがfreshで一致したため、GPUによる正常な高速化と結論する。字幕LLMはtimeout/fallbackを含むため、caption stageはWhisperより支配的になり得る。
+
+`apply`はworker外のElectron main-process内でProjectを一回のtransactionへ変換するため、今回CLI段階では独立wall timeを観測していない。全量apply/undo/redoの正しさは既存video_editor regressionで確認し、速度値を捏造しない。詳細なStage 22 reportはObsidianへ記録した。
