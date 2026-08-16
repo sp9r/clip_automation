@@ -10,6 +10,7 @@ from unittest.mock import patch
 from auto_caption_contract import AutoCaptionContractError
 from job_control import PipelineCancelled
 from spectra_caption_worker import (
+    ProgressEmitter,
     WorkerCancelled,
     WorkerFailure,
     build_range_extract_command,
@@ -78,6 +79,13 @@ def fake_captions(_transcript_path, _srt_path, **kwargs) -> dict:
 
 
 class SpectraCaptionWorkerTests(unittest.TestCase):
+    def test_progress_callback_is_forwarded_without_stream_and_marks_measured_stage(self):
+        events = []
+        emitter = ProgressEmitter("progress-job", callback=events.append)
+        emitter.emit("transcribing", 0.45, "Whisper", progress_mode="determinate", stage_ratio=0.5)
+        self.assertEqual(events[0]["progressMode"], "determinate")
+        self.assertEqual(events[0]["stageRatio"], 0.5)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="spectra-worker-test-")
         self.root = Path(self.temp.name)
@@ -190,6 +198,45 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
             run_worker(missing, progress_stream=progress)
         self.assertIn('"errorCode":"MEDIA_NOT_FOUND"', progress.getvalue())
 
+    def test_empty_whisper_transcript_reports_caption_stage_and_no_speech(self):
+        progress = io.StringIO()
+
+        def empty_transcriber(_path: str, **_kwargs) -> list[dict]:
+            return []
+
+        with self.assertRaisesRegex(WorkerFailure, "字幕区切り") as raised:
+            run_worker(
+                request(str(self.media)),
+                range_extractor=FakeExtractor(),
+                transcriber=empty_transcriber,
+                progress_stream=progress,
+            )
+
+        self.assertEqual(raised.exception.code, "NO_SPEECH")
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        self.assertEqual(events[-1]["state"], "failed")
+        self.assertEqual(events[-1]["errorCode"], "NO_SPEECH")
+        self.assertEqual(events[-1]["diagnostics"][0]["code"], "NO_SPEECH")
+
+    def test_whisper_no_speech_value_error_reports_transcription_stage(self):
+        progress = io.StringIO()
+
+        def no_speech_transcriber(_path: str, **_kwargs) -> list[dict]:
+            raise ValueError("発話を検出できませんでした。")
+
+        with self.assertRaisesRegex(WorkerFailure, "文字起こし") as raised:
+            run_worker(
+                request(str(self.media)),
+                range_extractor=FakeExtractor(),
+                transcriber=no_speech_transcriber,
+                progress_stream=progress,
+            )
+
+        self.assertEqual(raised.exception.code, "NO_SPEECH")
+        events = [json.loads(line) for line in progress.getvalue().splitlines()]
+        self.assertEqual(events[-1]["state"], "failed")
+        self.assertEqual(events[-1]["errorCode"], "NO_SPEECH")
+
     def test_cancel_and_transcriber_failure_cleanup_temporary_range(self):
         cancelled = FakeExtractor(cancel_after=True)
         with self.assertRaises(WorkerCancelled):
@@ -216,6 +263,22 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
                 transcriber=pipeline_cancelled_transcriber,
             )
         self.assertFalse(cancelled_by_pipeline.created_path.exists())
+
+    def test_interrupted_transcription_does_not_leave_empty_transcript_sentinel(self):
+        prepared = self.root / "prepared-range.wav"
+        prepared.write_bytes(b"wav")
+
+        def interrupted_transcriber(_path: str, **_kwargs):
+            raise RuntimeError("transcription interrupted")
+
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            run_worker(
+                request(str(self.media)),
+                prepared_audio_path=prepared,
+                transcriber=interrupted_transcriber,
+            )
+
+        self.assertFalse((prepared.parent / "transcript.json").exists())
 
     def test_worker_imports_only_transcription_and_caption_contracts(self):
         worker_path = Path(__file__).resolve().parents[1] / "spectra_caption_worker.py"

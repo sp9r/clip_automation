@@ -52,6 +52,17 @@ class WorkerFailure(RuntimeError):
         self.code = code
 
 
+def _caption_failure_code(error: ValueError) -> str:
+    message = str(error)
+    if "発話" in message or "word" in message.lower() and "ありません" in message:
+        return "NO_SPEECH"
+    return "CAPTION_SEGMENTATION_FAILED"
+
+
+def _whisper_failure_code(error: ValueError) -> str:
+    return "NO_SPEECH" if "発話" in str(error) else "WHISPER_TRANSCRIPTION_FAILED"
+
+
 def _seconds_decimal(microseconds: int) -> str:
     return f"{microseconds // 1_000_000}.{microseconds % 1_000_000:06d}"
 
@@ -162,24 +173,29 @@ class ProgressEmitter:
         ratio: float,
         message: str,
         *,
+        progress_mode: str = "indeterminate",
+        stage_ratio: float | None = None,
         error_code: str | None = None,
         diagnostics: list[dict] | None = None,
     ) -> None:
-        if self.stream is None:
-            return
         payload = {
             "version": PROGRESS_VERSION,
             "jobId": self.job_id,
             "state": state,
             "ratio": max(0.0, min(1.0, float(ratio))),
+            "progressMode": progress_mode if progress_mode in {"determinate", "indeterminate"} else "indeterminate",
             "message": str(message),
         }
+        if stage_ratio is not None:
+            payload["stageRatio"] = max(0.0, min(1.0, float(stage_ratio)))
         if error_code:
             payload["errorCode"] = error_code
         if diagnostics is not None:
             payload["diagnostics"] = diagnostics
         if self.callback is not None:
             self.callback(payload)
+        if self.stream is None:
+            return
         self.stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
         self.stream.flush()
 
@@ -401,7 +417,7 @@ def _build_result(
         raise WorkerFailure(f"worker result validation failed: {exc}") from exc
 
 
-def _write_json_atomically(target: Path, payload: dict) -> None:
+def _write_json_atomically(target: Path, payload: object) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
@@ -463,12 +479,17 @@ def run_worker(
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
         transcript_path = temp_dir / "transcript.json"
-        with transcript_path.open("w", encoding="utf-8") as file:
-            json.dump([], file)
         progress.emit("transcribing", 0.15, "Whisperで単語時刻を取得中")
 
         def report_transcription(ratio: float, _message: str) -> None:
-            progress.emit("transcribing", 0.15 + max(0.0, min(1.0, ratio)) * 0.55, "Whisperで単語時刻を取得中")
+            measured_ratio = max(0.0, min(1.0, ratio))
+            progress.emit(
+                "transcribing",
+                0.15 + measured_ratio * 0.55,
+                "Whisperで単語時刻を取得中",
+                progress_mode="determinate",
+                stage_ratio=measured_ratio,
+            )
 
         whisper_runtime: dict | None = None
 
@@ -487,7 +508,7 @@ def run_worker(
                 transcript = transcriber(
                     str(audio_path),
                     model_size=whisper_model,
-                    output_json=str(transcript_path),
+                    output_json=None,
                     # The UI contract uses "auto" as a portable sentinel.  The
                     # faster-whisper API uses None for language detection.
                     language=None if request["language"] == "auto" else request["language"],
@@ -508,22 +529,55 @@ def run_worker(
                 diagnostics=_runtime_diagnostic_entries(exc.diagnostics),
             )
             raise WorkerFailure(str(exc), code=exc.code) from exc
+        except ValueError as exc:
+            error_code = _whisper_failure_code(exc)
+            progress.emit(
+                "failed",
+                0.70,
+                "文字起こしに失敗しました。",
+                error_code=error_code,
+                diagnostics=[{
+                    "level": "error",
+                    "code": error_code,
+                    "message": "Whisper returned no source words." if error_code == "NO_SPEECH" else "Whisper transcription failed.",
+                }],
+            )
+            failure = WorkerFailure("文字起こしに失敗しました。", code=error_code)
+            failure.progress_emitted = True
+            raise failure from exc
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
-        transcript_path.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json_atomically(transcript_path, transcript)
         progress.emit("segmenting", 0.72, "字幕区切りを生成中")
         use_llm = request["segmentationMode"] in {"auto", "llm"}
         caption_runtime = None
-        with contextlib.redirect_stdout(sys.stderr):
-            caption_result = generate_subtitles(
-                str(transcript_path),
-                str(temp_dir / "captions.srt"),
-                use_llm=use_llm,
-                model=caption_model,
-                timeout=caption_timeout,
-                max_chars=request["maxChars"],
-                max_lines=request.get("maxLines", 2),
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                caption_result = generate_subtitles(
+                    str(transcript_path),
+                    str(temp_dir / "captions.srt"),
+                    use_llm=use_llm,
+                    model=caption_model,
+                    timeout=caption_timeout,
+                    max_chars=request["maxChars"],
+                    max_lines=request.get("maxLines", 2),
+                )
+        except ValueError as exc:
+            error_code = _caption_failure_code(exc)
+            progress.emit(
+                "failed",
+                0.72,
+                "字幕区切りに失敗しました。",
+                error_code=error_code,
+                diagnostics=[{
+                    "level": "error",
+                    "code": error_code,
+                    "message": "Whisper source words were unavailable." if error_code == "NO_SPEECH" else "Caption segmentation could not preserve source word ownership.",
+                }],
             )
+            failure = WorkerFailure("字幕区切りに失敗しました。", code=error_code)
+            failure.progress_emitted = True
+            raise failure from exc
         if collect_caption_runtime and use_llm:
             caption_runtime = get_ollama_runtime_diagnostic(caption_model)
             progress.emit(
@@ -605,8 +659,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except (WorkerFailure, AutoCaptionContractError, ValueError) as exc:
         if progress_file is not None:
-            error_code = exc.code if isinstance(exc, WorkerFailure) else "WORKER_FAILED"
-            ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code=error_code)
+            if not getattr(exc, "progress_emitted", False):
+                error_code = exc.code if isinstance(exc, WorkerFailure) else "WORKER_FAILED"
+                ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code=error_code)
         print(str(exc), file=sys.stderr)
         return 1
     finally:

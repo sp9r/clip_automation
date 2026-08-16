@@ -133,6 +133,8 @@ def run_auto_processing(
                     str(payload.get("state", "transcribing")),
                     float(payload.get("ratio", 0.15)),
                     str(payload.get("message", "Whisper文字起こし中")),
+                    progress_mode=str(payload.get("progressMode", "indeterminate")),
+                    stage_ratio=payload.get("stageRatio"),
                     diagnostics=payload.get("diagnostics"),
                 ),
                 emit_completed=False,
@@ -159,6 +161,8 @@ def run_auto_processing(
                     str(payload.get("state", "transcribing")),
                     float(payload.get("ratio", 0.15)),
                     str(payload.get("message", "Whisper文字起こし中")),
+                    progress_mode=str(payload.get("progressMode", "indeterminate")),
+                    stage_ratio=payload.get("stageRatio"),
                     diagnostics=payload.get("diagnostics"),
                 )
 

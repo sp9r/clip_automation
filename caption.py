@@ -850,13 +850,24 @@ def generate_subtitles(
         subtitles = heuristic_subtitles()
         method = "llm+fallback"
 
-    # 字幕から無駄な記号（句読点、感嘆符、疑問符、中黒、三点リーダー、波ダッシュなど）を取り除く
-    for subtitle in subtitles:
-        subtitle["text"] = normalize_caption_display_text(subtitle["text"])
+    def normalize_and_align(candidate_subtitles: list[dict]) -> list[dict]:
+        # 表示文字列を後からword列へ推測で戻さず、最終captionへsource ownershipを
+        # 明示的に固定する。ここで失敗した場合はword途中境界を黙って生成しない。
+        for subtitle in candidate_subtitles:
+            subtitle["text"] = normalize_caption_display_text(subtitle["text"])
+        return align_caption_word_ownership(candidate_subtitles, words)
 
-    # 表示文字列を後からword列へ推測で戻さず、最終captionへsource ownershipを
-    # 明示的に固定する。ここで失敗した場合はword途中境界を黙って生成しない。
-    subtitles = align_caption_word_ownership(subtitles, words)
+    try:
+        subtitles = normalize_and_align(subtitles)
+    except ValueError as exc:
+        if not use_llm:
+            raise
+        print(f"LLM字幕のword ownership検証に失敗したためルール方式へ切り替えます: {exc}")
+        # Ownership failure is a caption-quality failure only while the
+        # immutable Whisper word list is still available. Rebuild every
+        # caption from that list; never repair ownership by guessing text.
+        subtitles = normalize_and_align(heuristic_subtitles())
+        method = "llm+fallback"
 
     caption_ai_runtime = None
     if use_llm and (collect_runtime or processing_device == "gpu"):

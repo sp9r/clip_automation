@@ -123,7 +123,7 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                 self.assertEqual(Path(kwargs["prepared_audio_path"]), prepared_paths[0])
                 started["whisper"].set()
                 started["silence"].wait(2)
-                kwargs["progress_callback"]({"state": "transcribing", "ratio": 0.5, "message": "Whisper"})
+                kwargs["progress_callback"]({"state": "transcribing", "ratio": 0.425, "progressMode": "determinate", "stageRatio": 0.5, "message": "Whisper"})
                 return {
                     "version": "spectra.auto-caption.result.v1",
                     "jobId": request["jobId"],
@@ -162,6 +162,11 @@ class ParallelAutoProcessingTests(unittest.TestCase):
             states = [json.loads(line)["state"] for line in progress.getvalue().splitlines()]
             self.assertIn("transcribing", states)
             self.assertIn("silence_analyzing", states)
+            transcribing = next(json.loads(line) for line in progress.getvalue().splitlines() if json.loads(line)["state"] == "transcribing" and json.loads(line).get("stageRatio") is not None)
+            self.assertEqual(transcribing["progressMode"], "determinate")
+            self.assertEqual(transcribing["stageRatio"], 0.5)
+            silence_events = [json.loads(line) for line in progress.getvalue().splitlines() if json.loads(line)["state"] == "silence_analyzing"]
+            self.assertTrue(all(event["progressMode"] == "indeterminate" for event in silence_events))
             self.assertEqual(states[-1], "completed")
 
     def test_shared_cancel_does_not_publish_partial_outputs(self):

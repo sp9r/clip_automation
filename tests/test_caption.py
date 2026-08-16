@@ -120,6 +120,32 @@ class CaptionTests(unittest.TestCase):
         request_llm_subtitles.assert_called_once()
         clean_unnatural_subtitles.assert_called_once()
 
+    @patch("caption.align_caption_word_ownership")
+    @patch("caption._ollama_generate")
+    def test_ownership_failure_rebuilds_from_immutable_words(
+        self, ollama_generate, align_ownership
+    ):
+        ollama_generate.return_value = '{"break_after":[6,10]}'
+        real_align = __import__("caption_text").align_caption_word_ownership
+        align_calls = {"count": 0}
+
+        def fake_align(captions, words):
+            align_calls["count"] += 1
+            if align_calls["count"] == 1:
+                raise ValueError("caption ownership mismatch")
+            return real_align(captions, words)
+
+        align_ownership.side_effect = fake_align
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+
+        self.assertEqual(result["method"], "llm+fallback")
+        self.assertEqual("".join(item["text"] for item in result["captions"]), "".join(
+            word["word"] for word in _sample_segments()[0]["words"]
+        ).replace("。", ""))
+        self.assertEqual(align_ownership.call_count, 2)
+
     def test_heuristic_generation_does_not_publish_oversized_fallback(self):
         words = [
             {"word": "あ", "start": index * 0.001, "end": index * 0.001 + 0.001}
