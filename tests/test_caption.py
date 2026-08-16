@@ -104,6 +104,22 @@ class CaptionTests(unittest.TestCase):
         self.assertGreater(result["blocks"], 0)
         split_obvious_topic_boundaries.assert_called_once()
 
+    @patch("caption._clean_unnatural_subtitles", side_effect=ValueError("fallback postprocess failure"))
+    @patch("caption._request_llm_subtitles", side_effect=ValueError("invalid LLM boundaries"))
+    def test_llm_fallback_postprocess_failure_does_not_block_job(
+        self, request_llm_subtitles, clean_unnatural_subtitles
+    ):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            transcript, srt = self._paths(temp_dir)
+            result = generate_subtitles(str(transcript), str(srt))
+            output_exists = srt.exists()
+
+        self.assertEqual(result["method"], "llm+fallback")
+        self.assertGreater(result["blocks"], 0)
+        self.assertTrue(output_exists)
+        request_llm_subtitles.assert_called_once()
+        clean_unnatural_subtitles.assert_called_once()
+
     def test_heuristic_generation_does_not_publish_oversized_fallback(self):
         words = [
             {"word": "あ", "start": index * 0.001, "end": index * 0.001 + 0.001}

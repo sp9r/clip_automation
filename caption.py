@@ -839,9 +839,14 @@ def generate_subtitles(
         captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
         subtitles = _build_subtitles_from_caption_texts(words, captions)
     except (ValueError, RuntimeError) as exc:
-        if not use_llm or method == "llm+fallback":
+        if not use_llm:
             raise
         print(f"LLM字幕後処理の整合性検証に失敗したためルール方式へ切り替えます: {exc}")
+        # An earlier LLM batch may already have fallen back to heuristic
+        # boundaries.  That fallback is still subject to the same postprocess
+        # validation, so re-raising here can block the whole job.  Rebuild
+        # from the immutable Whisper words once more and publish the explicit
+        # rule result instead of exposing a partial caption artifact.
         subtitles = heuristic_subtitles()
         method = "llm+fallback"
 
