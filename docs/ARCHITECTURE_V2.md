@@ -1,5 +1,11 @@
 # clip_automation / video_editor 分割アーキテクチャ v2
 
+## Night 24 final acceptance checkpoint (2026-08-16)
+
+実人間日本語QA corpus A（188.600秒）で、`video_editor → spectra.auto-caption.request.v1 → spectra_caption_worker.py`の実運用境界を再確認した。全source rangeを`large-v3 / cuda / float16`で処理し、666 raw words、85 captions、3 signal silences、削除候補3.85秒を得た。Ollama高品質区切りはtimeoutしたため、既存`caption.py`のrule fallbackをdiagnosticsへ記録した。
+
+workerはself-contained portable配布物ではない。Python、faster-whisper、Whisper model、FFmpeg、worker discoveryが必要で、result/baselineへpathやcredentialを保存しない。fine acoustic alignmentは未実装で、raw Whisper wordsがsource truth、文字内のedit unit timingはderived estimateである。今回のA受入はvideo_editor側のtimeline apply、再生、手動本文編集、Save/reopen、CPU/libx264 final renderまでを確認したが、B/Cの完全GUI受入やNVENC GUI PASSを意味しない。
+
 ## Stage 9 worker acceptance
 
 自動字幕の実行経路は、`video_editor main → spectra.auto-caption.request.v1 → spectra_caption_worker.py → spectra.auto-caption.result.v1`です。workerはtranscribe＋caption segmentationの専用processであり、既存`caption.py`を再利用します。`caption_project.v2.json`と`transcript_words.json`は引き続きclip_automation側の字幕／transcript資産で、video_editorのProject Modelへ直接共有しません。

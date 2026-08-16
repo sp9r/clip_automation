@@ -1,5 +1,12 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-16 NIGHT 24 Final acceptance checkpoint
+
+- video_editor経由のreal Japanese A smokeで、selected full range 188.600秒、`large-v3 / cuda / float16`、raw words 666件、captions 85件、Natural silence 3件・削除候補3.85秒を確認した。
+- Silence authorityはFFmpeg audio signal、Whisper wordはspeech protection、filler removalは無効。高品質字幕区切りはOllama timeout時にrule fallbackとなったが、result diagnosticsと字幕配置は正常に完了した。
+- worker contract、source→timeline mapping、baseline privacy、templateのpath-free ID境界を維持した。workerはportable/self-containedではなく、consumer discoveryとPython/model/FFmpeg環境が必要。
+- fine acoustic alignmentは未実装。raw Whisper wordがsource truthで、video_editorのSubtitleEditUnitはderived estimated timingである。今回確認したのはAの統合経路で、B/Cの全GUI受入とmass reviewは未実施。
+
 ## 2026-08-16 Stage 18 Long-Run Stability
 
 - 同一GPU direct worker processで5秒区間を3件連続実行。Whisperは1件目cold 9,728.3ms、2/3件目warm 1,791.7ms / 1,695.4ms。real cancelは`WorkerCancelled`へ正規化し、recovery 1,811.1msもwarm CUDAで成功。

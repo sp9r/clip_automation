@@ -4,6 +4,8 @@
 
 `auto_caption_worker_v1_draft.md`を基に実装・受入したlocal process contractです。将来の互換性を壊す変更はversionを上げます。これは`edit_project.v1`ではなく、video_editorとclip_automation workerの実行時境界です。
 
+2026-08-16の実人間日本語QA Aでは、全source range 188.600秒を`large-v3 / cuda / float16`で処理し、666 raw words、85 captions、3 signal silencesを確認した。高品質区切りのtimeout時はrule fallbackをdiagnosticsへ記録する。workerはportable配布物ではなく、fine acoustic alignmentも提供しない。
+
 ## Request
 
 ```json

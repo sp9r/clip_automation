@@ -39,6 +39,10 @@ legacy stage IDの`jumpcut`はmanifest互換のため残すが、通常の`pipel
 
 これは安全側の初期profile確認であり、話者・録音環境ごとの完全な品質保証ではない。false speech cutを優先して避けるため、今後の調整も音声fixtureと実QAで行う。
 
+### Night 24 real-video smoke
+
+corpus A（188.600秒）をvideo_editorの統合自動処理から実行し、Natural profileが完走した。3件のsilence候補、3.839660秒の削除候補、keep rangeと字幕・AV mappingの生成を確認した。Whisper raw wordとのspeech overlapで発話を削除する候補はなく、filler removalも発生していない。これはAに対する受入結果であり、録音条件の異なる全動画での品質保証ではない。background noiseが強い媒体では安全側no-opになる可能性がある。
+
 ## 非対象
 
 - filler removal

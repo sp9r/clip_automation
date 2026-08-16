@@ -18,6 +18,12 @@ video_editorの「動画選択 → 自動字幕」は、`spectra_caption_worker.
 
 workerはself-contained portable applicationではありません。利用側でPython環境、faster-whisper、Whisper model、FFmpegを用意し、video_editor側のworker discoveryから解決できる必要があります。詳細は[worker contract](docs/contracts/auto_caption_worker_v1.md)と[HANDOFF](HANDOFF.md)を参照してください。
 
+### 2026-08-16 Night 24 final smoke
+
+実人間日本語QA corpus A（188.600秒）で、video_editorから選択clipの全source rangeを処理した。実測代表値は`large-v3 / cuda / float16`、raw words 666件、captions 85件、signal silence 3件、削除候補3.85秒。字幕区切りは高品質LLMがtimeoutしたため、既存`caption.py`のrule fallbackへ安全に切り替わった。これはWhisper skipやstale resultではない。
+
+productionの無音判定は`silence_detection.py`のFFmpeg音声信号authorityであり、Whisper word intervalはspeech protectionだけに使う。filler removalは行わない。CUDAが使えない場合の`auto`は理由付きCPU fallback、`gpu`は明示error、`cpu`は明示CPUで、runtime diagnosticsにdevice／compute type／fallback reasonを残す。workerはportable配布物ではなく、Python環境、model、FFmpeg、consumer側discoveryが必要である。
+
 > **Timeline Editorは開発中ですが、既存runとNew Projectの編集導線を提供しています。** 通常利用はFastAPIのproduction配信（8766）を使います。Previewは未レンダーのソース動画へ字幕を重ねて表示し、動画エンコードは最終Export時だけ実行します。複数トラック、実波形、標準Trim/Ripple/Slip/Slide、エフェクトなどは未実装です。
 
 ## 1. 一番簡単な起動方法
@@ -61,7 +67,7 @@ cd ..
 - Python 3.11
 - FFmpegとFFprobe（PATHから実行可能なこと）
 - NVIDIA GPUと対応ドライバー
-  - Whisper文字起こしは現在CUDA必須です。
+  - 自動字幕は`auto`ならCUDAを優先し、`gpu`はCUDA不可時に失敗、`cpu`は明示CPUで動作します。最終acceptanceではCUDAを実証できる環境を使用します。
   - 動画書き出しはNVENCを優先し、使えない場合はCPUの`libx264`へ切り替わります。
 - Ollama
 - Ollamaモデル `qwen2.5:14b` と `gemma3`
@@ -230,7 +236,7 @@ FFmpegをインストールし、PowerShellで`ffmpeg -version`と`ffprobe -vers
 - 動画エンコーダーが「自動（NVENC優先）」または「GPU NVENC」か確認する。
 - NVIDIAドライバーを確認する。
 - 「自動」はNVENCの小さい実エンコードに失敗するとCPUへ切り替わる。
-- Whisper文字起こしは現在CUDA必須のため、CUDA関連エラーはドライバーと`.venv`内のNVIDIAライブラリを確認する。
+- WhisperのCUDA利用可否は設定値ではなく、CTranslate2のhealth/model loadとruntime diagnosticsで確認する。`gpu`指定時のCPU fallbackは成功扱いにしない。
 
 ### アプリを閉じてしまった
 
