@@ -6,7 +6,7 @@ clip_automation側のworker contractへ、video_editorのUnified Auto Processing
 
 `auto-caption.request.v1`の既存schema versionは維持し、optional fieldを追加した。
 
-- `silenceCut`: `off`, `natural`, `strong`
+- `silenceCut`: `off`, `natural`, `strong`, `youtube`（YouTubeジャンプカット）
 - `accelerationMode`: `auto`, `gpu`, `cpu`
 - `subtitleTemplate`: `default`, `high-contrast`, `minimal`
 
@@ -15,7 +15,7 @@ clip_automation側のworker contractへ、video_editorのUnified Auto Processing
 ## Runtime behavior
 
 - `silenceCut=off`: bounded audio extractionとWhisper/caption生成だけを行い、silence artifactを作らない。
-- `natural` / `strong`: signal-authoritative silence analysisを既存parallel workerで実行し、指定profileを解析へ渡す。
+- `natural` / `strong` / `youtube`: signal-authoritative silence analysisを既存parallel workerで実行し、指定profileを解析へ渡す。
 - `accelerationMode`: request valueをtranscriberへ伝播する。`gpu`指定時のCUDA failureは既存policyで成功扱いにしない。
 - raw Whisper wordsとcaption algorithmの出力は従来どおり保持し、filler removalやjumpcutは行わない。
 

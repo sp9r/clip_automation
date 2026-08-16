@@ -1,5 +1,10 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-16 Stage 25 Lunch Run
+
+- Silence Cutへ`youtube` profile（最小無音300,000µs、保持余白80,000µs）を追加した。Natural/Strongは変更せず、FFmpeg音声信号をauthority、raw Whisper wordをspeech protectionとして維持する。filler removalは行わない。
+- `auto_caption_contract.py`と`silence_detection.py`のprofile validation、生成音声fixture、`.venv` targeted testをPASSした。
+
 ## 2026-08-16 NIGHT 24 Final acceptance checkpoint
 
 - video_editor経由のreal Japanese A smokeで、selected full range 188.600秒、`large-v3 / cuda / float16`、raw words 666件、captions 85件、Natural silence 3件・削除候補3.85秒を確認した。
