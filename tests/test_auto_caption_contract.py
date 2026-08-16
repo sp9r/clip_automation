@@ -70,6 +70,11 @@ class AutoCaptionContractTests(unittest.TestCase):
             with self.assertRaises(AutoCaptionContractError):
                 parse_request(invalid)
 
+    def test_youtube_silence_profile_is_a_valid_worker_setting(self):
+        payload = request()
+        payload["silenceCut"] = "youtube"
+        self.assertEqual(parse_request(payload)["silenceCut"], "youtube")
+
     def test_result_rejects_secrets_and_unknown_word_ownership(self):
         parsed = parse_result(result())
         self.assertEqual(parsed["captions"][0]["sourceWordIds"], ["word-1", "word-2"])

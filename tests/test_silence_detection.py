@@ -93,6 +93,29 @@ class SilenceDetectionTests(unittest.TestCase):
             self.assertEqual(result["settings"]["minSilenceUs"], 400_000)
             self.assertEqual(result["settings"]["retainPauseUs"], 100_000)
 
+    def test_youtube_profile_uses_a_short_editable_gap_without_changing_authority(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe is required")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir) / "youtube-silence.wav"
+            generated = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=0.2",
+                    "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=16000:duration=0.4",
+                    "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=16000:duration=0.2",
+                    "-filter_complex", "[0][1][2]concat=n=3:v=0:a=1[a]",
+                    "-map", "[a]", "-c:a", "pcm_s16le", str(media),
+                ], capture_output=True, text=True, check=False, shell=False,
+            )
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            result = analyze_silences(media, profile="youtube")
+            self.assertTrue(result["silences"])
+            self.assertEqual(result["settings"]["profile"], "youtube")
+            self.assertEqual(result["settings"]["minSilenceUs"], 300_000)
+            self.assertEqual(result["settings"]["retainPauseUs"], 80_000)
+            self.assertFalse(result["settings"]["fillerRemoval"])
+
     def test_no_silence_is_a_normal_noop(self):
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             self.skipTest("ffmpeg/ffprobe is required")

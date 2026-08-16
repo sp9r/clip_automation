@@ -98,8 +98,9 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                 prepared_paths.append(path)
                 return path
 
-            def fake_analyze(audio_path, **_kwargs):
+            def fake_analyze(audio_path, **kwargs):
                 self.assertEqual(audio_path, prepared_paths[0])
+                self.assertEqual(kwargs["profile"], "youtube")
                 started["silence"].set()
                 started["whisper"].wait(2)
                 return {
@@ -107,8 +108,8 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                     "keepRanges": [{"startUs": 0, "endUs": 1_000_000, "durationUs": 1_000_000}],
                     "removedDurationUs": 600_000,
                     "settings": {
-                        "profile": "natural", "minSilenceUs": 600_000,
-                        "retainPauseUs": 180_000, "noiseDb": -35.0,
+                        "profile": "youtube", "minSilenceUs": 300_000,
+                        "retainPauseUs": 80_000, "noiseDb": -35.0,
                         "speechProtectionUs": 80_000, "fillerRemoval": False,
                     },
                     "diagnostics": [
@@ -147,7 +148,7 @@ class ParallelAutoProcessingTests(unittest.TestCase):
                  patch("spectra_auto_processing_worker.analyze_silences", side_effect=fake_analyze), \
                  patch("spectra_auto_processing_worker.run_worker", side_effect=fake_run_worker):
                 result = run_auto_processing(
-                    _request(media), output_path=output, silence_output_path=silence_output,
+                    {**_request(media), "silenceCut": "youtube"}, output_path=output, silence_output_path=silence_output,
                     progress_stream=progress,
                 )
             elapsed = time.perf_counter() - started_at

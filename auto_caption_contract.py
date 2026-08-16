@@ -18,7 +18,7 @@ MAPPING_FORMULA = "timelineUs = clip.startUs + (sourceUs - clip.sourceInUs)"
 _MAX_ITEMS = 100_000
 _MAX_TEXT_LENGTH = 100_000
 _SEGMENTATION_MODES = {"auto", "rule", "llm"}
-_SILENCE_CUT_MODES = {"off", "natural", "strong"}
+_SILENCE_CUT_MODES = {"off", "natural", "strong", "youtube"}
 _ACCELERATION_MODES = {"auto", "gpu", "cpu"}
 _TEXT_STATUSES = {"as_transcribed", "display_normalized", "manually_corrected"}
 _PROVENANCES = {"caption_algorithm", "rule_fallback", "llm", "unknown"}

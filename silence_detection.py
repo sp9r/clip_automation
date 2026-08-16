@@ -20,6 +20,9 @@ from typing import Any, Callable
 PROFILE_SETTINGS = {
     "natural": {"min_silence_us": 600_000, "retain_pause_us": 180_000},
     "strong": {"min_silence_us": 400_000, "retain_pause_us": 100_000},
+    # Strong, but still conservative enough to keep a short edit-friendly gap.
+    # This is a signal-silence profile; it does not classify or remove fillers.
+    "youtube": {"min_silence_us": 300_000, "retain_pause_us": 80_000},
 }
 DEFAULT_PROFILE = "natural"
 DEFAULT_NOISE_DB = -35.0
@@ -321,7 +324,7 @@ def analyze_silences(
     cancel_event: Any | None = None,
 ) -> dict[str, Any]:
     if profile not in PROFILE_SETTINGS:
-        raise ValueError("profile must be natural or strong")
+        raise ValueError("profile must be natural, strong, or youtube")
     if int(speech_protection_us) < 0:
         raise ValueError("speech_protection_us must be non-negative")
     settings = PROFILE_SETTINGS[profile]
