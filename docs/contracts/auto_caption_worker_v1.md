@@ -26,7 +26,7 @@
 
 `mediaPath`はmain processが解決するruntime-only inputです。source rangeは選択clipの`sourceInUs`から`sourceInUs + durationUs`で、時刻はinteger microsecondsです。
 
-`silenceMinUs`は任意の整数µsで、`50,000`〜`2,000,000`の範囲です。指定時は選択したsilence profileの推奨最小無音時間を上書きします。未指定時はprofileの推奨値を使用します。Stage 31.1時点の推奨値は、`natural=600,000`、`strong=400,000`、`youtube=150,000`です。`youtube`は保持pause `0`、`noiseThresholdDb=-35`、speech protection `80,000`、filler removal falseです。raw Whisper wordは引き続きspeech protection authorityであり、無音のauthorityはFFmpeg audio signalです。
+`silenceMinUs`は任意の整数µsで、`0`〜`2,000,000`の範囲です。指定時は選択したsilence profileの推奨最小無音時間を上書きします。未指定時はprofileの推奨値を使用します。`0`は「FFmpegの検出結果からraw Whisper word保護区間以外を候補にする」ための明示設定であり、raw wordを削除してよいという意味ではありません。Stage 31.1時点の推奨値は、`natural=600,000`、`strong=400,000`、`youtube=150,000`です。`youtube`は保持pause `0`、`noiseThresholdDb=-35`、speech protection `80,000`、filler removal falseです。raw Whisper wordは引き続きspeech protection authorityであり、無音のauthorityはFFmpeg audio signalです。
 
 ## Result
 

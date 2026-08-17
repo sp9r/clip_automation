@@ -79,7 +79,9 @@ class AutoCaptionContractTests(unittest.TestCase):
         payload = request()
         payload["silenceMinUs"] = 150_000
         self.assertEqual(parse_request(payload)["silenceMinUs"], 150_000)
-        payload["silenceMinUs"] = 49_999
+        payload["silenceMinUs"] = 0
+        self.assertEqual(parse_request(payload)["silenceMinUs"], 0)
+        payload["silenceMinUs"] = -1
         with self.assertRaises(AutoCaptionContractError):
             parse_request(payload)
 

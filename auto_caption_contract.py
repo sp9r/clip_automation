@@ -128,7 +128,7 @@ def parse_request(value: object) -> dict:
             raise AutoCaptionContractError("unsupported silenceCut")
         result["silenceCut"] = silence_cut
     if "silenceMinUs" in request:
-        result["silenceMinUs"] = _bounded_integer(request["silenceMinUs"], "silenceMinUs", 50_000, 2_000_000)
+        result["silenceMinUs"] = _bounded_integer(request["silenceMinUs"], "silenceMinUs", 0, 2_000_000)
     if "accelerationMode" in request:
         acceleration_mode = _string(request["accelerationMode"], "accelerationMode", 16)
         if acceleration_mode not in _ACCELERATION_MODES:

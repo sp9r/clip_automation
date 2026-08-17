@@ -333,8 +333,8 @@ def analyze_silences(
         min_silence_us = int(settings["min_silence_us"])
     else:
         min_silence_us = int(min_silence_us)
-        if min_silence_us < 50_000 or min_silence_us > 2_000_000:
-            raise ValueError("min_silence_us must be between 50000 and 2000000")
+        if min_silence_us < 0 or min_silence_us > 2_000_000:
+            raise ValueError("min_silence_us must be between 0 and 2000000")
     retain_pause_us = int(settings["retain_pause_us"])
     media = Path(media_path).resolve()
     if not media.is_file():
@@ -345,7 +345,7 @@ def analyze_silences(
         "-hide_banner", "-loglevel", "info",
         "-i", str(media),
         "-map", "0:a:0",
-        "-vn", "-af", f"silencedetect=noise={float(noise_db):.2f}dB:d={min_silence_us / 1_000_000:.6f}",
+        "-vn", "-af", f"silencedetect=noise={float(noise_db):.2f}dB:d={max(1_000, min_silence_us) / 1_000_000:.6f}",
         "-f", "null", _null_device(),
     ]
     if runner is None:
