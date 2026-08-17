@@ -13,6 +13,7 @@ from spectra_caption_worker import (
     ProgressEmitter,
     WorkerCancelled,
     WorkerFailure,
+    _repair_point_caption_intervals,
     build_range_extract_command,
     run_worker,
 )
@@ -124,7 +125,8 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.assertFalse(extractor.created_path.exists())
         events = [json.loads(line) for line in progress.getvalue().splitlines()]
-        self.assertEqual([event["state"] for event in events], ["preparing", "preparing", "transcribing", "transcribing", "segmenting", "completed"])
+        self.assertEqual([event["state"] for event in events], ["preparing", "preparing", "transcribing", "transcribing", "segmenting", "segmenting", "completed"])
+        self.assertEqual(events[-2]["message"], "字幕結果を検証中…")
         self.assertNotIn(str(self.media), output.read_text(encoding="utf-8"))
 
     def test_high_quality_success_and_rule_fallback_are_explicit(self):
@@ -187,6 +189,96 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertTrue(parsed["fallback"]["used"])
         self.assertIn("CAPTION_FAILSAFE_FALLBACK", {item["code"] for item in parsed["diagnostics"]})
         self.assertEqual(result["rawWords"], parsed["rawWords"])
+
+    def test_result_assembly_failure_rebuilds_from_raw_words(self):
+        bad_ownership = {
+            "method": "llm",
+            "captions": [{"start": 0.5, "end": 1.1, "text": " 私", "start_word_id": 0, "end_word_id": 0}],
+        }
+        with patch("spectra_caption_worker.generate_subtitles", return_value=bad_ownership):
+            result = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+
+        owned = [word_id for caption in result["captions"] for word_id in caption["sourceWordIds"]]
+        self.assertEqual(owned, ["source-word:0", "source-word:1"])
+        self.assertTrue(result["fallback"]["used"])
+        codes = {item["code"] for item in result["diagnostics"]}
+        self.assertIn("CAPTION_RESULT_ASSEMBLY_FALLBACK", codes)
+        self.assertIn("CAPTION_OWNERSHIP_FAILED", codes)
+
+    def test_no_usable_captions_rebuilds_from_raw_words(self):
+        with patch("spectra_caption_worker.generate_subtitles", return_value={"method": "llm", "captions": []}):
+            result = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+
+        self.assertGreater(len(result["captions"]), 0)
+        self.assertEqual(
+            [word_id for caption in result["captions"] for word_id in caption["sourceWordIds"]],
+            ["source-word:0", "source-word:1"],
+        )
+        self.assertIn("CAPTION_RESULT_ASSEMBLY_FAILED", {item["code"] for item in result["diagnostics"]})
+
+    def test_contract_parse_failure_is_reported_if_second_boundary_cannot_validate(self):
+        valid = {"method": "heuristic", "captions": [{
+            "start": 0.5,
+            "end": 1.1,
+            "text": " 私です",
+            "start_word_id": 0,
+            "end_word_id": 1,
+            "text_status": "as_transcribed",
+        }]}
+        with patch("spectra_caption_worker.generate_subtitles", return_value=valid), \
+                patch("spectra_caption_worker.parse_result", side_effect=AutoCaptionContractError("contract rejected")):
+            with self.assertRaises(WorkerFailure) as context:
+                run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        self.assertEqual(context.exception.code, "CAPTION_RESULT_CONTRACT_FAILED")
+
+    def test_invalid_raw_timing_fails_without_segmentation_fallback(self):
+        def invalid_transcriber(_path: str, **_kwargs) -> list[dict]:
+            return [{"start": 0.0, "end": 1.0, "words": [{"start": 0.8, "end": 0.2, "word": "不正"}]}]
+
+        with patch("spectra_caption_worker.generate_subtitles", return_value={"method": "heuristic", "captions": []}):
+            with self.assertRaises(WorkerFailure) as context:
+                run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=invalid_transcriber)
+        self.assertEqual(context.exception.code, "WHISPER_TIMING_INVALID")
+
+    def test_point_word_repair_edge_cases(self):
+        def repaired(captions, start, end):
+            return _repair_point_caption_intervals(captions, source_start_us=start, source_end_us=end)
+
+        beginning = [{"startUs": 0, "endUs": 0}, {"startUs": 0, "endUs": 0}, {"startUs": 2, "endUs": 4}]
+        self.assertTrue(repaired(beginning, 0, 4))
+        self.assertTrue(all(item["endUs"] > item["startUs"] for item in beginning))
+        ending = [{"startUs": 0, "endUs": 2}, {"startUs": 2, "endUs": 2}, {"startUs": 2, "endUs": 2}]
+        self.assertTrue(repaired(ending, 0, 4))
+        all_points = [{"startUs": 0, "endUs": 0} for _ in range(4)]
+        self.assertTrue(repaired(all_points, 0, 4))
+        with self.assertRaises(WorkerFailure) as context:
+            repaired([{"startUs": 0, "endUs": 0}], 0, 0)
+        self.assertEqual(context.exception.code, "CAPTION_POINT_TIMING_FAILED")
+
+    def test_failure_artifact_survives_cleanup_rotates_and_redacts(self):
+        bad_ownership = {"method": "llm", "captions": [{"start": 0.5, "end": 1.1, "text": " 私", "start_word_id": 0, "end_word_id": 0}]}
+        artifact_root = self.root / "failure-root"
+        artifact_root.mkdir()
+        with patch("spectra_caption_worker.tempfile.gettempdir", return_value=str(artifact_root)), \
+                patch("spectra_caption_worker.generate_subtitles", return_value=bad_ownership), \
+                patch("spectra_caption_worker.deterministic_failsafe_captions", side_effect=ValueError("safe rebuild failed")):
+            for index in range(4):
+                with self.assertRaises(WorkerFailure):
+                    run_worker({**request(str(self.media)), "jobId": f"failure-job-{index}"}, range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        failure_dirs = list((artifact_root / "spectra-auto-caption-failures").iterdir())
+        self.assertEqual(len(failure_dirs), 3)
+        failure_json = next(directory / "failure.json" for directory in failure_dirs)
+        payload = json.loads(failure_json.read_text(encoding="utf-8"))
+        self.assertEqual(payload["request"]["mediaPath"], "[redacted]")
+        self.assertNotIn(str(self.media), failure_json.read_text(encoding="utf-8"))
+        self.assertTrue((failure_json.parent / "transcript.json").is_file())
+
+    def test_failure_artifact_error_does_not_mask_original_failure(self):
+        with patch("spectra_caption_worker._write_failure_artifact", side_effect=RuntimeError("artifact write failed")):
+            with patch("spectra_caption_worker.generate_subtitles", side_effect=ValueError("caption failed")):
+                with self.assertRaises(WorkerFailure) as context:
+                    run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=fake_transcriber)
+        self.assertEqual(context.exception.code, "CAPTION_SEGMENTATION_FAILED")
 
     def test_point_word_caption_run_gets_derived_display_interval_without_mutating_raw_words(self):
         def point_transcriber(_path: str, **kwargs) -> list[dict]:

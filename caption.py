@@ -234,6 +234,23 @@ def _failsafe_subtitles(
     return subtitles
 
 
+def deterministic_failsafe_captions(
+    words: list[dict],
+    *,
+    max_chars: int = HARD_MAX_CHARS,
+    max_duration: float = HARD_MAX_DURATION_SECONDS,
+) -> list[dict]:
+    """Return lossless captions with explicit source-word ownership.
+
+    This is the same deterministic fallback used by ``generate_subtitles``;
+    the worker can reuse it when the quality result cannot be assembled into
+    the versioned result contract.  It never changes the raw word objects.
+    """
+
+    captions = _failsafe_subtitles(words, max_chars=max_chars, max_duration=max_duration)
+    return _align_exact_caption_word_ownership(captions, words)
+
+
 def _caption_fallback_diagnostic(code: str, message: str) -> dict:
     return {"level": "warning", "code": code, "message": message}
 

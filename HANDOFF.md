@@ -1,5 +1,15 @@
 # clip_automation 開発引き継ぎ
 
+## 2026-08-17 Stage 33.1 Auto Caption result-assembly boundary
+
+- 直前の実GUI失敗は、既存の一時ディレクトリとターミナルセッションが既に消失していたため、元のexact exception/stackは回収できなかった。コード上は`generate_subtitles()`後の`_build_result()`が別のfail-safe境界外にあり、字幕quality/ownership/result assemblyの失敗が「字幕区切りに失敗しました」へ混同され得る構造だった。
+- `spectra_caption_worker.py`で、文字起こし・字幕区切り・字幕結果組み立てを診断上分離した。ownership欠落／重複は`CAPTION_OWNERSHIP_FAILED`、raw Whisper timing不正は`WHISPER_TIMING_INVALID`、結果組み立て／contract検証は`CAPTION_RESULT_ASSEMBLY_FAILED`／`CAPTION_RESULT_CONTRACT_FAILED`として扱う。
+- valid raw wordsを保持したまま通常の結果組み立てが失敗した場合、既存のdeterministic failsafeからsource-wordを全件1回ずつ消費して再構築する二段目境界を追加した。raw timing自体が不正な場合はfail closedし、推定時刻で隠さない。
+- 開発／preview（production opt-out）では、temp cleanup前に`%TEMP%/spectra-auto-caption-failures/<job-id>/`へbounded・path-redactedなfailure artifactを保存し、最新3件へrotationする。artifact書込み失敗は元のfailureを置換しない。
+- `generate_subtitles()`後の進捗表示を`字幕結果を検証中…`へ変更。point-wordの先頭・中間・末尾・全point・利用可能区間なしを回帰テストで確認した。
+- 実GUI再実行（QA corpus Aの165.56秒クリップ）は`large-v3 / CUDA / float16`、raw words 597件、captions 75件、Timeline適用成功。LLM/字幕区切りの再失敗はなく、実GUI failure artifactは生成されなかった。
+- Stage 33.1 tests: `unittest discover -s tests` 326件PASS、`compileall` PASS。video_editorはworker contract/UI変更なしのため未変更。
+
 ## 2026-08-17 Stage 31.2 Caption segmentation fail-safe
 
 - `caption.py`へLLM → heuristic → deterministic greedy failsafeの3段階を追加。raw Whisper wordsが有効な限り、LLM JSON不良・timeout・heuristic optimizer/validation例外・品質post-processing例外で字幕jobを失敗させない。

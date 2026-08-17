@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 from typing import Callable, TextIO
 
@@ -29,7 +30,7 @@ from auto_caption_contract import (
     parse_request,
     parse_result,
 )
-from caption import generate_subtitles, get_ollama_runtime_diagnostic
+from caption import HARD_MAX_DURATION_SECONDS, deterministic_failsafe_captions, generate_subtitles, get_ollama_runtime_diagnostic
 from job_control import PipelineCancelled
 from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelCache, transcribe_video
 
@@ -47,9 +48,11 @@ class WorkerCancelled(RuntimeError):
 class WorkerFailure(RuntimeError):
     """Raised for a worker failure that must not publish a result."""
 
-    def __init__(self, message: str, *, code: str = "WORKER_FAILED"):
+    def __init__(self, message: str, *, code: str = "WORKER_FAILED", diagnostics: list[dict] | None = None):
         super().__init__(message)
         self.code = code
+        self.diagnostics = diagnostics or []
+        self.artifact_path: str | None = None
 
 
 def _caption_failure_code(error: ValueError) -> str:
@@ -207,7 +210,7 @@ class ProgressEmitter:
 def _microseconds(seconds: object) -> int:
     value = float(seconds)
     if not math.isfinite(value) or value < 0:
-        raise WorkerFailure("Whisper timingが不正です。")
+        raise WorkerFailure("Whisper timingが不正です。", code="WHISPER_TIMING_INVALID")
     return int(round(value * 1_000_000))
 
 
@@ -223,6 +226,129 @@ def _safe_model_value(value: object, *, fallback: str = "configured-model") -> s
     if re.fullmatch(r"[A-Za-z0-9_.:@+\-]{1,128}", text):
         return text
     return fallback
+
+
+def _sanitize_failure_text(value: object) -> str:
+    text = str(value)
+    text = re.sub(r"[A-Za-z]:[\\/][^\s\"']+|\\\\[^\s\"']+|/(?:Users|home|private|tmp|var)/[^\s\"']+", "[redacted]", text)
+    text = re.sub(r"(?:password|secret|token|api[_ -]?key|credential)\s*[=:]\s*[^\s,;]+", "[redacted]", text, flags=re.IGNORECASE)
+    return text[:20_000]
+
+
+def _failure_artifacts_enabled() -> bool:
+    configured = os.environ.get("SPECTRA_AUTO_CAPTION_FAILURE_ARTIFACTS")
+    if configured is not None:
+        return configured.lower() in {"1", "true", "yes", "on"}
+    return os.environ.get("SPECTRA_PRODUCTION", "").lower() not in {"1", "true", "yes", "on"}
+
+
+def _safe_job_directory(job_id: object) -> str:
+    value = re.sub(r"[^A-Za-z0-9._-]", "_", str(job_id))
+    return value[:128] or "unknown"
+
+
+def _copy_bounded(source: Path, target: Path, maximum: int = 8 * 1024 * 1024) -> None:
+    if not source.is_file() or source.stat().st_size > maximum:
+        return
+    shutil.copyfile(source, target)
+
+
+def _write_failure_artifact(
+    *,
+    request: dict,
+    temp_dir: Path,
+    exception: BaseException,
+    progress_events: list[dict],
+    transcript_path: Path | None,
+    captions_path: Path | None,
+    caption_result: dict | None,
+    stderr_tail: str,
+) -> Path | None:
+    """Persist bounded local evidence before the worker temp dir is removed."""
+
+    if not _failure_artifacts_enabled():
+        return None
+    try:
+        root = Path(tempfile.gettempdir()) / "spectra-auto-caption-failures"
+        target = root / _safe_job_directory(request.get("jobId", "unknown"))
+        target.mkdir(parents=True, exist_ok=True)
+        safe_request = {key: value for key, value in request.items() if key != "mediaPath"}
+        safe_request["mediaPath"] = "[redacted]"
+        failure_payload = {
+            "version": "spectra.auto-caption.failure-artifact.v1",
+            "jobId": safe_request.get("jobId", "unknown"),
+            "request": safe_request,
+            "exceptionType": type(exception).__name__,
+            "exceptionMessage": _sanitize_failure_text(exception),
+            "errorCode": getattr(exception, "code", "WORKER_FAILED"),
+            "traceback": _sanitize_failure_text("".join(traceback.format_exception(exception))),
+            "lastProgress": progress_events[-1] if progress_events else None,
+            "rawWordCount": None,
+        }
+        if transcript_path and transcript_path.is_file():
+            try:
+                transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+                failure_payload["rawWordCount"] = sum(len(segment.get("words") or []) for segment in transcript if isinstance(segment, dict))
+            except Exception:
+                pass
+        _write_json_atomically(target / "failure.json", failure_payload)
+        if transcript_path:
+            _copy_bounded(transcript_path, target / "transcript.json")
+        if captions_path:
+            _copy_bounded(captions_path, target / "captions.srt")
+        if caption_result is not None:
+            _write_json_atomically(target / "caption-result.json", caption_result)
+        (target / "worker-stderr-tail.txt").write_text(_sanitize_failure_text(stderr_tail), encoding="utf-8")
+        for old in sorted(root.iterdir(), key=lambda item: item.stat().st_mtime, reverse=True)[3:]:
+            if old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+        return target
+    except Exception:
+        # Diagnostics must never replace the original worker exception.
+        return None
+
+
+class _FailureCaptureDirectory:
+    def __init__(self, context: object, on_failure: Callable[[Path, BaseException], None]):
+        self.context = context
+        self.on_failure = on_failure
+        self.path: Path | None = None
+
+    def __enter__(self) -> str:
+        value = self.context.__enter__()
+        self.path = Path(value)
+        return str(value)
+
+    def __exit__(self, exception_type: object, exception: BaseException | None, traceback_value: object) -> bool:
+        if exception is not None and self.path is not None:
+            try:
+                self.on_failure(self.path, exception)
+            except Exception:
+                pass
+        return bool(self.context.__exit__(exception_type, exception, traceback_value))
+
+
+class _TailWriter:
+    def __init__(self, sink: TextIO, maximum: int = 32_000):
+        self.sink = sink
+        self.maximum = maximum
+        self.parts: list[str] = []
+
+    def write(self, value: str) -> int:
+        self.sink.write(value)
+        self.sink.flush()
+        self.parts.append(value)
+        combined = "".join(self.parts)
+        if len(combined) > self.maximum:
+            combined = combined[-self.maximum:]
+        self.parts = [combined]
+        return len(value)
+
+    def flush(self) -> None:
+        self.sink.flush()
+
+    def value(self) -> str:
+        return "".join(self.parts)
 
 
 def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
@@ -260,7 +386,7 @@ def _caption_runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
     return entries
 
 
-def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
+def _raw_words(transcript: list[dict], source_start_us: int, source_end_us: int | None = None) -> list[dict]:
     words = []
     for segment in transcript:
         for word in segment.get("words") or []:
@@ -270,7 +396,11 @@ def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
             start_us = source_start_us + _microseconds(word.get("start", 0.0))
             end_us = source_start_us + _microseconds(word.get("end", word.get("start", 0.0)))
             if end_us < start_us:
-                raise WorkerFailure("Whisper word timingが逆行しています。")
+                raise WorkerFailure("Whisper word timingが逆行しています。", code="WHISPER_TIMING_INVALID")
+            if start_us < source_start_us or source_end_us is not None and end_us > source_end_us:
+                raise WorkerFailure("Whisper word timingが選択source range外です。", code="WHISPER_TIMING_INVALID")
+            if words and start_us < words[-1]["startUs"]:
+                raise WorkerFailure("Whisper word timingが時系列順ではありません。", code="WHISPER_TIMING_INVALID")
             item = {
                 "id": f"source-word:{len(words)}",
                 "text": text,
@@ -284,6 +414,34 @@ def _raw_words(transcript: list[dict], source_start_us: int) -> list[dict]:
     if not words:
         raise WorkerFailure("発話を検出できませんでした。")
     return words
+
+
+def _deterministic_caption_result(
+    transcript: list[dict],
+    *,
+    source_start_us: int,
+    source_end_us: int,
+    max_chars: int,
+) -> dict:
+    raw_words = _raw_words(transcript, source_start_us, source_end_us)
+    words = [{
+        "start": (word["startUs"] - source_start_us) / 1_000_000,
+        "end": (word["endUs"] - source_start_us) / 1_000_000,
+        "word": word["text"],
+    } for word in raw_words]
+    return {
+        "method": "failsafe",
+        "captions": deterministic_failsafe_captions(
+            words,
+            max_chars=max_chars,
+            max_duration=HARD_MAX_DURATION_SECONDS,
+        ),
+        "diagnostics": [{
+            "level": "warning",
+            "code": "CAPTION_RESULT_ASSEMBLY_FALLBACK",
+            "message": "Caption result assembly failed; deterministic lossless captions were rebuilt from raw Whisper words.",
+        }],
+    }
 
 
 def _method_metadata(method: str, segmentation_mode: str) -> tuple[str, bool, str | None, list[dict]]:
@@ -341,7 +499,7 @@ def _repair_point_caption_intervals(
         span_us = right_us - left_us
         count = block_end - block_start
         if span_us < count or span_us <= 0:
-            raise WorkerFailure("caption point-word run has no positive display interval")
+            raise WorkerFailure("caption point-word run has no positive display interval", code="CAPTION_POINT_TIMING_FAILED")
         for offset, caption_index in enumerate(range(block_start, block_end)):
             captions[caption_index]["startUs"] = left_us + (span_us * offset) // count
             captions[caption_index]["endUs"] = left_us + (span_us * (offset + 1)) // count
@@ -357,10 +515,11 @@ def _build_result(
     whisper_model: str,
     whisper_runtime: dict | None = None,
     caption_runtime: dict | None = None,
+    extra_diagnostics: list[dict] | None = None,
 ) -> dict:
     source_start_us = request["sourceStartUs"]
     source_end_us = request["sourceEndUs"]
-    raw_words = _raw_words(transcript, source_start_us)
+    raw_words = _raw_words(transcript, source_start_us, source_end_us)
     provenance, fallback_used, fallback_reason, diagnostics = _method_metadata(
         str(caption_result.get("method", "")), request["segmentationMode"]
     )
@@ -368,7 +527,7 @@ def _build_result(
         "level": "info",
         "code": "NO_FINE_ACOUSTIC_ALIGNMENT",
         "message": "Whisper word timing is preserved; character-level acoustic alignment is not available.",
-    }, *diagnostics]
+    }, *(extra_diagnostics or []), *diagnostics]
     for item in caption_result.get("diagnostics") or []:
         if not isinstance(item, dict):
             continue
@@ -387,9 +546,9 @@ def _build_result(
         start_word_id = caption.get("start_word_id")
         end_word_id = caption.get("end_word_id")
         if not isinstance(start_word_id, int) or not isinstance(end_word_id, int):
-            raise WorkerFailure("caption word ownershipがありません。")
+            raise WorkerFailure("caption word ownershipがありません。", code="CAPTION_OWNERSHIP_FAILED")
         if start_word_id < 0 or end_word_id < start_word_id or end_word_id >= len(raw_words):
-            raise WorkerFailure("caption word ownershipの範囲が不正です。")
+            raise WorkerFailure("caption word ownershipの範囲が不正です。", code="CAPTION_OWNERSHIP_FAILED")
         start_us = source_start_us + _microseconds(caption.get("start", 0.0))
         end_us = source_start_us + _microseconds(caption.get("end", 0.0))
         captions.append({
@@ -402,7 +561,11 @@ def _build_result(
             "provenance": provenance,
         })
     if not captions:
-        raise WorkerFailure("caption algorithm produced no usable captions")
+        raise WorkerFailure("caption algorithm produced no usable captions", code="CAPTION_RESULT_ASSEMBLY_FAILED")
+    owned_word_ids = [word_id for caption in captions for word_id in caption["sourceWordIds"]]
+    expected_word_ids = [word["id"] for word in raw_words]
+    if owned_word_ids != expected_word_ids:
+        raise WorkerFailure("caption source word ownership is incomplete or duplicated", code="CAPTION_OWNERSHIP_FAILED")
     if _repair_point_caption_intervals(
         captions,
         source_start_us=source_start_us,
@@ -429,7 +592,7 @@ def _build_result(
     try:
         return parse_result(result)
     except AutoCaptionContractError as exc:
-        raise WorkerFailure(f"worker result validation failed: {exc}") from exc
+        raise WorkerFailure(f"worker result validation failed: {exc}", code="CAPTION_RESULT_CONTRACT_FAILED") from exc
 
 
 def _write_json_atomically(target: Path, payload: object) -> None:
@@ -463,7 +626,15 @@ def run_worker(
     request = parse_request(request_input)
     effective_acceleration_mode = request.get("accelerationMode", acceleration_mode)
     cancel_event = cancel_event or threading.Event()
-    progress = ProgressEmitter(request["jobId"], progress_stream, callback=progress_callback)
+    progress_events: list[dict] = []
+
+    def capture_progress(payload: dict) -> None:
+        progress_events.append(payload)
+        del progress_events[:-80]
+        if progress_callback is not None:
+            progress_callback(payload)
+
+    progress = ProgressEmitter(request["jobId"], progress_stream, callback=capture_progress)
     media_path = Path(request["mediaPath"]).expanduser().resolve()
     if not media_path.is_file():
         progress.emit("failed", 0.0, "入力メディアが見つかりません。", error_code="MEDIA_NOT_FOUND")
@@ -472,11 +643,30 @@ def run_worker(
         progress.emit("failed", 0.0, "処理をキャンセルしました。", error_code="CANCELLED")
         raise WorkerCancelled("処理をキャンセルしました。")
 
-    temporary_context = (
+    transcript_path: Path | None = None
+    captions_path: Path | None = None
+    caption_result: dict | None = None
+    stderr_tail = _TailWriter(sys.stderr)
+
+    def capture_failure(temp_dir: Path, exception: BaseException) -> None:
+        artifact_path = _write_failure_artifact(
+            request=request,
+            temp_dir=temp_dir,
+            exception=exception,
+            progress_events=progress_events,
+            transcript_path=transcript_path,
+            captions_path=captions_path,
+            caption_result=caption_result,
+            stderr_tail=stderr_tail.value(),
+        )
+        if artifact_path is not None and isinstance(exception, WorkerFailure):
+            exception.artifact_path = str(artifact_path)
+
+    temporary_context = _FailureCaptureDirectory((
         tempfile.TemporaryDirectory(prefix="spectra-caption-worker-")
         if prepared_audio_path is None
         else contextlib.nullcontext(str(Path(prepared_audio_path).resolve().parent))
-    )
+    ), capture_failure)
     with temporary_context as temporary:
         temp_dir = Path(temporary)
         progress.emit("preparing", 0.0, "自動字幕workerを準備中")
@@ -519,7 +709,7 @@ def run_worker(
             )
 
         try:
-            with contextlib.redirect_stdout(sys.stderr):
+            with contextlib.redirect_stdout(stderr_tail):
                 transcript = transcriber(
                     str(audio_path),
                     model_size=whisper_model,
@@ -566,11 +756,12 @@ def run_worker(
         progress.emit("segmenting", 0.72, "字幕区切りを生成中")
         use_llm = request["segmentationMode"] in {"auto", "llm"}
         caption_runtime = None
+        captions_path = temp_dir / "captions.srt"
         try:
-            with contextlib.redirect_stdout(sys.stderr):
+            with contextlib.redirect_stdout(stderr_tail):
                 caption_result = generate_subtitles(
                     str(transcript_path),
-                    str(temp_dir / "captions.srt"),
+                    str(captions_path),
                     use_llm=use_llm,
                     model=caption_model,
                     timeout=caption_timeout,
@@ -593,6 +784,7 @@ def run_worker(
             failure = WorkerFailure("字幕区切りに失敗しました。", code=error_code)
             failure.progress_emitted = True
             raise failure from exc
+        _write_json_atomically(temp_dir / "caption-result.json", caption_result)
         if collect_caption_runtime and use_llm:
             caption_runtime = get_ollama_runtime_diagnostic(caption_model)
             progress.emit(
@@ -603,14 +795,89 @@ def run_worker(
             )
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
-        result = _build_result(
-            request,
-            transcript,
-            caption_result,
-            whisper_model=whisper_model,
-            whisper_runtime=whisper_runtime,
-            caption_runtime=caption_runtime,
-        )
+        progress.emit("segmenting", 0.92, "字幕結果を検証中…")
+        try:
+            result = _build_result(
+                request,
+                transcript,
+                caption_result,
+                whisper_model=whisper_model,
+                whisper_runtime=whisper_runtime,
+                caption_runtime=caption_runtime,
+            )
+        except WorkerFailure as first_failure:
+            if first_failure.code == "WHISPER_TIMING_INVALID":
+                first_failure.progress_emitted = True
+                progress.emit(
+                    "failed",
+                    0.92,
+                    "Whisperの時刻情報が不正です。",
+                    error_code=first_failure.code,
+                    diagnostics=[{"level": "error", "code": first_failure.code, "message": "Raw Whisper timing cannot be safely mapped."}],
+                )
+                raise
+            fallback_diagnostic = {
+                "level": "warning",
+                "code": "CAPTION_RESULT_ASSEMBLY_FALLBACK",
+                "message": f"Result assembly failed at {first_failure.code}; deterministic source-word rebuild was attempted.",
+            }
+            progress.emit("segmenting", 0.94, "字幕結果を検証中…", diagnostics=[fallback_diagnostic])
+            try:
+                fallback_result = _deterministic_caption_result(
+                    transcript,
+                    source_start_us=request["sourceStartUs"],
+                    source_end_us=request["sourceEndUs"],
+                    max_chars=request["maxChars"],
+                )
+                result = _build_result(
+                    request,
+                    transcript,
+                    fallback_result,
+                    whisper_model=whisper_model,
+                    whisper_runtime=whisper_runtime,
+                    caption_runtime=caption_runtime,
+                    extra_diagnostics=[fallback_diagnostic, {
+                        "level": "warning",
+                        "code": first_failure.code,
+                        "message": "The higher-quality caption result was not used; raw source words were preserved.",
+                    }],
+                )
+            except WorkerFailure as second_failure:
+                second_failure.progress_emitted = True
+                progress.emit(
+                    "failed",
+                    0.94,
+                    "字幕結果の組み立てに失敗しました。",
+                    error_code=second_failure.code,
+                    diagnostics=[fallback_diagnostic, {
+                        "level": "error",
+                        "code": second_failure.code,
+                        "message": "Deterministic source-word rebuild could not produce a safe contract result.",
+                    }],
+                )
+                raise second_failure from first_failure
+            except Exception as second_failure:
+                failure = WorkerFailure("字幕結果の組み立てに失敗しました。", code="CAPTION_RESULT_ASSEMBLY_FAILED")
+                failure.progress_emitted = True
+                progress.emit(
+                    "failed",
+                    0.94,
+                    "字幕結果の組み立てに失敗しました。",
+                    error_code=failure.code,
+                    diagnostics=[fallback_diagnostic, {"level": "error", "code": failure.code, "message": "Deterministic source-word rebuild failed safely."}],
+                )
+                raise failure from second_failure
+        except Exception as first_failure:
+            failure = WorkerFailure("字幕結果の組み立てに失敗しました。", code="CAPTION_RESULT_ASSEMBLY_FAILED")
+            failure.progress_emitted = True
+            progress.emit(
+                "failed",
+                0.92,
+                "字幕結果の組み立てに失敗しました。",
+                error_code=failure.code,
+                diagnostics=[{"level": "error", "code": failure.code, "message": "Caption result assembly failed safely."}],
+            )
+            raise failure from first_failure
         if output_path is not None:
             _write_json_atomically(Path(output_path), result)
         if emit_completed:
@@ -678,6 +945,9 @@ def main(argv: list[str] | None = None) -> int:
                 error_code = exc.code if isinstance(exc, WorkerFailure) else "WORKER_FAILED"
                 ProgressEmitter(job_id, progress_file).emit("failed", 0.0, "自動字幕workerに失敗しました。", error_code=error_code)
         print(str(exc), file=sys.stderr)
+        artifact_path = getattr(exc, "artifact_path", None)
+        if artifact_path:
+            print(f"failure artifact: {artifact_path}", file=sys.stderr)
         return 1
     finally:
         if args.progress and progress_file is not None:
