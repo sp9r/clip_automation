@@ -50,3 +50,6 @@ desktop.ini
 node_modules/
 editor_frontend/dist/
 *.tsbuildinfo
+
+# Local caption LLM profile (holds a key file path, not the key)
+caption_llm.local.json

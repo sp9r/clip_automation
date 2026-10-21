@@ -92,8 +92,12 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.media = self.root / "source with spaces.mp4"
         self.media.write_bytes(b"fixture")
+        # 既存テストは固定の2語を前提にするため文節結合は無効化し、専用テストだけ有効にする。
+        self.merge_patch = patch("spectra_caption_worker.merge_bunsetsu_units", side_effect=lambda transcript, *_args: transcript)
+        self.merge_patch.start()
 
     def tearDown(self):
+        self.merge_patch.stop()
         self.temp.cleanup()
 
     def test_range_command_is_argv_only_and_targets_requested_interval(self):
@@ -426,6 +430,23 @@ class SpectraCaptionWorkerTests(unittest.TestCase):
         self.assertNotIn("pipeline", imported)
         self.assertNotIn("planning_pipeline", imported)
         self.assertNotIn("highlight", imported)
+
+    def test_japanese_requests_merge_char_words_into_phrases(self):
+        chars = list("毎日のように会いましょう")
+
+        def transcriber(_path, **kwargs):
+            kwargs["progress_callback"](1.0, "done")
+            words = [{"start": 0.1 * i, "end": 0.1 * i + 0.08, "word": c, "probability": 0.9} for i, c in enumerate(chars)]
+            return [{"start": 0.0, "end": 1.4, "text": "".join(chars), "words": words}]
+
+        self.merge_patch.stop()
+        self.addCleanup(self.merge_patch.start)
+        with patch("spectra_caption_worker.generate_subtitles", side_effect=fake_captions):
+            ja = run_worker(request(str(self.media)), range_extractor=FakeExtractor(), transcriber=transcriber)
+            en = run_worker({**request(str(self.media)), "language": "en"}, range_extractor=FakeExtractor(), transcriber=transcriber)
+        self.assertLess(len(ja["rawWords"]), len(chars))
+        self.assertEqual("".join(w["text"] for w in ja["rawWords"]), "".join(chars))
+        self.assertEqual(len(en["rawWords"]), len(chars))
 
     def test_auto_language_uses_whisper_language_detection(self):
         captured = {}

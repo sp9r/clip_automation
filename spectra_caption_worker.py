@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import caption_llm
+import gc
 import json
 import math
 import os
@@ -30,6 +32,7 @@ from auto_caption_contract import (
     parse_request,
     parse_result,
 )
+from japanese_units import merge_bunsetsu_units
 from caption import HARD_MAX_DURATION_SECONDS, deterministic_failsafe_captions, generate_subtitles, get_ollama_runtime_diagnostic
 from job_control import PipelineCancelled
 from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelCache, transcribe_video
@@ -37,8 +40,29 @@ from transcribe import AccelerationMode, WhisperAccelerationError, WhisperModelC
 
 PROGRESS_VERSION = "spectra.auto-caption.progress.v1"
 DEFAULT_WHISPER_MODEL = "large-v3"
-DEFAULT_CAPTION_MODEL = "qwen2.5:14b"
-DEFAULT_CAPTION_TIMEOUT_SECONDS = 120
+# 2026-10-21 comparison on real Japanese speech: the Japanese fine-tune
+# recognised proper nouns and dropped fewer words than large-v3.
+JAPANESE_WHISPER_MODEL = "aikobin/whisper-ja-1.5B-ct2"
+DEFAULT_CAPTION_MODEL = caption_llm.default_model("qwen2.5:14b")
+
+
+def whisper_model_for_language(language: str, requested: str | None = None) -> str:
+    if requested:
+        return requested
+    return JAPANESE_WHISPER_MODEL if language == "ja" else DEFAULT_WHISPER_MODEL
+
+
+def _model_label(model: object) -> str:
+    """Diagnostics carry a path-free model name, also for Hugging Face IDs."""
+    text = str(model)
+    if "/" in text and not text.startswith(("/", ".")) and ":" not in text and "\\" not in text:
+        text = text.rsplit("/", 1)[-1]
+    return text
+
+
+# The local Qwen3.6 server is slower per request than a small Ollama model,
+# especially when RAM is short; waiting longer keeps the AI segmentation.
+DEFAULT_CAPTION_TIMEOUT_SECONDS = 300 if caption_llm.configured() else 120
 
 
 class WorkerCancelled(RuntimeError):
@@ -357,7 +381,7 @@ def _runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
     values = {
         "WHISPER_DEVICE": f"device={_path_free_value(runtime.get('device'), fallback='unknown')}",
         "WHISPER_COMPUTE_TYPE": f"computeType={_path_free_value(runtime.get('computeType'), fallback='unknown')}",
-        "WHISPER_MODEL": f"model={_path_free_value(runtime.get('model'), fallback='unknown')}",
+        "WHISPER_MODEL": f"model={_path_free_value(_model_label(runtime.get('model')), fallback='unknown')}",
         "WHISPER_CUDA_AVAILABILITY": f"cudaAvailable={'true' if runtime.get('cudaAvailable') is True else 'false'}",
         "WHISPER_FALLBACK": f"fallbackReason={_path_free_value(runtime.get('fallbackReason'), fallback='unknown')}",
         "WHISPER_CACHE": f"cache={'warm' if runtime.get('cacheHit') is True else 'cold'}",
@@ -369,13 +393,18 @@ def _caption_runtime_diagnostic_entries(runtime: dict | None) -> list[dict]:
     if not runtime:
         return []
     status = runtime.get("status")
-    if status not in {"gpu", "cpu", "mixed", "unavailable"}:
+    if status not in {"gpu", "cpu", "mixed", "available", "unavailable"}:
         status = "unavailable"
     model = _safe_model_value(runtime.get("model"))
     entries = [
         {"level": "info" if status != "unavailable" else "warning", "code": "CAPTION_AI_RUNTIME", "message": f"status={status}"},
         {"level": "info", "code": "CAPTION_AI_MODEL", "message": f"model={model}"},
     ]
+    if runtime.get("backend") == "openai-compatible":
+        entries.extend([
+            {"level": "info", "code": "CAPTION_AI_BACKEND", "message": "backend=openai-compatible"},
+            {"level": "info", "code": "CAPTION_AI_ACCELERATION", "message": "acceleration=unmeasured"},
+        ])
     for key, code_suffix, label in (("sizeBytes", "MODEL_SIZE_BYTES", "modelBytes"), ("vramBytes", "VRAM_BYTES", "vramBytes")):
         value = runtime.get(key)
         if isinstance(value, int) and value >= 0:
@@ -583,7 +612,7 @@ def _build_result(
         "sourceEndUs": source_end_us,
         "language": request["language"],
         "provider": "faster-whisper+caption.py",
-        "model": _path_free_value(whisper_model, fallback="custom-model"),
+        "model": _path_free_value(_model_label(whisper_model), fallback="custom-model"),
         "rawWords": raw_words,
         "captions": captions,
         "diagnostics": diagnostics,
@@ -613,7 +642,7 @@ def run_worker(
     cancel_event: threading.Event | None = None,
     transcriber: Callable[..., list[dict]] = transcribe_video,
     range_extractor: Callable[..., Path] = extract_source_range,
-    whisper_model: str = DEFAULT_WHISPER_MODEL,
+    whisper_model: str | None = None,
     caption_model: str = DEFAULT_CAPTION_MODEL,
     caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
     acceleration_mode: AccelerationMode = "auto",
@@ -625,6 +654,11 @@ def run_worker(
 ) -> dict:
     request = parse_request(request_input)
     effective_acceleration_mode = request.get("accelerationMode", acceleration_mode)
+    whisper_model = whisper_model_for_language(request["language"], whisper_model)
+    use_llm = request["segmentationMode"] in {"auto", "llm"}
+    # Whisper and the local caption LLM do not share the GPU. Free the GPU
+    # for Whisper first; the LLM is loaded again after Whisper is released.
+    local_llm = use_llm and caption_llm.configured()
     cancel_event = cancel_event or threading.Event()
     progress_events: list[dict] = []
 
@@ -684,6 +718,10 @@ def run_worker(
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
         transcript_path = temp_dir / "transcript.json"
+        if local_llm and effective_acceleration_mode != "cpu":
+            progress.emit("preparing", 0.12, "文字起こし用にGPUを空けています")
+            released = caption_llm.release_gpu(caption_model)
+            progress.emit("preparing", 0.14, "文字起こし用にGPUを空けています", diagnostics=[{"level": "info", "code": "CAPTION_AI_GPU_HANDOFF", "message": f"release={released}"}])
         progress.emit("transcribing", 0.15, "Whisperで単語時刻を取得中")
 
         def report_transcription(ratio: float, _message: str) -> None:
@@ -752,10 +790,24 @@ def run_worker(
             raise failure from exc
         if cancel_event.is_set():
             raise WorkerCancelled("処理をキャンセルしました。")
+        if request["language"] == "ja":
+            # Whisperの日本語wordは1文字単位が多いので、字幕が語の途中で切れないよう文節へまとめる。
+            transcript = merge_bunsetsu_units(transcript, request["maxChars"])
         _write_json_atomically(transcript_path, transcript)
-        progress.emit("segmenting", 0.72, "字幕区切りを生成中")
-        use_llm = request["segmentationMode"] in {"auto", "llm"}
         caption_runtime = None
+        if local_llm:
+            if model_cache is not None:
+                model_cache.clear()
+            gc.collect()
+            progress.emit("segmenting", 0.72, "字幕AIを読み込み中")
+            try:
+                caption_llm.ensure_loaded(caption_model)
+            except caption_llm.CaptionLlmError:
+                # generate_subtitles falls back to the rule segmentation at once.
+                progress.emit("segmenting", 0.72, "字幕AIを読み込めないためルール方式で区切ります", diagnostics=[{"level": "warning", "code": "CAPTION_AI_LOAD_FAILED", "message": "The local caption LLM could not be loaded."}])
+            if cancel_event.is_set():
+                raise WorkerCancelled("処理をキャンセルしました。")
+        progress.emit("segmenting", 0.72, "字幕区切りを生成中")
         captions_path = temp_dir / "captions.srt"
         try:
             with contextlib.redirect_stdout(stderr_tail):
@@ -785,8 +837,8 @@ def run_worker(
             failure.progress_emitted = True
             raise failure from exc
         _write_json_atomically(temp_dir / "caption-result.json", caption_result)
-        if collect_caption_runtime and use_llm:
-            caption_runtime = get_ollama_runtime_diagnostic(caption_model)
+        if (collect_caption_runtime or caption_llm.configured()) and use_llm:
+            caption_runtime = caption_result.get("caption_ai_runtime") or get_ollama_runtime_diagnostic(caption_model)
             progress.emit(
                 "segmenting",
                 0.9,
@@ -897,7 +949,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--request", required=True, help="Stage 1 request JSON")
     parser.add_argument("--output", required=True, help="Stage 1 result JSON")
     parser.add_argument("--progress", help="JSONL progress output path; default is stdout")
-    parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
+    parser.add_argument("--whisper-model", default=None, help="default: Japanese fine-tune for ja, large-v3 otherwise")
     parser.add_argument("--caption-model", default=DEFAULT_CAPTION_MODEL)
     parser.add_argument("--caption-timeout", type=int, default=DEFAULT_CAPTION_TIMEOUT_SECONDS)
     parser.add_argument("--acceleration-mode", choices=("auto", "gpu", "cpu"), default="auto")

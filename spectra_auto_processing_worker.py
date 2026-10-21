@@ -92,7 +92,7 @@ def run_auto_processing(
     progress_stream: TextIO | None = None,
     cancel_event: threading.Event | None = None,
     acceleration_mode: str = "auto",
-    whisper_model: str = DEFAULT_WHISPER_MODEL,
+    whisper_model: str | None = None,
     caption_model: str = DEFAULT_CAPTION_MODEL,
     caption_timeout: int = DEFAULT_CAPTION_TIMEOUT_SECONDS,
 ) -> dict:
@@ -227,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--request", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--silence-output")
-    parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
+    parser.add_argument("--whisper-model", default=None)
     parser.add_argument("--caption-model", default=DEFAULT_CAPTION_MODEL)
     parser.add_argument("--caption-timeout", type=int, default=DEFAULT_CAPTION_TIMEOUT_SECONDS)
     parser.add_argument("--acceleration-mode", choices=("auto", "gpu", "cpu"), default="auto")

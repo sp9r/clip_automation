@@ -10,3 +10,5 @@ uvicorn
 google-api-python-client
 google-auth-oauthlib
 google-auth-httplib2
+fugashi==1.5.2
+unidic-lite==1.0.8

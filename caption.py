@@ -4,6 +4,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import caption_llm
 from caption_boundary_v2 import optimize_boundaries
 from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
 from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text
@@ -356,6 +357,8 @@ Whisper単語列(JSON):
 
 
 def _ollama_generate(prompt: str, model: str, timeout: int) -> str:
+    if caption_llm.configured():
+        return caption_llm.generate(prompt, model, timeout)
     payload = {
         "model": model,
         "prompt": prompt,
@@ -374,7 +377,10 @@ def _ollama_generate(prompt: str, model: str, timeout: int) -> str:
 
 
 def get_ollama_runtime_diagnostic(model: str, timeout: float = 2.0) -> dict:
-    """Read official Ollama /api/ps runtime state without changing server settings."""
+    """Probe the configured backend; retain the legacy function for compatibility."""
+
+    if caption_llm.configured():
+        return caption_llm.runtime_diagnostic(model, timeout)
 
     model_name = str(model)
     if not model_name or "/" in model_name or "\\" in model_name:
@@ -1012,7 +1018,7 @@ def generate_subtitles(
         method = "llm+failsafe" if use_llm else "failsafe"
 
     caption_ai_runtime = None
-    if use_llm and (collect_runtime or processing_device == "gpu"):
+    if use_llm and (collect_runtime or processing_device == "gpu" or caption_llm.configured()):
         caption_ai_runtime = get_ollama_runtime_diagnostic(model)
         if processing_device == "gpu" and caption_ai_runtime.get("status") != "gpu":
             raise RuntimeError(
