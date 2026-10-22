@@ -792,7 +792,7 @@ def run_worker(
             raise WorkerCancelled("処理をキャンセルしました。")
         if request["language"] == "ja":
             # Whisperの日本語wordは1文字単位が多いので、字幕が語の途中で切れないよう文節へまとめる。
-            transcript = merge_bunsetsu_units(transcript, request["maxChars"])
+            transcript = merge_bunsetsu_units(transcript, min(request["maxChars"], request.get("lineCapacity", request["maxChars"])))
         _write_json_atomically(transcript_path, transcript)
         caption_runtime = None
         if local_llm:
@@ -819,6 +819,7 @@ def run_worker(
                     timeout=caption_timeout,
                     max_chars=request["maxChars"],
                     max_lines=request.get("maxLines", 2),
+                    **({"line_capacity": request["lineCapacity"]} if "lineCapacity" in request else {}),
                 )
         except ValueError as exc:
             error_code = _caption_failure_code(exc)

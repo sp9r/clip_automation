@@ -6,7 +6,8 @@ import urllib.error
 import urllib.request
 import caption_llm
 from caption_boundary_v2 import optimize_boundaries
-from caption_settings import DEFAULT_MAX_LINES, validate_max_chars, validate_max_lines
+from caption_layout import fits as layout_fits, split_to_fit as layout_split_to_fit
+from caption_settings import DEFAULT_MAX_LINES, MIN_MAX_CHARS, validate_max_chars, validate_max_lines
 from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text
 
 
@@ -888,6 +889,43 @@ def _build_subtitles(words: list[dict], breaks: list[int]) -> list[dict]:
     return subtitles
 
 
+def _enforce_line_layout(
+    subtitles: list[dict],
+    words: list[dict],
+    line_capacity: int,
+    max_lines: int,
+) -> tuple[list[dict], int]:
+    """``line_capacity`` x ``max_lines`` に折り返せない字幕をword境界で分割する。"""
+    result: list[dict] = []
+    split_count = 0
+    for subtitle in subtitles:
+        start_id = subtitle.get("start_word_id")
+        end_id = subtitle.get("end_word_id")
+        if not isinstance(start_id, int) or not isinstance(end_id, int):
+            result.append(subtitle)
+            continue
+        block = words[start_id : end_id + 1]
+        units = [str(word["word"]) for word in block]
+        if layout_fits(units, line_capacity, max_lines):
+            result.append(subtitle)
+            continue
+        ends = layout_split_to_fit(units, line_capacity, max_lines, is_soft_boundary=_is_soft_boundary)
+        if len(ends) <= 1:
+            result.append(subtitle)  # 単一wordが長すぎる場合は分割しない
+            continue
+        cursor = 0
+        for end in ends:
+            piece = block[cursor : end + 1]
+            result.append({
+                "start": piece[0]["start"],
+                "end": piece[-1]["end"],
+                "text": "".join(str(word["word"]) for word in piece),
+            })
+            cursor = end + 1
+        split_count += len(ends) - 1
+    return result, split_count
+
+
 def generate_subtitles(
     clean_transcript_json: str,
     output_srt: str,
@@ -899,10 +937,20 @@ def generate_subtitles(
     max_lines: int = DEFAULT_MAX_LINES,
     processing_device: str = "auto",
     collect_runtime: bool = False,
+    line_capacity: int | None = None,
 ) -> dict:
-    """Generate SRT captions with LLM-selected semantic boundaries."""
-    max_chars = validate_max_chars(max_chars)
+    """Generate SRT captions with LLM-selected semantic boundaries.
+
+    ``line_capacity`` (全角換算の1行容量) を渡すと、各字幕が ``max_lines`` 行以内に
+    単位(文節/単語)境界で折り返せることを最後に保証する。
+    """
     max_lines = validate_max_lines(max_lines)
+    if line_capacity is not None:
+        if isinstance(line_capacity, bool) or not isinstance(line_capacity, int) or line_capacity < 1:
+            raise ValueError("字幕の1行容量は1以上の整数で指定してください。")
+        max_chars = min(int(max_chars), line_capacity * max_lines)
+        max_chars = max(MIN_MAX_CHARS, max_chars)
+    max_chars = validate_max_chars(max_chars)
     with open(clean_transcript_json, "r", encoding="utf-8") as file:
         segments = json.load(file)
 
@@ -1017,6 +1065,20 @@ def generate_subtitles(
         subtitles = normalize_and_align(subtitles, normalize_display=False)
         method = "llm+failsafe" if use_llm else "failsafe"
 
+    layout_split_count = 0
+    if line_capacity is not None:
+        try:
+            laid_out, layout_split_count = _enforce_line_layout(subtitles, words, line_capacity, max_lines)
+            if layout_split_count:
+                subtitles = normalize_and_align(laid_out, normalize_display=method not in {"failsafe", "llm+failsafe"})
+        except Exception as exc:
+            print(f"字幕の行数制約の適用に失敗したため元の区切りを使います: {exc}")
+            layout_split_count = 0
+            add_diagnostic(
+                "CAPTION_LAYOUT_SPLIT_FAILED",
+                "Line-layout splitting failed; the original caption boundaries were kept.",
+            )
+
     caption_ai_runtime = None
     if use_llm and (collect_runtime or processing_device == "gpu" or caption_llm.configured()):
         caption_ai_runtime = get_ollama_runtime_diagnostic(model)
@@ -1048,6 +1110,7 @@ def generate_subtitles(
             "max_chars": max_chars,
             "max_lines": max_lines,
             "max_lines_application": "renderer_owned",
+            **({"line_capacity": line_capacity, "layout_split_count": layout_split_count} if line_capacity is not None else {}),
         },
         "diagnostics": diagnostics,
     }

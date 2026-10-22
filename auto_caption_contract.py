@@ -13,6 +13,9 @@ from numbers import Integral, Real
 
 REQUEST_VERSION = "spectra.auto-caption.request.v1"
 RESULT_VERSION = "spectra.auto-caption.result.v1"
+# Segmentation-only mode: re-split already transcribed words (no audio, no Whisper).
+RESEGMENT_REQUEST_VERSION = "spectra.auto-caption.resegment.request.v1"
+RESEGMENT_RESULT_VERSION = "spectra.auto-caption.resegment.result.v1"
 BASELINE_VERSION = "experimental.auto-caption-baseline.v1"
 MAPPING_FORMULA = "timelineUs = clip.startUs + (sourceUs - clip.sourceInUs)"
 _MAX_ITEMS = 100_000
@@ -100,7 +103,7 @@ def _no_forbidden_fields(value: object, label: str = "contract") -> None:
 
 def parse_request(value: object) -> dict:
     request = _record(value, "auto-caption request")
-    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
+    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "lineCapacity", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
     if _required(request, "version", "request") != REQUEST_VERSION:
         raise AutoCaptionContractError("unsupported auto-caption request version")
     source_start = _integer_us(_required(request, "sourceStartUs", "request"), "sourceStartUs")
@@ -122,6 +125,9 @@ def parse_request(value: object) -> dict:
     }
     if "maxLines" in request:
         result["maxLines"] = _bounded_integer(request["maxLines"], "maxLines", 1, 16)
+    if "lineCapacity" in request:
+        # 1行に入る全角換算の文字数。省略時は文字数上限だけで区切る(旧request互換)。
+        result["lineCapacity"] = _bounded_integer(request["lineCapacity"], "lineCapacity", 1, 200)
     if "silenceCut" in request:
         silence_cut = _string(request["silenceCut"], "silenceCut", 16)
         if silence_cut not in _SILENCE_CUT_MODES:
@@ -215,6 +221,47 @@ def _parse_fallback(value: object) -> dict:
     return result
 
 
+def parse_resegment_request(value: object) -> dict:
+    """Validate a segmentation-only request: the words to re-split plus the layout limits."""
+    request = _record(value, "resegment request")
+    _keys(request, {"version", "jobId", "language", "maxChars", "maxLines", "lineCapacity", "segmentationMode", "words"}, "resegment request")
+    if _required(request, "version", "request") != RESEGMENT_REQUEST_VERSION:
+        raise AutoCaptionContractError("unsupported resegment request version")
+    mode = _string(_required(request, "segmentationMode", "request"), "segmentationMode", 16)
+    if mode not in _SEGMENTATION_MODES:
+        raise AutoCaptionContractError("unsupported segmentationMode")
+    raw_words = _required(request, "words", "request")
+    if not isinstance(raw_words, list) or not raw_words or len(raw_words) > _MAX_ITEMS:
+        raise AutoCaptionContractError("words must be a non-empty array")
+    words = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw_words):
+        label = f"words[{index}]"
+        word = _record(item, label)
+        _keys(word, {"id", "text", "startUs", "endUs"}, label)
+        word_id = _identifier(_required(word, "id", label), f"{label}.id")
+        if word_id in seen:
+            raise AutoCaptionContractError(f"{label}.id is duplicated")
+        seen.add(word_id)
+        start = _integer_us(_required(word, "startUs", label), f"{label}.startUs")
+        end = _integer_us(_required(word, "endUs", label), f"{label}.endUs")
+        if end < start:
+            raise AutoCaptionContractError(f"{label} ends before it starts")
+        words.append({"id": word_id, "text": _string(_required(word, "text", label), f"{label}.text", 400), "startUs": start, "endUs": end})
+    result = {
+        "version": RESEGMENT_REQUEST_VERSION,
+        "jobId": _identifier(_required(request, "jobId", "request"), "jobId"),
+        "language": _string(_required(request, "language", "request"), "language", 35),
+        "maxChars": _bounded_integer(_required(request, "maxChars", "request"), "maxChars", 1, 10_000),
+        "maxLines": _bounded_integer(_required(request, "maxLines", "request"), "maxLines", 1, 16),
+        "segmentationMode": mode,
+        "words": words,
+    }
+    if "lineCapacity" in request:
+        result["lineCapacity"] = _bounded_integer(request["lineCapacity"], "lineCapacity", 1, 200)
+    return result
+
+
 def parse_result(value: object) -> dict:
     result = _record(value, "auto-caption result")
     _no_forbidden_fields(result)
@@ -274,7 +321,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
     _keys(clip, {"clipId", "assetId", "startUs", "sourceInUs", "durationUs"}, "sourceClip")
     if _integer_us(_required(clip, "durationUs", "sourceClip"), "sourceClip.durationUs", positive=True) <= 0:
         raise AutoCaptionContractError("baseline source clip duration must be positive")
-    _keys(settings, {"language", "maxChars", "maxLines", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "settings")
+    _keys(settings, {"language", "maxChars", "maxLines", "lineCapacity", "maxWidthPercent", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "settings")
     parse_request({
         "version": REQUEST_VERSION,
         "jobId": "settings-validation",
@@ -284,7 +331,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
         "language": settings.get("language"),
         "maxChars": settings.get("maxChars"),
         "segmentationMode": settings.get("segmentationMode"),
-        **{key: settings[key] for key in ("maxLines", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate") if key in settings},
+        **{key: settings[key] for key in ("maxLines", "lineCapacity", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate") if key in settings},
     })
     baseline = {
         "version": BASELINE_VERSION,
