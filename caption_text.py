@@ -147,3 +147,9 @@ def align_caption_word_ownership(captions: list[dict], words: list[dict], mode: 
 
 def _word_text(word: dict) -> str:
     return str(word.get("word", word.get("text", "")))
+
+
+def writer_text_status(source_text: object, display_text: object) -> str:
+    """字幕ライターの本文の状態。フィラーを消した本文は ai_cleaned。"""
+    status = classify_caption_text_status(source_text, display_text)
+    return "ai_cleaned" if status == "manually_corrected" else status

@@ -5,10 +5,11 @@ import re
 import urllib.error
 import urllib.request
 import caption_llm
+from caption_writer import write_captions
 from caption_boundary_v2 import optimize_boundaries
 from caption_layout import fits as layout_fits, split_to_fit as layout_split_to_fit
 from caption_settings import DEFAULT_MAX_LINES, MIN_MAX_CHARS, validate_max_chars, validate_max_lines
-from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text, punctuation_mode
+from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text, punctuation_mode, writer_text_status
 
 
 TARGET_MIN_CHARS = 4
@@ -1003,6 +1004,7 @@ def generate_subtitles(
     どちらの場合も使い、source wordの文字列・時刻は変えない。
     """
     mode = punctuation_mode(hide_punctuation)
+    llm_requested = use_llm
     max_lines = validate_max_lines(max_lines)
     if line_capacity is not None:
         if isinstance(line_capacity, bool) or not isinstance(line_capacity, int) or line_capacity < 1:
@@ -1030,6 +1032,83 @@ def generate_subtitles(
             "Caption quality processing failed; deterministic lossless segmentation was used.",
         )
         return _failsafe_subtitles(words, max_chars=int(max_chars), hide_punctuation=hide_punctuation)
+
+    def finish(subtitles: list[dict], method: str, layout_split_count: int = 0) -> dict:
+        caption_ai_runtime = None
+        if llm_requested and (collect_runtime or processing_device == "gpu" or caption_llm.configured()):
+            caption_ai_runtime = get_ollama_runtime_diagnostic(model)
+            if processing_device == "gpu" and caption_ai_runtime.get("status") != "gpu":
+                raise RuntimeError(
+                    "GPU優先設定ですが、字幕AIがGPUへ配置されていません。"
+                )
+
+        os.makedirs(os.path.dirname(output_srt) or ".", exist_ok=True)
+        with open(output_srt, "w", encoding="utf-8") as file:
+            for index, subtitle in enumerate(subtitles, 1):
+                file.write(f"{index}\n")
+                file.write(
+                    f"{format_srt_time(subtitle['start'])} --> "
+                    f"{format_srt_time(subtitle['end'])}\n"
+                )
+                file.write(f"{subtitle['text']}\n\n")
+
+        print(
+            f"スマート字幕(SRT)生成完了: {len(subtitles)}ブロック "
+            f"(区切り方式: {method})"
+        )
+        print(f" - 保存先: {output_srt}")
+        result = {
+            "blocks": len(subtitles),
+            "method": method,
+            "captions": subtitles,
+            "caption_settings": {
+                "max_chars": max_chars,
+                "max_lines": max_lines,
+                "hide_punctuation": bool(hide_punctuation),
+                "max_lines_application": "renderer_owned",
+                **({"line_capacity": line_capacity, "layout_split_count": layout_split_count} if line_capacity is not None else {}),
+            },
+            "diagnostics": diagnostics,
+        }
+        if caption_ai_runtime is not None:
+            result["caption_ai_runtime"] = caption_ai_runtime
+        return result
+
+    if use_llm and caption_llm.configured():
+        # LLMが区切りと本文(フィラー・句読点を消した文)を書く。合格した字幕は後段で書き換えない。
+        def rule_ranges(batch: list[dict]) -> list[tuple[int, int]]:
+            breaks = _heuristic_break_indices(batch, max_chars=int(max_chars), hide_punctuation=hide_punctuation)
+            ranges, start = [], 0
+            for end in breaks:
+                ranges.append((start, end))
+                start = end + 1
+            return ranges
+
+        try:
+            written, fallback_batches = write_captions(
+                words,
+                generate=lambda prompt, request_timeout: _ollama_generate(prompt, model, max(timeout, request_timeout)),
+                max_chars=int(max_chars),
+                max_lines=max_lines,
+                line_capacity=line_capacity,
+                hide_punctuation=hide_punctuation,
+                fallback=rule_ranges,
+            )
+            for caption in written:
+                caption["text_status"] = writer_text_status(caption["source_text"], caption["text"])
+            if fallback_batches:
+                add_diagnostic(
+                    "CAPTION_LLM_PARTIAL_FALLBACK",
+                    f"The caption writer failed for {fallback_batches} batch(es); rule segmentation was used there.",
+                )
+            return finish(written, "llm" if not fallback_batches else "llm+fallback")
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError, RuntimeError) as exc:
+            print(f"字幕ライターが使えないため従来の方式へ切り替えます: {exc}")
+            add_diagnostic(
+                "CAPTION_LLM_FALLBACK",
+                "The LLM caption writer was unavailable; heuristic segmentation was attempted.",
+            )
+            use_llm = False
 
     if use_llm:
         try:
@@ -1067,7 +1146,8 @@ def generate_subtitles(
     else:
         try:
             subtitles = heuristic_subtitles()
-            method = "heuristic"
+            # 字幕ライターが使えずにルール方式へ切り替えた場合は、それと分かるようにする。
+            method = "llm+fallback" if llm_requested else "heuristic"
         except Exception as heuristic_error:
             print(f"ルール字幕分割に失敗したため安全方式へ切り替えます: {heuristic_error}")
             add_diagnostic(
@@ -1139,45 +1219,7 @@ def generate_subtitles(
                 "Line-layout splitting failed; the original caption boundaries were kept.",
             )
 
-    caption_ai_runtime = None
-    if use_llm and (collect_runtime or processing_device == "gpu" or caption_llm.configured()):
-        caption_ai_runtime = get_ollama_runtime_diagnostic(model)
-        if processing_device == "gpu" and caption_ai_runtime.get("status") != "gpu":
-            raise RuntimeError(
-                "GPU優先設定ですが、字幕AIがGPUへ配置されていません。"
-            )
-
-    os.makedirs(os.path.dirname(output_srt) or ".", exist_ok=True)
-    with open(output_srt, "w", encoding="utf-8") as file:
-        for index, subtitle in enumerate(subtitles, 1):
-            file.write(f"{index}\n")
-            file.write(
-                f"{format_srt_time(subtitle['start'])} --> "
-                f"{format_srt_time(subtitle['end'])}\n"
-            )
-            file.write(f"{subtitle['text']}\n\n")
-
-    print(
-        f"スマート字幕(SRT)生成完了: {len(subtitles)}ブロック "
-        f"(区切り方式: {method})"
-    )
-    print(f" - 保存先: {output_srt}")
-    result = {
-        "blocks": len(subtitles),
-        "method": method,
-        "captions": subtitles,
-        "caption_settings": {
-            "max_chars": max_chars,
-            "max_lines": max_lines,
-            "hide_punctuation": bool(hide_punctuation),
-            "max_lines_application": "renderer_owned",
-            **({"line_capacity": line_capacity, "layout_split_count": layout_split_count} if line_capacity is not None else {}),
-        },
-        "diagnostics": diagnostics,
-    }
-    if caption_ai_runtime is not None:
-        result["caption_ai_runtime"] = caption_ai_runtime
-    return result
+    return finish(subtitles, method, layout_split_count)
 
 
 if __name__ == "__main__":
