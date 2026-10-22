@@ -150,6 +150,24 @@ def _word_text(word: dict) -> str:
 
 
 def writer_text_status(source_text: object, display_text: object) -> str:
-    """字幕ライターの本文の状態。フィラーを消した本文は ai_cleaned。"""
+    """字幕ライターの本文の状態。
+
+    元の単語から文字を消しただけの本文は ai_cleaned、聞き間違いを直したり
+    ？～を付けたりした本文は ai_corrected（人が確かめるとよい字幕）。
+    """
     status = classify_caption_text_status(source_text, display_text)
-    return "ai_cleaned" if status == "manually_corrected" else status
+    if status != "manually_corrected":
+        return status
+    return "ai_cleaned" if _is_deletion_derived(str(source_text), str(display_text)) else "ai_corrected"
+
+
+def _is_deletion_derived(source: str, display: str) -> bool:
+    if not display:
+        return False
+    cursor = 0
+    for character in display:
+        cursor = source.find(character, cursor)
+        if cursor < 0:
+            return False
+        cursor += 1
+    return True

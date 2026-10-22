@@ -11,7 +11,7 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_TOKENS = 4096
 MAX_THINKING_TOKENS = 24000
 CONFIG_FILE = Path(__file__).with_name("caption_llm.local.json")
-_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE", "writer_thinking": "SPECTRA_CAPTION_LLM_WRITER_THINKING"}
+_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE", "writer_thinking": "SPECTRA_CAPTION_LLM_WRITER_THINKING", "writer_style": "SPECTRA_CAPTION_LLM_WRITER_STYLE"}
 # Set when the model failed to load, so later batches fall back immediately.
 _unavailable = False
 
@@ -97,6 +97,12 @@ def _request_json(base: str, key: str, route: str, timeout: float, payload: dict
     except Exception:
         # HTTP errors may include echoed headers, credential paths or server text.
         raise CaptionLlmError("Local caption LLM request failed") from None
+
+
+def writer_style() -> str:
+    """字幕ライターの本文の作り方。correct(既定、聞き間違いを直す) か clean(消すだけ)。"""
+    value = (_setting("writer_style") if "writer_style" in _ENV_KEYS else "").strip().lower()
+    return value if value in {"correct", "clean"} else "correct"
 
 
 def writer_thinking() -> bool:

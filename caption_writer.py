@@ -1,16 +1,24 @@
-"""LLMに字幕の区切りと本文(フィラー・句読点を消した文)を書かせる。
+"""LLMに字幕の区切りと本文を書かせる。
 
-LLMの答えは「単語番号の範囲＋本文」。本文は、その範囲の単語をつなげた文字列から
-フィラーと句読点を削っただけのものに限り、1文字ずつ照合して確かめる。言い換え・
-付け足し・推測による修正は通さない。合格した字幕は後段で書き換えない。
+LLMの答えは「単語番号の範囲＋本文」。本文の作り方は2通りある。
+
+- correct(既定): スペクトルが過去の切り抜きで手直しした字幕と同じ作り方。話した
+  言葉はフィラーも残し、音声認識の聞き間違いを文脈から直し、？～（笑）を付ける。
+  直した本文は、元の単語と読みが近いことを確かめる（caption_reading）。
+- clean: フィラー・繰り返し・句読点を消すだけ。1文字ずつ照合して確かめる。
+
+合格しなかった字幕だけ元の言葉に戻す。合格した字幕は後段で書き換えない。
 """
 from __future__ import annotations
 
 import json
 import re
+from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Callable
 
 from caption_layout import split_to_fit
+from caption_reading import is_plausible_correction, reading_similarity
 from caption_text import normalize_caption_display_text
 
 # 言いよどみのフィラー。単語のかたまりの先頭から始まるものだけを消せる。
@@ -26,6 +34,55 @@ _PUNCTUATION = set("、。，．,.　 ")
 _MARKS = set("?？!！")
 MAX_UNITS_PER_BATCH = 70
 MAX_ATTEMPTS = 2
+WRITER_STYLES = ("correct", "clean")
+GLOSSARY_PATH = Path(__file__).with_name("caption_glossary.txt")
+# correct で句読点を表示しないとき、LLMが書いた 、。 を消す。？！～（笑）は残す。
+_HIDDEN_PUNCTUATION = str.maketrans("", "", "、。，．")
+# スペクトルの字幕の疑問符・感嘆符は全角。
+_FULL_WIDTH_MARKS = str.maketrans({"?": "？", "!": "！"})
+
+
+def load_glossary(path: Path = GLOSSARY_PATH) -> list[str]:
+    """よく出る言葉の表記（1行1語、#から後は説明）。
+
+    「シバエリ: 柴犬, 芝居」のように書くと、音声認識での聞き間違いの例として
+    「シバエリ（柴犬・芝居と認識されがち）」の形でLLMに渡す。
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    terms: list[str] = []
+    for line in lines:
+        entry = line.split("#", 1)[0].strip()
+        if not entry:
+            continue
+        term, _, aliases = entry.partition(":")
+        heard = [alias.strip() for alias in aliases.split(",") if alias.strip()]
+        terms.append(f"{term.strip()}（{'・'.join(heard)}と認識されがち）" if heard else term.strip())
+    return terms
+
+
+_LEADING_FILLER_SPACE = re.compile(r"^(?:ま|まあ|あ|え|いや|あの|なんか) ")
+
+
+def tidy_spaces(text: str) -> str:
+    """半角スペースは、文頭のつなぎの後と、長めの言葉どうしの区切りにだけ残す。
+
+    LLMは「達 が やっ た の」のように語ごとに空けることがある。スペクトルの字幕で
+    スペースが入るのは「ま 薄利多売だよね」「こんばんは 聞こえてますか」の形。
+    """
+    text = re.sub(r"[ \u3000]+", " ", text).strip()
+    lead = ""
+    match = _LEADING_FILLER_SPACE.match(text)
+    if match:
+        lead, text = match.group(0), text[match.end():]
+    chunks = text.split(" ")
+    result = chunks[0]
+    for chunk in chunks[1:]:
+        left = result.rsplit(" ", 1)[-1]
+        result += (" " if len(left) >= 3 and len(chunk) >= 3 else "") + chunk
+    return lead + result
 
 
 class CaptionWriterError(ValueError):
@@ -116,7 +173,15 @@ def build_writer_prompt(
     max_lines: int,
     hide_punctuation: bool,
     feedback: str = "",
+    style: str = "clean",
+    glossary: list[str] | None = None,
+    topic: str = "",
 ) -> str:
+    if style == "correct":
+        return _correct_prompt(
+            units, first_index, previous_captions=previous_captions, max_chars=max_chars, line_capacity=line_capacity,
+            max_lines=max_lines, hide_punctuation=hide_punctuation, feedback=feedback, glossary=glossary or [], topic=topic,
+        )
     last_index = first_index + len(units) - 1
     per_line = line_capacity or max_chars
     listing = "\n".join(f"{first_index + offset}: {unit}" for offset, unit in enumerate(units))
@@ -159,6 +224,63 @@ def build_writer_prompt(
 """.strip()
 
 
+def _correct_prompt(
+    units: list[str],
+    first_index: int,
+    *,
+    previous_captions: list[str],
+    max_chars: int,
+    line_capacity: int | None,
+    max_lines: int,
+    hide_punctuation: bool,
+    feedback: str,
+    glossary: list[str],
+    topic: str,
+) -> str:
+    last_index = first_index + len(units) - 1
+    per_line = line_capacity or max_chars
+    listing = "\n".join(f"{first_index + offset}: {unit}" for offset, unit in enumerate(units))
+    context = " / ".join(previous_captions[-4:]) if previous_captions else "(なし)"
+    terms = "、".join(glossary) if glossary else "(なし)"
+    punctuation_rule = "句読点（、。）は使わない。" if hide_punctuation else "句読点（、。）は単語にあるとおりに残す。"
+    retry = f"\n【前回の答えの問題点】\n{feedback}\nこの問題を直して、もう一度すべてを出力してください。\n" if feedback else ""
+    topic_line = f"\n【動画のタイトル（話題の手がかり）】{topic}" if topic else ""
+    return f"""あなたは日本語YouTube（フォートナイト実況者シャッポの配信の切り抜き）の字幕編集者です。
+音声認識の単語列から、編集者が手直しを終えた状態の字幕を作ってください。
+
+【区切り方】
+- 1枚は短くする。だいたい8〜12文字で、長くても{max_chars}文字（1行{per_line}文字×{max_lines}行）まで。言い切り・文節・息つぎの所で区切る。
+- 語や文節の途中では絶対に切らない（「何回 / ぐらい」「やってた / だ」のような切り方はしない）。前の字幕の終わりの助詞・語尾を次の字幕の頭に回さない。
+- 「え？」「マジか」のような短い反応は1枚にしてよい。1〜2文字だけの断片は前後とつなげる。
+- 文末の「か」「よ」「ね」「な」「わ」「？」を次の字幕の頭に回さない。話題や話し手が変わる所では切る。
+
+【本文の作り方】
+- 話した言葉は、つなぎの「ま」「あ」「なんか」「あの」「その」も含めてすべて残す。要約・省略はしない。
+- 文頭の短いつなぎ「ま」「あ」「え」の後には半角スペースを入れる（例: ま 薄利多売だよね）。それ以外では単語の間を空けない。
+- 「えー」「えーと」「あのー」だけの言いよどみのかたまりは text を "" にしてよい（字幕にしない）。
+- 意味が通らない所は、前後の字幕・動画の話題から音声認識の聞き間違いを直す。直すのは読みが近い言葉だけ（監視は→看守は、何でコーティング→何でゴースティング、今バタが→コンバーターが）。
+- 下の「よく出る言葉」に当てはまるものは、その表記で書く。（）の中は音声認識がよく間違える形で、そう認識されていたら直す。
+- 英語の名前・サービス名は正しい綴りにする（ゆーちゅーぶ→YouTube、ブイチューバ→VTuber、オンリーリアップ→OnlyUp）。数は算用数字にする（にひゃくよんじゅー歳→240歳）。
+- 疑問・聞き返しには「？」、語尾を伸ばす所には「～」、笑っている所には「（笑）」を付けてよい。{punctuation_rule}
+- 話していない内容の付け足し、言い換え、読みが大きく違う言葉への書き換えはしない。分からない所は単語のまま書く。
+
+【よく出る言葉】{terms}{topic_line}
+
+【出力】
+- 単語番号 {first_index} から {last_index} までを、ちょうど1回ずつ、順番どおりに使う。各字幕は [最初の番号, 最後の番号, "本文"]。
+- JSONだけを出力する: {{"c":[[{first_index},終わりの番号,"本文"], ...]}}
+
+【例】（1行14文字・1行の場合）
+単語: 0: ま、 1: 薄利 2: 多売 3: だよね。 4: 監視 5: は 6: 何で 7: コーティング 8: してんの? 9: えーと、 10: ブイ 11: チューバ 12: って 13: さ 14: 擦ってる 15: やつ 16: って 17: わら
+出力: {{"c":[[0,3,"ま 薄利多売だよね"],[4,5,"看守は"],[6,8,"何でゴースティングしてんの？"],[9,13,"VTuberってさ"],[14,17,"擦ってるやつって（笑）"]]}}
+{retry}
+【直前の字幕】{context}
+
+【単語】
+{listing}
+""".strip()
+
+
 def _parse_response(response: str, first_index: int, last_index: int) -> list[tuple[int, int, str]]:
     match = re.search(r"\{.*\}", response, re.DOTALL)
     if not match:
@@ -188,6 +310,7 @@ def _validate(
     *,
     max_chars: int,
     hide_punctuation: bool,
+    style: str = "clean",
 ) -> list[tuple[int, str]]:
     """不合格の字幕を (parsed内の番号, 理由) で返す。"""
     problems: list[tuple[int, str]] = []
@@ -197,6 +320,20 @@ def _validate(
         if text == "":
             if not is_filler_deletion(units, "", allow_punctuation=True):
                 problems.append((position, f"[{start},{end}] はフィラーだけではないので本文が必要です（元: {source}）。"))
+            continue
+        if style == "correct":
+            if not is_filler_deletion(units, text.replace(" ", ""), allow_punctuation=True) and not is_plausible_correction(source, text):
+                problems.append((position, f"[{start},{end}] の本文「{text}」は、元の「{source}」と読みが違いすぎます。聞き間違いの修正は読みが近い言葉だけにし、言い換えや付け足しはしないでください。"))
+                continue
+            # 隣の字幕の言葉を書き写していないか（自分の範囲より隣の範囲に読みが近い本文は不合格）
+            own = reading_similarity(source, text)
+            for neighbour in (position - 1, position + 1):
+                if 0 <= neighbour < len(parsed) and parsed[neighbour][2]:
+                    other_start, other_end, _ = parsed[neighbour]
+                    other = "".join(str(word["word"]) for word in words[other_start : other_end + 1])
+                    if reading_similarity(other, text) > own:
+                        problems.append((position, f"[{start},{end}] の本文「{text}」は、隣の範囲[{other_start},{other_end}]の言葉です。各字幕にはその範囲の言葉だけを書いてください。"))
+                        break
             continue
         if not is_filler_deletion(units, text, allow_punctuation=hide_punctuation):
             problems.append((position, f"[{start},{end}] の本文「{text}」は、元の「{source}」からフィラー・繰り返し・句読点を消しただけになっていません。単語にない文字を書いたり、言い換えたりしないでください。"))
@@ -214,9 +351,7 @@ def _split_long(start: int, end: int, text: str, words: list[dict], *, max_chars
     if not text or _display_length(text) <= max_chars or start == end:
         return [(start, end, text)]
     units = [str(word["word"]) for word in words[start : end + 1]]
-    kept = align_deletions(units, text, allow_punctuation=allow_punctuation)
-    if kept is None:
-        return [(start, end, text)]
+    kept = align_deletions(units, text, allow_punctuation=allow_punctuation) or _map_corrected(units, text)
     capacity = line_capacity or max_chars
     # 音声認識がカタカナ語を分けていることがある(「ゴー」「スティングや」)。語の中では切らない。
     groups: list[list[int]] = []
@@ -235,6 +370,36 @@ def _split_long(start: int, end: int, text: str, words: list[dict], *, max_chars
         first, last = groups[cursor][0], groups[group_end][-1]
         pieces.append((start + first, start + last, "".join(kept[first : last + 1])))
         cursor = group_end + 1
+    return pieces
+
+
+def _map_corrected(units: list[str], text: str) -> list[str]:
+    """直した本文を、元の単語の切れ目に合わせて単語ごとの断片に分ける（つなぐと text になる）。"""
+    source = "".join(units)
+    matcher = SequenceMatcher(None, source, text, autojunk=False)
+    blocks = matcher.get_matching_blocks()
+
+    def text_position(source_position: int) -> int:
+        # 一致した所はそのまま、直した所は前後の一致から比例で位置を決める
+        previous_source, previous_text = 0, 0
+        for block in blocks:
+            if source_position < block.a:
+                span_source = block.a - previous_source
+                span_text = block.b - previous_text
+                return previous_text + (round(span_text * (source_position - previous_source) / span_source) if span_source else 0)
+            if source_position <= block.a + block.size:
+                return block.b + (source_position - block.a)
+            previous_source, previous_text = block.a + block.size, block.b + block.size
+        return len(text)
+
+    pieces: list[str] = []
+    cursor = 0
+    offset = 0
+    for index, unit in enumerate(units):
+        offset += len(unit)
+        boundary = len(text) if index == len(units) - 1 else max(cursor, min(len(text), text_position(offset)))
+        pieces.append(text[cursor:boundary])
+        cursor = boundary
     return pieces
 
 
@@ -272,12 +437,19 @@ def write_captions(
     batch_size: int = MAX_UNITS_PER_BATCH,
     seconds_per_unit: float = 6.0,
     progress: Callable[[int, int], None] | None = None,
+    style: str = "correct",
+    glossary: list[str] | None = None,
+    topic: str = "",
 ) -> tuple[list[dict], int]:
     """字幕を書き、(字幕, LLMが失敗してルール方式にしたバッチ数) を返す。
 
     generate(prompt, timeout) はLLMの生テキストを返す。fallback(batch) はバッチ内の
     相対範囲[(start, end), ...]を返すルール方式の区切り。
     """
+    if style not in WRITER_STYLES:
+        raise ValueError(f"unknown caption writer style: {style}")
+    if glossary is None:
+        glossary = load_glossary() if style == "correct" else []
     captions: list[dict] = []
     previous_texts: list[str] = []
     fallback_batches = 0
@@ -300,11 +472,19 @@ def write_captions(
                 max_lines=max_lines,
                 hide_punctuation=hide_punctuation,
                 feedback=feedback,
+                style=style,
+                glossary=glossary,
+                topic=topic,
             )
             timeout = int(120 + seconds_per_unit * len(units))
             try:
                 parsed = _parse_response(generate(prompt, timeout), batch_start, batch_end - 1)
-                problems = _validate(parsed, words, max_chars=max_chars, hide_punctuation=hide_punctuation)
+                if style == "correct":
+                    parsed = [
+                        (start, end, tidy_spaces((text.translate(_HIDDEN_PUNCTUATION) if hide_punctuation else text).translate(_FULL_WIDTH_MARKS)))
+                        for start, end, text in parsed
+                    ]
+                problems = _validate(parsed, words, max_chars=max_chars, hide_punctuation=hide_punctuation, style=style)
             except (CaptionWriterError, json.JSONDecodeError) as exc:
                 parsed, problems = None, [(-1, str(exc))]
             last_attempt = _attempt == MAX_ATTEMPTS - 1
@@ -331,6 +511,8 @@ def write_captions(
                 for start, end in fallback(batch)
             ]
         for start, end, text in accepted:
+            if style == "correct":
+                text = text.translate(_FULL_WIDTH_MARKS).strip()
             source = "".join(str(word["word"]) for word in words[start : end + 1])
             captions.append({
                 "start": words[start]["start"],

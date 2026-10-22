@@ -23,7 +23,7 @@ _MAX_TEXT_LENGTH = 100_000
 _SEGMENTATION_MODES = {"auto", "rule", "llm"}
 _SILENCE_CUT_MODES = {"off", "natural", "strong", "youtube"}
 _ACCELERATION_MODES = {"auto", "gpu", "cpu"}
-_TEXT_STATUSES = {"as_transcribed", "display_normalized", "ai_cleaned", "manually_corrected"}
+_TEXT_STATUSES = {"as_transcribed", "display_normalized", "ai_cleaned", "ai_corrected", "manually_corrected"}
 _PROVENANCES = {"caption_algorithm", "rule_fallback", "llm", "unknown"}
 _FORBIDDEN_KEYS = {
     "absolutePath", "accessToken", "clientSecret", "credential", "credentials",

@@ -994,6 +994,7 @@ def generate_subtitles(
     line_capacity: int | None = None,
     hide_punctuation: bool = True,
     progress_callback=None,
+    topic: str = "",
 ) -> dict:
     """Generate SRT captions with LLM-selected semantic boundaries.
 
@@ -1094,6 +1095,8 @@ def generate_subtitles(
                 batch_size=40 if thinking else 70,
                 seconds_per_unit=40.0 if thinking else 6.0,
                 progress=progress_callback,
+                style=caption_llm.writer_style(),
+                topic=topic,
                 max_chars=int(max_chars),
                 max_lines=max_lines,
                 line_capacity=line_capacity,

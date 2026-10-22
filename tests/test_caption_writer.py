@@ -1,6 +1,8 @@
 import json
 import unittest
 
+from caption_reading import reading_similarity
+from caption_text import writer_text_status
 from caption_writer import is_filler_deletion, write_captions
 
 
@@ -37,7 +39,7 @@ class CaptionWriterTests(unittest.TestCase):
             prompts.append(prompt)
             return json.dumps({"c": [[0, 1, "今日は雨"]]}, ensure_ascii=False)
 
-        captions, fallback = write_captions(words, generate=generate, max_chars=12, max_lines=1, line_capacity=12, hide_punctuation=True, fallback=_rule)
+        captions, fallback = write_captions(words, generate=generate, max_chars=12, max_lines=1, line_capacity=12, hide_punctuation=True, fallback=_rule, style="clean")
         self.assertEqual((fallback, len(prompts)), (0, 1))
         self.assertEqual([c["text"] for c in captions], ["今日は晴れ"])
 
@@ -49,7 +51,7 @@ class CaptionWriterTests(unittest.TestCase):
             prompts.append(prompt)
             return json.dumps({"c": [[0, 0, "壱"], [1, 1, "弐"], [2, 2, "参"], [3, 3, "四"]]}, ensure_ascii=False)
 
-        captions, fallback = write_captions(words, generate=generate, max_chars=12, max_lines=1, line_capacity=12, hide_punctuation=True, fallback=_rule)
+        captions, fallback = write_captions(words, generate=generate, max_chars=12, max_lines=1, line_capacity=12, hide_punctuation=True, fallback=_rule, style="clean")
         self.assertEqual(len(prompts), 2)
         self.assertIn("前回の答えの問題点", prompts[1])
         self.assertEqual([c["text"] for c in captions], ["一", "二", "三", "四"])
@@ -77,6 +79,41 @@ class CaptionWriterTests(unittest.TestCase):
         self.assertTrue(is_filler_deletion(["お、", "よし来た。", "よし来た。"], "よし来た", allow_punctuation=True))
         self.assertTrue(is_filler_deletion(["ちょ、", "肩車", "教えてくれん?"], "ちょ肩車教えてくれん", allow_punctuation=True))
         self.assertFalse(is_filler_deletion(["これだ、", "あれだ。"], "これだ", allow_punctuation=True))
+
+    def test_correct_style_accepts_close_readings_only(self):
+        words = _words(["監視", "は", "何で", "コーティング", "してんの?", "今日は", "晴れ。"])
+        answer = json.dumps({"c": [[0, 1, "看守は"], [2, 4, "何でゴースティングしてんの？"], [5, 6, "明日も行こうぜ"]]}, ensure_ascii=False)
+        captions, fallback = write_captions(words, generate=lambda prompt, timeout: answer, max_chars=14, max_lines=1, line_capacity=14, hide_punctuation=True, fallback=_rule, glossary=["ゴースティング"])
+        self.assertEqual(fallback, 0)
+        self.assertEqual([c["text"] for c in captions], ["看守は", "何でゴースティングしてんの？", "今日は晴れ"])
+
+    def test_correct_style_prompt_has_glossary_topic_and_keeps_fillers(self):
+        prompts = []
+        words = _words(["ま、", "薄利", "多売", "だよね。"])
+
+        def generate(prompt, timeout):
+            prompts.append(prompt)
+            return json.dumps({"c": [[0, 3, "ま 薄利多売だよね。"]]}, ensure_ascii=False)
+
+        captions, _ = write_captions(words, generate=generate, max_chars=14, max_lines=1, line_capacity=14, hide_punctuation=True, fallback=_rule, glossary=["シャッポ"], topic="多分今のフォトナが")
+        self.assertIn("シャッポ", prompts[0])
+        self.assertIn("多分今のフォトナが", prompts[0])
+        self.assertEqual([c["text"] for c in captions], ["ま 薄利多売だよね"])
+
+    def test_long_corrected_caption_is_split_at_word_boundaries(self):
+        words = _words(["ブイ", "チューバ", "って", "さ", "結構", "見てる", "よね"])
+        answer = json.dumps({"c": [[0, 6, "VTuberってさ結構見てるよね"]]}, ensure_ascii=False)
+        captions, _ = write_captions(words, generate=lambda prompt, timeout: answer, max_chars=8, max_lines=1, line_capacity=8, hide_punctuation=True, fallback=_rule, glossary=[])
+        self.assertEqual("".join(c["text"] for c in captions), "VTuberってさ結構見てるよね")
+        self.assertGreater(len(captions), 1)
+        self.assertEqual((captions[0]["start_word_id"], captions[-1]["end_word_id"]), (0, 6))
+
+    def test_reading_similarity_and_status(self):
+        self.assertGreaterEqual(reading_similarity("監視は", "看守は"), 0.5)
+        self.assertGreaterEqual(reading_similarity("おんりアップがさ", "OnlyUpがさ"), 0.5)
+        self.assertLess(reading_similarity("例えば", "来るんじゃないですか？"), 0.5)
+        self.assertEqual(writer_text_status("えー、今日は", "今日は"), "ai_cleaned")
+        self.assertEqual(writer_text_status("監視は", "看守は"), "ai_corrected")
 
 
 if __name__ == "__main__":
