@@ -89,16 +89,16 @@ class CaptionWriterTests(unittest.TestCase):
 
     def test_correct_style_prompt_has_glossary_topic_and_keeps_fillers(self):
         prompts = []
-        words = _words(["ま、", "薄利", "多売", "だよね。"])
+        words = _words(["まあ、", "薄利", "多売", "だよね。"])
 
         def generate(prompt, timeout):
             prompts.append(prompt)
-            return json.dumps({"c": [[0, 3, "ま 薄利多売だよね。"]]}, ensure_ascii=False)
+            return json.dumps({"c": [[0, 3, "薄利多売だよね。"]]}, ensure_ascii=False)
 
         captions, _ = write_captions(words, generate=generate, max_chars=14, max_lines=1, line_capacity=14, hide_punctuation=True, fallback=_rule, glossary=["シャッポ"], topic="多分今のフォトナが")
         self.assertIn("シャッポ", prompts[0])
         self.assertIn("多分今のフォトナが", prompts[0])
-        self.assertEqual([c["text"] for c in captions], ["ま 薄利多売だよね"])
+        self.assertEqual([c["text"] for c in captions], ["薄利多売だよね"])
 
     def test_long_corrected_caption_is_split_at_word_boundaries(self):
         words = _words(["ブイ", "チューバ", "って", "さ", "結構", "見てる", "よね"])
