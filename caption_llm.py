@@ -9,8 +9,9 @@ import urllib.request
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_TOKENS = 4096
+MAX_THINKING_TOKENS = 24000
 CONFIG_FILE = Path(__file__).with_name("caption_llm.local.json")
-_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE"}
+_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE", "writer_thinking": "SPECTRA_CAPTION_LLM_WRITER_THINKING"}
 # Set when the model failed to load, so later batches fall back immediately.
 _unavailable = False
 
@@ -98,19 +99,38 @@ def _request_json(base: str, key: str, route: str, timeout: float, payload: dict
         raise CaptionLlmError("Local caption LLM request failed") from None
 
 
-def generate(prompt: str, model: str, timeout: int) -> str:
+def writer_thinking() -> bool:
+    """字幕ライターで思考ありを使うか（既定: 使う）。"""
+    value = _setting("writer_thinking") if "writer_thinking" in _ENV_KEYS else ""
+    return value.lower() not in {"0", "false", "no", "off"}
+
+
+def generate(prompt: str, model: str, timeout: int, *, thinking: bool = False) -> str:
     if _unavailable:
         raise CaptionLlmError("Local caption LLM could not be loaded") from None
     base, selected_model, key = _configuration(model)
-    result = _request_json(base, key, "chat/completions", timeout, {
-        "model": selected_model,
-        "stream": False,
-        "temperature": 0.1,
-        "max_tokens": MAX_OUTPUT_TOKENS,
-        "response_format": {"type": "json_object"},
-        "chat_template_kwargs": {"enable_thinking": False},
-        "messages": [{"role": "user", "content": prompt}],
-    })
+    if thinking:
+        # 思考ありは考える分だけ出力が長い。JSONの文法制約は推論と相性が悪いので付けない。
+        payload = {
+            "model": selected_model,
+            "stream": False,
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "max_tokens": MAX_THINKING_TOKENS,
+            "chat_template_kwargs": {"enable_thinking": True},
+            "messages": [{"role": "user", "content": prompt}],
+        }
+    else:
+        payload = {
+            "model": selected_model,
+            "stream": False,
+            "temperature": 0.1,
+            "max_tokens": MAX_OUTPUT_TOKENS,
+            "response_format": {"type": "json_object"},
+            "chat_template_kwargs": {"enable_thinking": False},
+            "messages": [{"role": "user", "content": prompt}],
+        }
+    result = _request_json(base, key, "chat/completions", timeout, payload)
     try:
         choice = result["choices"][0]
         content = choice["message"]["content"]

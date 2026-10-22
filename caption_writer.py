@@ -245,13 +245,13 @@ def _continues_word(previous: str, following: str) -> bool:
     return bool(previous and following and _KATAKANA.match(previous[-1]) and _KATAKANA.match(following[0]))
 
 
-def _batches(words: list[dict]):
+def _batches(words: list[dict], size: int = MAX_UNITS_PER_BATCH):
     start = 0
     while start < len(words):
-        end = min(start + MAX_UNITS_PER_BATCH, len(words))
+        end = min(start + size, len(words))
         if end < len(words):
             # 文末(。?!)で終わる位置まで戻して、文の途中でバッチを切らない
-            for candidate in range(end - 1, start + MAX_UNITS_PER_BATCH // 2, -1):
+            for candidate in range(end - 1, start + size // 2, -1):
                 if re.search(r"[。?？!！]$", str(words[candidate]["word"])):
                     end = candidate + 1
                     break
@@ -269,6 +269,9 @@ def write_captions(
     hide_punctuation: bool,
     fallback: Callable[[list[dict]], list[tuple[int, int]]],
     log: Callable[[str], None] = print,
+    batch_size: int = MAX_UNITS_PER_BATCH,
+    seconds_per_unit: float = 6.0,
+    progress: Callable[[int, int], None] | None = None,
 ) -> tuple[list[dict], int]:
     """字幕を書き、(字幕, LLMが失敗してルール方式にしたバッチ数) を返す。
 
@@ -279,7 +282,10 @@ def write_captions(
     previous_texts: list[str] = []
     fallback_batches = 0
     rejected_captions = 0
-    for batch_start, batch_end in _batches(words):
+    batches = list(_batches(words, batch_size))
+    for batch_number, (batch_start, batch_end) in enumerate(batches):
+        if progress:
+            progress(batch_number, len(batches))
         batch = words[batch_start:batch_end]
         units = [str(word["word"]) for word in batch]
         feedback = ""
@@ -295,7 +301,7 @@ def write_captions(
                 hide_punctuation=hide_punctuation,
                 feedback=feedback,
             )
-            timeout = 120 + 6 * len(units)
+            timeout = int(120 + seconds_per_unit * len(units))
             try:
                 parsed = _parse_response(generate(prompt, timeout), batch_start, batch_end - 1)
                 problems = _validate(parsed, words, max_chars=max_chars, hide_punctuation=hide_punctuation)
@@ -336,6 +342,8 @@ def write_captions(
             })
             if text:
                 previous_texts.append(text)
+    if progress:
+        progress(len(batches), len(batches))
     if rejected_captions:
         log(f"字幕ライター: {rejected_captions}件の字幕は本文を元の言葉のままにしました")
     return _absorb_empty(captions), fallback_batches

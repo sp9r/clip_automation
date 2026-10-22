@@ -197,6 +197,18 @@ class CaptionLocalLlmTests(unittest.TestCase):
         self.assertEqual(worker._model_label("aikobin/whisper-ja-1.5B-ct2"), "whisper-ja-1.5B-ct2")
         self.assertEqual(worker._model_label("C:/models/x"), "C:/models/x")
 
+    def test_thinking_mode_asks_for_reasoning_without_a_json_grammar(self):
+        response = {"choices": [{"finish_reason": "stop", "message": {"content": '{"c":[]}', "reasoning_content": "..."}}]}
+        with patch("caption_llm._open_request", return_value=self.response(response)) as opened:
+            self.assertEqual(caption_llm.generate("prompt", "x", 600, thinking=True), '{"c":[]}')
+        payload = json.loads(opened.call_args.args[0].data)
+        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": True})
+        self.assertNotIn("response_format", payload)
+        self.assertGreater(payload["max_tokens"], caption_llm.MAX_OUTPUT_TOKENS)
+        self.assertTrue(caption_llm.writer_thinking())
+        with patch.dict(os.environ, {"SPECTRA_CAPTION_LLM_WRITER_THINKING": "false"}):
+            self.assertFalse(caption_llm.writer_thinking())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -826,6 +826,14 @@ def run_worker(
                     max_lines=request.get("maxLines", 2),
                     hide_punctuation=request.get("hidePunctuation", True),
                     **({"line_capacity": request["lineCapacity"]} if "lineCapacity" in request else {}),
+                    # 字幕ライター(思考あり)は長くかかるので、まとまりごとに進みを出す。
+                    progress_callback=lambda done, total: progress.emit(
+                        "segmenting",
+                        0.72 + 0.17 * done / max(1, total),
+                        f"字幕を作成中（{done}/{total}）",
+                        progress_mode="determinate",
+                        stage_ratio=done / max(1, total),
+                    ),
                 )
         except ValueError as exc:
             error_code = _caption_failure_code(exc)

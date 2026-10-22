@@ -993,6 +993,7 @@ def generate_subtitles(
     collect_runtime: bool = False,
     line_capacity: int | None = None,
     hide_punctuation: bool = True,
+    progress_callback=None,
 ) -> dict:
     """Generate SRT captions with LLM-selected semantic boundaries.
 
@@ -1084,10 +1085,15 @@ def generate_subtitles(
                 start = end + 1
             return ranges
 
+        # 思考ありは区切りとフィラーの判断がはっきり良い（2026-10-22の比較）。時間は長くかかる。
+        thinking = caption_llm.writer_thinking()
         try:
             written, fallback_batches = write_captions(
                 words,
-                generate=lambda prompt, request_timeout: _ollama_generate(prompt, model, max(timeout, request_timeout)),
+                generate=lambda prompt, request_timeout: caption_llm.generate(prompt, model, max(timeout, request_timeout), thinking=thinking),
+                batch_size=40 if thinking else 70,
+                seconds_per_unit=40.0 if thinking else 6.0,
+                progress=progress_callback,
                 max_chars=int(max_chars),
                 max_lines=max_lines,
                 line_capacity=line_capacity,
