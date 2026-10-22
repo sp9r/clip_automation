@@ -64,6 +64,7 @@ def resegment(request_input: object, *, caption_model: str = DEFAULT_CAPTION_MOD
                 timeout=caption_timeout,
                 max_chars=request["maxChars"],
                 max_lines=request["maxLines"],
+                hide_punctuation=request.get("hidePunctuation", True),
                 **options,
             )
     captions = []

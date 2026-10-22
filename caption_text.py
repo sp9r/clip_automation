@@ -7,12 +7,47 @@ from typing import Iterable
 
 
 DISPLAY_PUNCTUATION_PATTERN = re.compile(r"[、。！？!?…・〜～]+")
+# 「句読点を表示しない」: 読点・句点(全角/半角)だけを除く。?!…などは残す。
+# 半角の , . は数字に挟まれたもの(3.14, 1,000)だけ残す。
+HIDE_PUNCTUATION_PATTERN = re.compile(r"[、。，．]|(?<!\d)[,.]|[,.](?!\d)")
 TEXT_STATUSES = frozenset({"as_transcribed", "display_normalized", "manually_corrected"})
+# legacy: 旧仕様(! ? … ・ 〜 も除去)。hide: 読点・句点だけ除去。show: 何も除かない。
+PUNCTUATION_MODES = ("legacy", "hide", "show")
 
 
-def normalize_caption_display_text(text: object) -> str:
-    """現在の字幕表示仕様どおり、表示から対象句読点だけを除去する。"""
-    return DISPLAY_PUNCTUATION_PATTERN.sub("", str(text))
+def normalize_caption_display_text(text: object, mode: str = "legacy") -> str:
+    """字幕の表示文字列を、source文字列から導出する。
+
+    ``mode`` は句読点の扱い。``legacy`` は従来仕様(!?…も除去)、``hide`` は
+    読点・句点だけ除去(区切りの空白は入れず、そのまま詰める)、``show`` は無加工。
+    """
+    value = str(text)
+    if mode == "hide":
+        return HIDE_PUNCTUATION_PATTERN.sub("", value)
+    if mode == "show":
+        return value
+    return DISPLAY_PUNCTUATION_PATTERN.sub("", value)
+
+
+def punctuation_mode(hide_punctuation: bool) -> str:
+    return "hide" if hide_punctuation else "show"
+
+
+def is_display_normalization(source_text: object, display_text: object) -> bool:
+    """displayがsourceからの既知の表示正規化(旧仕様・句読点非表示)で導出できるか。"""
+    source = str(source_text)
+    display = str(display_text)
+    return any(normalize_caption_display_text(source, mode) == display for mode in ("hide", "legacy"))
+
+
+def resolve_display_mode(source_text: object, display_text: object) -> str:
+    """display_textを導出する正規化modeを返す(不明ならlegacy)。"""
+    source = str(source_text)
+    display = str(display_text)
+    for mode in ("hide", "legacy"):
+        if normalize_caption_display_text(source, mode) == display:
+            return mode
+    return "legacy"
 
 
 def classify_caption_text_status(source_text: object, display_text: object) -> str:
@@ -20,12 +55,12 @@ def classify_caption_text_status(source_text: object, display_text: object) -> s
     display = str(display_text)
     if display == source:
         return "as_transcribed"
-    if display == normalize_caption_display_text(source):
+    if is_display_normalization(source, display):
         return "display_normalized"
     return "manually_corrected"
 
 
-def align_caption_word_ownership(captions: list[dict], words: list[dict]) -> list[dict]:
+def align_caption_word_ownership(captions: list[dict], words: list[dict], mode: str = "legacy") -> list[dict]:
     """字幕表示文字列を、単語途中で切らずに連続word範囲へ対応付ける。
 
     句読点だけのsource wordは直前のcaptionへ含める。先頭にある場合だけ
@@ -46,12 +81,12 @@ def align_caption_word_ownership(captions: list[dict], words: list[dict]) -> lis
 
         start_id = cursor
         # 前captionが存在しない場合の先頭句読点だけを次のcaptionへ持たせる。
-        while cursor < len(words) and not normalize_caption_display_text(_word_text(words[cursor])):
+        while cursor < len(words) and not normalize_caption_display_text(_word_text(words[cursor]), mode):
             cursor += 1
 
         assembled = ""
         while cursor < len(words):
-            token = normalize_caption_display_text(_word_text(words[cursor]))
+            token = normalize_caption_display_text(_word_text(words[cursor]), mode)
             if not token:
                 # 直前の表示語に続く句読点は直前captionへ帰属させる。
                 cursor += 1
@@ -69,7 +104,7 @@ def align_caption_word_ownership(captions: list[dict], words: list[dict]) -> lis
             cursor += 1
             if assembled == display_text:
                 # 表示されない句読点wordは、直前の表示captionへ含める。
-                while cursor < len(words) and not normalize_caption_display_text(_word_text(words[cursor])):
+                while cursor < len(words) and not normalize_caption_display_text(_word_text(words[cursor]), mode):
                     cursor += 1
                 break
 
@@ -95,7 +130,7 @@ def align_caption_word_ownership(captions: list[dict], words: list[dict]) -> lis
     if cursor != len(words):
         # 残った句読点だけのwordは最後のcaptionへ含める。
         if result and all(
-            not normalize_caption_display_text(_word_text(word)) for word in words[cursor:]
+            not normalize_caption_display_text(_word_text(word), mode) for word in words[cursor:]
         ):
             result[-1]["end_word_id"] = len(words) - 1
             result[-1]["source_text"] = "".join(

@@ -53,6 +53,12 @@ def _required(value: dict, key: str, label: str) -> object:
     return value[key]
 
 
+def _boolean(value: object, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise AutoCaptionContractError(f"{label} must be a boolean")
+    return value
+
+
 def _string(value: object, label: str, maximum: int = 4096) -> str:
     if not isinstance(value, str) or not value or len(value) > maximum:
         raise AutoCaptionContractError(f"{label} must be a non-empty string")
@@ -103,7 +109,7 @@ def _no_forbidden_fields(value: object, label: str = "contract") -> None:
 
 def parse_request(value: object) -> dict:
     request = _record(value, "auto-caption request")
-    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "lineCapacity", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
+    _keys(request, {"version", "jobId", "mediaPath", "sourceStartUs", "sourceEndUs", "language", "maxChars", "maxLines", "lineCapacity", "hidePunctuation", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "auto-caption request")
     if _required(request, "version", "request") != REQUEST_VERSION:
         raise AutoCaptionContractError("unsupported auto-caption request version")
     source_start = _integer_us(_required(request, "sourceStartUs", "request"), "sourceStartUs")
@@ -128,6 +134,8 @@ def parse_request(value: object) -> dict:
     if "lineCapacity" in request:
         # 1行に入る全角換算の文字数。省略時は文字数上限だけで区切る(旧request互換)。
         result["lineCapacity"] = _bounded_integer(request["lineCapacity"], "lineCapacity", 1, 200)
+    if "hidePunctuation" in request:
+        result["hidePunctuation"] = _boolean(request["hidePunctuation"], "hidePunctuation")
     if "silenceCut" in request:
         silence_cut = _string(request["silenceCut"], "silenceCut", 16)
         if silence_cut not in _SILENCE_CUT_MODES:
@@ -224,7 +232,7 @@ def _parse_fallback(value: object) -> dict:
 def parse_resegment_request(value: object) -> dict:
     """Validate a segmentation-only request: the words to re-split plus the layout limits."""
     request = _record(value, "resegment request")
-    _keys(request, {"version", "jobId", "language", "maxChars", "maxLines", "lineCapacity", "segmentationMode", "words"}, "resegment request")
+    _keys(request, {"version", "jobId", "language", "maxChars", "maxLines", "lineCapacity", "hidePunctuation", "segmentationMode", "words"}, "resegment request")
     if _required(request, "version", "request") != RESEGMENT_REQUEST_VERSION:
         raise AutoCaptionContractError("unsupported resegment request version")
     mode = _string(_required(request, "segmentationMode", "request"), "segmentationMode", 16)
@@ -259,6 +267,8 @@ def parse_resegment_request(value: object) -> dict:
     }
     if "lineCapacity" in request:
         result["lineCapacity"] = _bounded_integer(request["lineCapacity"], "lineCapacity", 1, 200)
+    if "hidePunctuation" in request:
+        result["hidePunctuation"] = _boolean(request["hidePunctuation"], "hidePunctuation")
     return result
 
 
@@ -321,7 +331,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
     _keys(clip, {"clipId", "assetId", "startUs", "sourceInUs", "durationUs"}, "sourceClip")
     if _integer_us(_required(clip, "durationUs", "sourceClip"), "sourceClip.durationUs", positive=True) <= 0:
         raise AutoCaptionContractError("baseline source clip duration must be positive")
-    _keys(settings, {"language", "maxChars", "maxLines", "lineCapacity", "maxWidthPercent", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "settings")
+    _keys(settings, {"language", "maxChars", "maxLines", "lineCapacity", "hidePunctuation", "maxWidthPercent", "segmentationMode", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate"}, "settings")
     parse_request({
         "version": REQUEST_VERSION,
         "jobId": "settings-validation",
@@ -331,7 +341,7 @@ def build_baseline(*, result: dict, job_id: str, created_at: str, project_finger
         "language": settings.get("language"),
         "maxChars": settings.get("maxChars"),
         "segmentationMode": settings.get("segmentationMode"),
-        **{key: settings[key] for key in ("maxLines", "lineCapacity", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate") if key in settings},
+        **{key: settings[key] for key in ("maxLines", "lineCapacity", "hidePunctuation", "silenceCut", "silenceMinUs", "accelerationMode", "subtitleTemplate") if key in settings},
     })
     baseline = {
         "version": BASELINE_VERSION,

@@ -64,11 +64,37 @@ class CaptionBoundaryV2Tests(unittest.TestCase):
             self.assertLessEqual(block[-1]["end"] - block[0]["start"], 5.0)
             start = end + 1
 
-    def test_impossible_hard_constraints_fail_closed(self):
-        words = [{"word": "あ" * 33, "start": 0.0, "end": 0.1}]
+    def test_oversize_unit_becomes_its_own_caption(self):
+        words = [
+            {"word": "こんにちは", "start": 0.0, "end": 0.5},
+            {"word": "あ" * 33, "start": 0.5, "end": 1.0},
+            {"word": "さようなら", "start": 1.0, "end": 1.5},
+        ]
 
-        with self.assertRaisesRegex(ValueError, "境界経路"):
-            optimize_boundaries(words, max_chars=32, max_duration=5.0)
+        breaks = optimize_boundaries(words, max_chars=32, max_duration=5.0)
+
+        self.assertEqual(breaks, [0, 1, 2])
+
+    def test_oversize_duration_unit_becomes_its_own_caption(self):
+        words = [
+            {"word": "あ", "start": 0.0, "end": 0.5},
+            {"word": "いい", "start": 0.5, "end": 9.0},
+            {"word": "う", "start": 9.0, "end": 9.5},
+        ]
+
+        breaks = optimize_boundaries(words, max_chars=32, max_duration=5.0)
+
+        self.assertEqual(breaks, [0, 1, 2])
+
+    def test_length_of_excludes_hidden_characters(self):
+        words = [
+            {"word": "あいうえお、", "start": 0.0, "end": 1.0},
+            {"word": "かきくけこ。", "start": 1.0, "end": 2.0},
+        ]
+        counted = lambda word: len(word["word"].rstrip("、。"))
+
+        self.assertEqual(optimize_boundaries(words, max_chars=10, length_of=counted, target_chars=10)[-1], 1)
+        self.assertEqual(len(optimize_boundaries(words, max_chars=10, length_of=counted, target_chars=10)), 1)
 
 
 if __name__ == "__main__":

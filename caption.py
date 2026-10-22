@@ -8,7 +8,7 @@ import caption_llm
 from caption_boundary_v2 import optimize_boundaries
 from caption_layout import fits as layout_fits, split_to_fit as layout_split_to_fit
 from caption_settings import DEFAULT_MAX_LINES, MIN_MAX_CHARS, validate_max_chars, validate_max_lines
-from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text
+from caption_text import align_caption_word_ownership, classify_caption_text_status, normalize_caption_display_text, punctuation_mode
 
 
 TARGET_MIN_CHARS = 4
@@ -143,11 +143,29 @@ def _is_soft_boundary(text: str) -> bool:
     return _is_sentence_boundary(text) or text.endswith(SOFT_BREAK_SUFFIXES)
 
 
+def _dlen(text: str, hide_punctuation: bool = False) -> int:
+    """字幕の表示文字数。句読点を非表示にする設定では、その句読点を数えない。"""
+    value = str(text)
+    return len(normalize_caption_display_text(value, "hide")) if hide_punctuation else len(value)
+
+
+def _word_char_spans(words: list[dict]) -> set[tuple[int, int]]:
+    """各語(単位)が原文全体の中で占める文字範囲。単位1つぶんの字幕かの判定に使う。"""
+    spans = set()
+    offset = 0
+    for word in words:
+        length = len(str(word["word"]))
+        spans.add((offset, offset + length))
+        offset += length
+    return spans
+
+
 def _validate_break_indices(
     breaks: list,
     words: list[dict],
     *,
     max_chars: int = HARD_MAX_CHARS,
+    hide_punctuation: bool = False,
 ) -> list[int]:
     if not isinstance(breaks, list) or not breaks:
         raise ValueError("区切り位置が空です。")
@@ -171,7 +189,7 @@ def _validate_break_indices(
         if end_index >= len(words):
             raise ValueError("区切り位置が語句数の範囲外です。")
         block = words[previous + 1 : end_index + 1]
-        text_length = len("".join(word["word"] for word in block))
+        text_length = _dlen("".join(word["word"] for word in block), hide_punctuation)
         duration = block[-1]["end"] - block[0]["start"]
         if len(block) > 1 and text_length > max_chars:
             raise ValueError(
@@ -189,12 +207,22 @@ def _heuristic_break_indices(
     words: list[dict],
     *,
     max_chars: int = HARD_MAX_CHARS,
+    hide_punctuation: bool = False,
 ) -> list[int]:
-    """ポーズ間隔や文節・話題転換を最優先した字幕分割。"""
+    """ポーズ間隔や文節・話題転換を最優先した字幕分割。
+
+    単独で上限を超える単位は、単独の字幕として許容する(全体を失敗させない)。
+    """
     return _validate_break_indices(
-        optimize_boundaries(words, max_chars=max_chars, max_duration=HARD_MAX_DURATION_SECONDS),
+        optimize_boundaries(
+            words,
+            max_chars=max_chars,
+            max_duration=HARD_MAX_DURATION_SECONDS,
+            length_of=lambda word: _dlen(word["word"], hide_punctuation),
+        ),
         words,
         max_chars=max_chars,
+        hide_punctuation=hide_punctuation,
     )
 
 
@@ -203,6 +231,7 @@ def _failsafe_subtitles(
     *,
     max_chars: int = HARD_MAX_CHARS,
     max_duration: float = HARD_MAX_DURATION_SECONDS,
+    hide_punctuation: bool = False,
 ) -> list[dict]:
     """Build a lossless caption sequence without LLM or quality heuristics.
 
@@ -218,15 +247,15 @@ def _failsafe_subtitles(
 
     breaks: list[int] = []
     block_start = 0
-    block_chars = len(str(words[0]["word"]))
+    block_chars = _dlen(words[0]["word"], hide_punctuation)
     for index in range(1, len(words)):
         word = words[index]
-        candidate_chars = block_chars + len(str(word["word"]))
+        candidate_chars = block_chars + _dlen(word["word"], hide_punctuation)
         candidate_duration = float(word["end"]) - float(words[block_start]["start"])
         if candidate_chars > max_chars or candidate_duration > max_duration:
             breaks.append(index - 1)
             block_start = index
-            block_chars = len(str(word["word"]))
+            block_chars = _dlen(word["word"], hide_punctuation)
         else:
             block_chars = candidate_chars
     breaks.append(len(words) - 1)
@@ -432,7 +461,7 @@ def get_ollama_runtime_diagnostic(model: str, timeout: float = 2.0) -> dict:
 
 
 def _build_subtitles_from_caption_texts(
-    words: list[dict], captions: list[str]
+    words: list[dict], captions: list[str], hide_punctuation: bool = False, max_chars: int = 24
 ) -> list[dict]:
     timed_characters = []
     for word in words:
@@ -464,7 +493,7 @@ def _build_subtitles_from_caption_texts(
         cursor += len(caption)
     if cursor != len(timed_characters):
         raise ValueError("字幕が原文の全文字を消費していません。")
-    return _clean_unnatural_subtitles(subtitles)
+    return _clean_unnatural_subtitles(subtitles, max_chars=max_chars, hide_punctuation=hide_punctuation)
 
 
 UNNATURAL_SPLIT_PREFIXES = (
@@ -496,7 +525,7 @@ FORBIDDEN_SPLIT_PAIRS = [
 
 
 
-def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 24) -> list[dict]:
+def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 24, hide_punctuation: bool = False) -> list[dict]:
     """絶対に切ってはいけない単語・述語ペアが不自然に分断されていた場合、強制結合する。"""
     if not subtitles or len(subtitles) <= 1:
         return subtitles
@@ -520,7 +549,7 @@ def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 24) -> l
                 for p1, p2 in FORBIDDEN_SPLIT_PAIRS
             )
 
-            if is_broken and (len(curr_text) + len(nxt_text)) <= max_chars:
+            if is_broken and (_dlen(curr_text, hide_punctuation) + _dlen(nxt_text, hide_punctuation)) <= max_chars:
                 curr["text"] = curr_text + nxt_text
                 curr["end"] = max(curr["end"], nxt["end"])
                 skip_next = True
@@ -530,20 +559,20 @@ def _force_merge_broken_phrases(subtitles: list[dict], max_chars: int = 24) -> l
     return merged
 
 
-def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24) -> list[dict]:
+def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24, hide_punctuation: bool = False) -> list[dict]:
 
     """不自然な単語分断や超短時間字幕を前後の文節へ自動結合するプロ仕様後処理。"""
     if not subtitles or len(subtitles) <= 1:
         return subtitles
 
-    pass1 = _force_merge_broken_phrases(subtitles, max_chars=max_chars)
+    pass1 = _force_merge_broken_phrases(subtitles, max_chars=max_chars, hide_punctuation=hide_punctuation)
     cleaned = [dict(pass1[0])]
     for current in pass1[1:]:
         prev = cleaned[-1]
         duration = current["end"] - current["start"]
         text = current["text"].strip()
         combined_text = prev["text"] + text
-        combined_len = len(combined_text)
+        combined_len = _dlen(combined_text, hide_punctuation)
 
         is_too_short = (
             duration < 0.55
@@ -559,7 +588,7 @@ def _clean_unnatural_subtitles(subtitles: list[dict], max_chars: int = 24) -> li
         else:
             cleaned.append(dict(current))
 
-    return _force_merge_broken_phrases(cleaned, max_chars=max_chars)
+    return _force_merge_broken_phrases(cleaned, max_chars=max_chars, hide_punctuation=hide_punctuation)
 
 
 def _split_obvious_topic_boundaries(captions: list[str]) -> list[str]:
@@ -657,10 +686,15 @@ def _consolidate_caption_candidates(
     words: list[dict],
     *,
     max_chars: int = HARD_MAX_CHARS,
+    hide_punctuation: bool = False,
 ) -> list[str]:
     """Select a readable subset of LLM-proposed semantic boundaries."""
     candidates = _split_at_sentence_boundaries(candidates)
-    candidate_subtitles = _build_subtitles_from_caption_texts(words, candidates)
+    candidate_subtitles = _build_subtitles_from_caption_texts(words, candidates, hide_punctuation, max_chars=max_chars)
+    spans = _word_char_spans(words)
+    offsets = [0]
+    for candidate in candidates:
+        offsets.append(offsets[-1] + len(candidate))
     count = len(candidates)
     costs = [math.inf] * (count + 1)
     previous = [None] * (count + 1)
@@ -676,8 +710,10 @@ def _consolidate_caption_candidates(
                 candidate_subtitles[end - 1]["end"]
                 - candidate_subtitles[start]["start"]
             )
-            if len(text) > max_chars or duration > HARD_MAX_DURATION_SECONDS:
-                break
+            if _dlen(text, hide_punctuation) > max_chars or duration > HARD_MAX_DURATION_SECONDS:
+                # 単位(語)1つぶんだけで上限を超える候補は、単独字幕として許容する。
+                if not (end == start + 1 and (offsets[start], offsets[end]) in spans):
+                    break
             if any(character in text.strip()[:-1] for character in BREAK_CHARS):
                 break
 
@@ -725,6 +761,7 @@ def _validate_caption_texts(
     words: list[dict],
     *,
     max_chars: int = HARD_MAX_CHARS,
+    hide_punctuation: bool = False,
 ) -> list[dict]:
     if not isinstance(captions, list) or not captions:
         raise ValueError("captionsが空です。")
@@ -733,7 +770,7 @@ def _validate_caption_texts(
 
     source_text = "".join(word["word"] for word in words)
     captions = _align_caption_texts(captions, source_text)
-    captions = _consolidate_caption_candidates(captions, words, max_chars=max_chars)
+    captions = _consolidate_caption_candidates(captions, words, max_chars=max_chars, hide_punctuation=hide_punctuation)
 
     target_length = max(TARGET_MIN_CHARS, min(20, max_chars - 2))
     maximum_blocks = max(1, math.ceil(len(source_text) / target_length) + 4)
@@ -743,24 +780,29 @@ def _validate_caption_texts(
             f"{maximum_blocks}個以下にまとめてください。"
         )
 
-    subtitles = _build_subtitles_from_caption_texts(words, captions)
+    subtitles = _build_subtitles_from_caption_texts(words, captions, hide_punctuation, max_chars=max_chars)
+    spans = _word_char_spans(words)
+    caption_offset = 0
     for index, subtitle in enumerate(subtitles):
-        text_length = len(subtitle["text"])
+        text_length = _dlen(subtitle["text"], hide_punctuation)
         duration = subtitle["end"] - subtitle["start"]
         stripped_text = subtitle["text"].strip()
-        if text_length > max_chars:
+        # 単位(語)1つぶんだけの字幕は、上限超過でも単独字幕として許容する。
+        single_unit = (caption_offset, caption_offset + len(subtitle["text"])) in spans
+        caption_offset += len(subtitle["text"])
+        if text_length > max_chars and not single_unit:
             raise ValueError(f"字幕{index + 1}が{max_chars}文字を超えています。")
-        if duration > HARD_MAX_DURATION_SECONDS:
+        if duration > HARD_MAX_DURATION_SECONDS and not single_unit:
             raise ValueError(
                 f"字幕{index + 1}が{HARD_MAX_DURATION_SECONDS}秒を超えています。"
             )
         if (
             index != len(subtitles) - 1
-            and text_length < TARGET_MIN_CHARS
+            and len(subtitle["text"]) < TARGET_MIN_CHARS
             and not _is_sentence_boundary(subtitle["text"])
         ):
             raise ValueError(
-                f"字幕{index + 1}が{text_length}文字しかなく、文末でもありません。"
+                f"字幕{index + 1}が{len(subtitle['text'])}文字しかなく、文末でもありません。"
             )
         if (
             index != len(subtitles) - 1
@@ -784,6 +826,7 @@ def _parse_llm_captions(
     words: list[dict],
     *,
     max_chars: int = HARD_MAX_CHARS,
+    hide_punctuation: bool = False,
 ) -> list[dict]:
     match = re.search(r"\{.*\}", response_text, re.DOTALL)
     if not match:
@@ -806,11 +849,12 @@ def _parse_llm_captions(
             max_chars=max_chars,
             max_duration=HARD_MAX_DURATION_SECONDS,
             preferred_breaks=proposed,
+            length_of=lambda word: _dlen(word["word"], hide_punctuation),
         )
-        breaks = _validate_break_indices(breaks, words, max_chars=max_chars)
+        breaks = _validate_break_indices(breaks, words, max_chars=max_chars, hide_punctuation=hide_punctuation)
         return _build_subtitles(words, breaks)
     # 旧形式も受け付ける。既存の外部fixture・過去のOllama応答を壊さない。
-    return _validate_caption_texts(data.get("captions"), words, max_chars=max_chars)
+    return _validate_caption_texts(data.get("captions"), words, max_chars=max_chars, hide_punctuation=hide_punctuation)
 
 
 def _request_llm_subtitles(
@@ -819,13 +863,14 @@ def _request_llm_subtitles(
     model: str,
     timeout: int,
     max_chars: int,
+    hide_punctuation: bool = False,
 ) -> list[dict]:
     previous_error = ""
     for attempt in range(2):
         prompt = _build_llm_prompt(words, previous_error, max_chars=max_chars)
         try:
             response_text = _ollama_generate(prompt, model, timeout)
-            return _parse_llm_captions(response_text, words, max_chars=max_chars)
+            return _parse_llm_captions(response_text, words, max_chars=max_chars, hide_punctuation=hide_punctuation)
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             previous_error = str(exc)
             if attempt == 1:
@@ -839,6 +884,7 @@ def _llm_subtitles(
     model: str,
     timeout: int,
     max_chars: int,
+    hide_punctuation: bool = False,
 ) -> tuple[list[dict], str]:
     all_subtitles = []
     used_fallback = False
@@ -847,7 +893,7 @@ def _llm_subtitles(
     for start, end in _make_llm_batches(words):
         batch = words[start:end]
         if llm_failed:
-            local_breaks = _heuristic_break_indices(batch, max_chars=max_chars)
+            local_breaks = _heuristic_break_indices(batch, max_chars=max_chars, hide_punctuation=hide_punctuation)
             batch_subtitles = _build_subtitles(batch, local_breaks)
             used_fallback = True
         else:
@@ -857,10 +903,11 @@ def _llm_subtitles(
                     model=model,
                     timeout=timeout,
                     max_chars=max_chars,
+                    hide_punctuation=hide_punctuation,
                 )
             except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
                 print(f"LLM字幕分割に失敗したためルール方式へ切り替えます: {exc}")
-                local_breaks = _heuristic_break_indices(batch, max_chars=max_chars)
+                local_breaks = _heuristic_break_indices(batch, max_chars=max_chars, hide_punctuation=hide_punctuation)
                 batch_subtitles = _build_subtitles(batch, local_breaks)
                 used_fallback = True
                 llm_failed = True
@@ -894,6 +941,7 @@ def _enforce_line_layout(
     words: list[dict],
     line_capacity: int,
     max_lines: int,
+    hide_punctuation: bool = False,
 ) -> tuple[list[dict], int]:
     """``line_capacity`` x ``max_lines`` に折り返せない字幕をword境界で分割する。"""
     result: list[dict] = []
@@ -905,11 +953,16 @@ def _enforce_line_layout(
             result.append(subtitle)
             continue
         block = words[start_id : end_id + 1]
-        units = [str(word["word"]) for word in block]
+        # 非表示にする句読点は幅に数えない(表示される文字だけで折り返しを判定する)。
+        units = [
+            normalize_caption_display_text(str(word["word"]), "hide") if hide_punctuation else str(word["word"])
+            for word in block
+        ]
         if layout_fits(units, line_capacity, max_lines):
             result.append(subtitle)
             continue
-        ends = layout_split_to_fit(units, line_capacity, max_lines, is_soft_boundary=_is_soft_boundary)
+        soft_flags = [_is_soft_boundary(str(word["word"])) for word in block]
+        ends = layout_split_to_fit(units, line_capacity, max_lines, soft_flags=soft_flags)
         if len(ends) <= 1:
             result.append(subtitle)  # 単一wordが長すぎる場合は分割しない
             continue
@@ -938,12 +991,18 @@ def generate_subtitles(
     processing_device: str = "auto",
     collect_runtime: bool = False,
     line_capacity: int | None = None,
+    hide_punctuation: bool = True,
 ) -> dict:
     """Generate SRT captions with LLM-selected semantic boundaries.
 
     ``line_capacity`` (全角換算の1行容量) を渡すと、各字幕が ``max_lines`` 行以内に
     単位(文節/単語)境界で折り返せることを最後に保証する。
+
+    ``hide_punctuation`` が真(既定)なら、表示から 、。(と文中の半角 , .)を除く。
+    ?!…は残す。偽なら句読点をそのまま表示する。句読点は区切りの手がかりとして
+    どちらの場合も使い、source wordの文字列・時刻は変えない。
     """
+    mode = punctuation_mode(hide_punctuation)
     max_lines = validate_max_lines(max_lines)
     if line_capacity is not None:
         if isinstance(line_capacity, bool) or not isinstance(line_capacity, int) or line_capacity < 1:
@@ -962,7 +1021,7 @@ def generate_subtitles(
             diagnostics.append(_caption_fallback_diagnostic(code, message))
 
     def heuristic_subtitles() -> list[dict]:
-        breaks = _heuristic_break_indices(words, max_chars=int(max_chars))
+        breaks = _heuristic_break_indices(words, max_chars=int(max_chars), hide_punctuation=hide_punctuation)
         return _build_subtitles(words, breaks)
 
     def failsafe_subtitles() -> list[dict]:
@@ -970,7 +1029,7 @@ def generate_subtitles(
             "CAPTION_FAILSAFE_FALLBACK",
             "Caption quality processing failed; deterministic lossless segmentation was used.",
         )
-        return _failsafe_subtitles(words, max_chars=int(max_chars))
+        return _failsafe_subtitles(words, max_chars=int(max_chars), hide_punctuation=hide_punctuation)
 
     if use_llm:
         try:
@@ -979,6 +1038,7 @@ def generate_subtitles(
                 model=model,
                 timeout=timeout,
                 max_chars=int(max_chars),
+                hide_punctuation=hide_punctuation,
             )
         except (OSError, urllib.error.URLError, TimeoutError, ValueError, RuntimeError) as exc:
             # A malformed or internally inconsistent LLM boundary must not
@@ -1032,9 +1092,9 @@ def generate_subtitles(
     # ただし、LLMの不正な境界が後処理段階で判明する場合もあるため、
     # その場合は文字を捨てずに完全なルール分割へ戻す。
     try:
-        subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars)
+        subtitles = _clean_unnatural_subtitles(subtitles, max_chars=max_chars, hide_punctuation=hide_punctuation)
         captions = _split_obvious_topic_boundaries([subtitle["text"] for subtitle in subtitles])
-        subtitles = _build_subtitles_from_caption_texts(words, captions)
+        subtitles = _build_subtitles_from_caption_texts(words, captions, hide_punctuation, max_chars=int(max_chars))
     except Exception as exc:
         print(f"字幕品質後処理に失敗したため安全方式へ切り替えます: {exc}")
         add_diagnostic(
@@ -1050,8 +1110,8 @@ def generate_subtitles(
         if not normalize_display:
             return _align_exact_caption_word_ownership(candidate_subtitles, words)
         for subtitle in candidate_subtitles:
-            subtitle["text"] = normalize_caption_display_text(subtitle["text"])
-        return align_caption_word_ownership(candidate_subtitles, words)
+            subtitle["text"] = normalize_caption_display_text(subtitle["text"], mode)
+        return align_caption_word_ownership(candidate_subtitles, words, mode)
 
     try:
         subtitles = normalize_and_align(subtitles, normalize_display=method not in {"failsafe", "llm+failsafe"})
@@ -1068,7 +1128,7 @@ def generate_subtitles(
     layout_split_count = 0
     if line_capacity is not None:
         try:
-            laid_out, layout_split_count = _enforce_line_layout(subtitles, words, line_capacity, max_lines)
+            laid_out, layout_split_count = _enforce_line_layout(subtitles, words, line_capacity, max_lines, hide_punctuation)
             if layout_split_count:
                 subtitles = normalize_and_align(laid_out, normalize_display=method not in {"failsafe", "llm+failsafe"})
         except Exception as exc:
@@ -1109,6 +1169,7 @@ def generate_subtitles(
         "caption_settings": {
             "max_chars": max_chars,
             "max_lines": max_lines,
+            "hide_punctuation": bool(hide_punctuation),
             "max_lines_application": "renderer_owned",
             **({"line_capacity": line_capacity, "layout_split_count": layout_split_count} if line_capacity is not None else {}),
         },

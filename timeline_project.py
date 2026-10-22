@@ -11,7 +11,7 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
-from caption_text import TEXT_STATUSES, normalize_caption_display_text
+from caption_text import TEXT_STATUSES, is_display_normalization
 
 
 V2_SCHEMA_VERSION = 2
@@ -219,7 +219,7 @@ def build_native_v2_project(native_project: dict, words: list[dict]) -> dict:
             raise ValueError(f"native字幕{index}のtext_statusが不正です。")
         if status == "as_transcribed" and display_text != source_text:
             raise ValueError(f"native字幕{index}のas_transcribed表示がsourceと一致しません。")
-        if status == "display_normalized" and display_text != normalize_caption_display_text(source_text):
+        if status == "display_normalized" and not is_display_normalization(source_text, display_text):
             raise ValueError(f"native字幕{index}のdisplay_normalized表示がsourceから導出できません。")
         native_captions.append(
             {
@@ -301,7 +301,7 @@ def validate_timeline_project(project: dict, words: list[dict]) -> list[str]:
                 issues.append(f"字幕{index}のtext_statusが不正です")
             elif text_status == "as_transcribed" and caption.get("display_text") != expected_source:
                 issues.append(f"字幕{index}のas_transcribed表示がsourceと一致しません")
-            elif text_status == "display_normalized" and caption.get("display_text") != normalize_caption_display_text(expected_source):
+            elif text_status == "display_normalized" and not is_display_normalization(expected_source, caption.get("display_text")):
                 issues.append(f"字幕{index}のdisplay_normalized表示がsourceから導出できません")
         try:
             overrides = list(_iter_timing_overrides(caption))

@@ -130,11 +130,11 @@ class CaptionTests(unittest.TestCase):
         real_align = __import__("caption_text").align_caption_word_ownership
         align_calls = {"count": 0}
 
-        def fake_align(captions, words):
+        def fake_align(captions, words, mode="legacy"):
             align_calls["count"] += 1
             if align_calls["count"] == 1:
                 raise ValueError("caption ownership mismatch")
-            return real_align(captions, words)
+            return real_align(captions, words, mode)
 
         align_ownership.side_effect = fake_align
         with tempfile.TemporaryDirectory() as temp_dir:

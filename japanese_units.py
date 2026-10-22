@@ -92,7 +92,16 @@ def bunsetsu_boundaries(text: str) -> tuple[set[int], set[int]] | None:
     return boundaries, morpheme_starts
 
 
-def _merge_segment_words(words: list[dict], max_unit_chars: int) -> list[dict]:
+def _display_length(text: str, hide_punctuation: bool) -> int:
+    """単位の長さ。非表示にする句読点(、。など)は数えない。"""
+    if not hide_punctuation:
+        return len(text)
+    from caption_text import normalize_caption_display_text
+
+    return len(normalize_caption_display_text(text, "hide"))
+
+
+def _merge_segment_words(words: list[dict], max_unit_chars: int, hide_punctuation: bool = False) -> list[dict]:
     texts = [str(word.get("word", "")) for word in words]
     analysis = bunsetsu_boundaries("".join(texts))
     if analysis is None:
@@ -101,7 +110,11 @@ def _merge_segment_words(words: list[dict], max_unit_chars: int) -> list[dict]:
     merged: list[dict] = []
     offset = 0
     for word, text in zip(words, texts):
-        too_long = merged and len(merged[-1]["word"]) + len(text) > max_unit_chars and offset in morpheme_starts
+        too_long = (
+            merged
+            and offset in morpheme_starts
+            and _display_length(merged[-1]["word"] + text, hide_punctuation) > max_unit_chars
+        )
         if merged and offset not in boundaries and not too_long:
             # 文節の途中: 直前の単位へ連結(文字列は連結のみ、時刻は最初のstartと最後のend)。
             unit = merged[-1]
@@ -115,10 +128,12 @@ def _merge_segment_words(words: list[dict], max_unit_chars: int) -> list[dict]:
     return merged
 
 
-def merge_bunsetsu_units(segments: list[dict], max_chars: int | None = None) -> list[dict]:
+def merge_bunsetsu_units(segments: list[dict], max_chars: int | None = None, hide_punctuation: bool = False) -> list[dict]:
     """各セグメントのwordsを文節単位へまとめた新しいリストを返す(入力は変更しない)。
 
-    max_charsは字幕1行の最大文字数。1単位はこれを超えないようにする。
+    max_charsは字幕1行の最大文字数(呼び出し側が有効上限min(maxChars, 1行容量)を渡す)。
+    1単位はこれを超えないよう、形態素の境界で分ける(形態素の途中では分けない)。
+    hide_punctuationが真なら、表示しない句読点は文字数に数えない。
     """
     max_unit_chars = MAX_UNIT_CHARS if not max_chars else max(1, min(MAX_UNIT_CHARS, int(max_chars)))
     result = []
@@ -128,6 +143,6 @@ def merge_bunsetsu_units(segments: list[dict], max_chars: int | None = None) -> 
             result.append(segment)
             continue
         copied = dict(segment)
-        copied["words"] = _merge_segment_words([dict(w) for w in words], max_unit_chars)
+        copied["words"] = _merge_segment_words([dict(w) for w in words], max_unit_chars, hide_punctuation)
         result.append(copied)
     return result

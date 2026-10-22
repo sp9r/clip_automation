@@ -69,6 +69,7 @@ def split_to_fit(
     max_lines: int,
     *,
     is_soft_boundary: Callable[[str], bool] | None = None,
+    soft_flags: Sequence[bool] | None = None,
 ) -> list[int]:
     """単位列を「各ブロックが max_lines 行以内」になる最少ブロックへ分ける。
 
@@ -95,7 +96,10 @@ def split_to_fit(
             if previous is None:
                 continue
             bonus = 0.0
-            if is_soft_boundary is not None and end < count and is_soft_boundary(units[end - 1]):
+            if end < count and (
+                (soft_flags is not None and soft_flags[end - 1])
+                or (soft_flags is None and is_soft_boundary is not None and is_soft_boundary(units[end - 1]))
+            ):
                 bonus = 0.3 * budget * budget
             candidate = (previous[0] + 1, previous[1] + block_width * block_width - bonus, start)
             current = best[end]

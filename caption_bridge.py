@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 from caption import generate_subtitles
-from caption_text import normalize_caption_display_text
+from caption_text import normalize_caption_display_text, resolve_display_mode
 from transcribe import transcribe_video
 
 
@@ -33,8 +33,13 @@ def _segment_words(caption: dict, words: list[dict]) -> list[dict]:
     if not isinstance(start_id, int) or not isinstance(end_id, int):
         return []
     result = []
-    for word in words[start_id : end_id + 1]:
-        text = normalize_caption_display_text(word.get("word", ""))
+    owned = words[start_id : end_id + 1]
+    mode = resolve_display_mode(
+        "".join(str(word.get("word", "")) for word in owned),
+        caption.get("text", caption.get("display_text", "")),
+    )
+    for word in owned:
+        text = normalize_caption_display_text(word.get("word", ""), mode)
         if not text:
             continue
         result.append(

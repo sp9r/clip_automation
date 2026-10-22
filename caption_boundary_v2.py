@@ -272,9 +272,18 @@ def optimize_boundaries(
     min_duration=0.35,
     target_chars=13,
     preferred_breaks=None,
+    length_of=None,
 ):
+    """文字数・時間の制約を満たす字幕境界をDPで選ぶ。
+
+    1語(1単位)だけでmax_chars/max_durationを超える場合は、その単位を単独の
+    字幕にする(超過を許容する。表示側で折り返される)。他の制約は維持する。
+    ``length_of(word_dict)`` で文字数の数え方(非表示にする句読点を除く等)を差し替える。
+    """
     if not words:
         return []
+    if length_of is None:
+        length_of = lambda word: len(str(word.get("word", "")))
     words = assign_word_ids(words)
     preferred_breaks = set(preferred_breaks or ())
     count = len(words)
@@ -286,9 +295,10 @@ def optimize_boundaries(
             continue
         chars = 0
         for end in range(start, count):
-            chars += len(str(words[end].get("word", "")))
+            chars += length_of(words[end])
             duration = float(words[end]["end"]) - float(words[start]["start"])
-            if chars > max_chars or duration > max_duration:
+            # 単独で上限を超える単位(end == start)は、単独字幕として許容する。
+            if end > start and (chars > max_chars or duration > max_duration):
                 break
             # Whisperのpoint/zero-duration語では、表示時間が短くても
             # max_chars/max_durationを満たす完全経路が存在し得る。ここを
@@ -301,7 +311,7 @@ def optimize_boundaries(
                 short_duration_penalty = (min_duration - duration) * 4.0
             # 日本語字幕は短い意味単位を優先する。ただし語尾・助詞・
             # 活用途中の境界は上のboundary scoreで十分強く抑制する。
-            length_cost = abs(chars - min(target_chars, max_chars)) * 0.22
+            length_cost = abs(min(chars, max_chars) - min(target_chars, max_chars)) * 0.22
             cost = (
                 best[start]
                 + length_cost
@@ -315,14 +325,14 @@ def optimize_boundaries(
             if end in preferred_breaks:
                 # Ollamaは意味境界の候補を出すが、単語途中・助詞直後を
                 # 盲目的に採用せず、最終判断はWhisper語列の規則とDPに任せる。
-                cost -= 0.4
+                cost -= 0.6
             if cost < best[end + 1]:
                 best[end + 1] = cost
                 previous[end + 1] = start
     if previous[count] is None:
         raise ValueError(
             "字幕制約を満たす境界経路を生成できません。"
-            "単語自体がmax_charsを超えるか、max_durationが短すぎます。"
+            "字幕境界の探索が終端へ到達しませんでした。"
         )
     breaks = []
     cursor = count
@@ -345,7 +355,7 @@ def optimize_boundaries(
                 continue
             next_end = breaks[position + 1]
             combined_chars = sum(
-                len(str(words[index].get("word", "")))
+                length_of(words[index])
                 for index in range(previous_break + 1, next_end + 1)
             )
             combined_duration = float(words[next_end]["end"]) - float(words[previous_break + 1]["start"])

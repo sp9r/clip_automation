@@ -20,7 +20,7 @@ from edit_project import (
     map_timeline_interval_to_sequence,
     require_valid_edit_project,
 )
-from caption_text import normalize_caption_display_text
+from caption_text import normalize_caption_display_text, resolve_display_mode
 from timeline_project import _effective_word_timing, validate_timeline_project, validate_transcript_words
 
 
@@ -243,6 +243,11 @@ def _caption_word_entries(
         )
         return None
     text_status = caption.get("text_status")
+    # 句読点の表示設定(旧仕様/非表示)は、字幕の表示文字列がsourceからどの規則で導出できるかで決まる。
+    display_mode = resolve_display_mode(
+        "".join(str(word.get("text", word.get("word", ""))) for word in run_words),
+        caption.get("display_text", caption.get("text", "")),
+    )
     word_ids: set[str] = set()
     previous_end: float | None = None
     for word in run_words:
@@ -269,7 +274,7 @@ def _caption_word_entries(
         previous_end = sequence_end
         raw_text = str(word.get("text", word.get("word", "")))
         if text_status == "display_normalized":
-            display_word_text = normalize_caption_display_text(raw_text)
+            display_word_text = normalize_caption_display_text(raw_text, display_mode)
         elif text_status == "as_transcribed":
             display_word_text = raw_text
         else:
@@ -442,7 +447,10 @@ def _caption_entries(
             if text_status == "as_transcribed":
                 display_text = source_text
             elif text_status == "display_normalized":
-                display_text = normalize_caption_display_text(source_text)
+                display_text = normalize_caption_display_text(
+                    source_text,
+                    resolve_display_mode(source_text, caption.get("display_text", caption.get("text", ""))),
+                )
             elif kept_word_count < caption_word_count or len(runs) > 1:
                 display_text = source_text
             else:
