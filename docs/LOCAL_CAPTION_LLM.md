@@ -42,4 +42,16 @@ OpenAI互換通信はloopback URLだけを許可し、リダイレクトを拒�
 
 `status=available`はAPI到達とモデル広告を表す。GPU配置やVRAM量はこのAPIで測定できないため、`acceleration=unmeasured`と記録する。
 
-検証は`tests/test_caption_llm.py`（認証、payload、loopback制限、秘密を含む例外の抑止、旧Ollama互換、GPU交代、読み込み失敗時の即fallback、言語別Whisperモデル）。
+設定項目:
+
+- `base_url`: `http://127.0.0.1:8089/v1` 等、loopback の OpenAI 互換 endpoint
+- `model`: 使用モデル名（例: `qwen3.6-35b`）
+- `api_key_file`: ローカル API キーファイルのパス（Git へ含めない）
+- `writer_thinking` (`SPECTRA_CAPTION_LLM_WRITER_THINKING`):
+  - 既定 (`always` / `true`): 全バッチで思考モード (`enable_thinking=True`)
+  - `off` (`false` / `fast`): 全バッチで非思考 JSON モード (`enable_thinking=False`)
+  - `hybrid`: 高速な非思考 JSON モードを先に実行し、構文/検証エラーが出たバッチだけ思考モードで再試行
+  - `auto`: `thinking_auto_max_words`（`SPECTRA_CAPTION_LLM_THINKING_AUTO_MAX_WORDS`、既定 `120` 語）以下の短い動画は全バッチ思考あり、長尺は自動で `hybrid` に切替
+- `writer_style` (`SPECTRA_CAPTION_LLM_WRITER_STYLE`): `correct`（既定、フィラー除去＋同音異義補正）または `clean`
+
+検証は`tests/test_caption_llm.py`（認証、payload、loopback制限、秘密を含む例外の抑止、旧Ollama互換、GPU交代、読み込み失敗時の即fallback、言語別Whisperモデル、writer_thinking各モード）。

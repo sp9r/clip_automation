@@ -11,7 +11,8 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_TOKENS = 4096
 MAX_THINKING_TOKENS = 24000
 CONFIG_FILE = Path(__file__).with_name("caption_llm.local.json")
-_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE", "writer_thinking": "SPECTRA_CAPTION_LLM_WRITER_THINKING", "writer_style": "SPECTRA_CAPTION_LLM_WRITER_STYLE"}
+_ENV_KEYS = {"base_url": "SPECTRA_CAPTION_LLM_BASE_URL", "model": "SPECTRA_CAPTION_LLM_MODEL", "api_key_file": "SPECTRA_CAPTION_LLM_API_KEY_FILE", "writer_thinking": "SPECTRA_CAPTION_LLM_WRITER_THINKING", "writer_style": "SPECTRA_CAPTION_LLM_WRITER_STYLE", "thinking_auto_max_words": "SPECTRA_CAPTION_LLM_THINKING_AUTO_MAX_WORDS"}
+DEFAULT_THINKING_AUTO_MAX_WORDS = 120
 # Set when the model failed to load, so later batches fall back immediately.
 _unavailable = False
 
@@ -105,10 +106,33 @@ def writer_style() -> str:
     return value if value in {"correct", "clean"} else "correct"
 
 
+def writer_thinking_mode() -> str:
+    """Return writer thinking mode: 'always' (default), 'off', 'hybrid', or 'auto'."""
+    value = (_setting("writer_thinking") if "writer_thinking" in _ENV_KEYS else "").strip().lower()
+    if value in {"0", "false", "no", "off", "fast"}:
+        return "off"
+    if value in {"hybrid", "fallback", "retry"}:
+        return "hybrid"
+    if value == "auto":
+        return "auto"
+    return "always"
+
+
+def writer_thinking_auto_max_words() -> int:
+    """Maximum word count using full thinking before switching to hybrid in 'auto' mode."""
+    raw = (_setting("thinking_auto_max_words") if "thinking_auto_max_words" in _ENV_KEYS else "").strip()
+    if not raw:
+        return DEFAULT_THINKING_AUTO_MAX_WORDS
+    try:
+        parsed = int(raw)
+        return max(1, parsed)
+    except ValueError:
+        return DEFAULT_THINKING_AUTO_MAX_WORDS
+
+
 def writer_thinking() -> bool:
     """字幕ライターで思考ありを使うか（既定: 使う）。"""
-    value = _setting("writer_thinking") if "writer_thinking" in _ENV_KEYS else ""
-    return value.lower() not in {"0", "false", "no", "off"}
+    return writer_thinking_mode() != "off"
 
 
 def generate(prompt: str, model: str, timeout: int, *, thinking: bool = False) -> str:

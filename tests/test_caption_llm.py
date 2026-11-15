@@ -206,8 +206,33 @@ class CaptionLocalLlmTests(unittest.TestCase):
         self.assertNotIn("response_format", payload)
         self.assertGreater(payload["max_tokens"], caption_llm.MAX_OUTPUT_TOKENS)
         self.assertTrue(caption_llm.writer_thinking())
+        self.assertEqual(caption_llm.writer_thinking_mode(), "always")
         with patch.dict(os.environ, {"SPECTRA_CAPTION_LLM_WRITER_THINKING": "false"}):
             self.assertFalse(caption_llm.writer_thinking())
+            self.assertEqual(caption_llm.writer_thinking_mode(), "off")
+        with patch.dict(os.environ, {"SPECTRA_CAPTION_LLM_WRITER_THINKING": "hybrid"}):
+            self.assertTrue(caption_llm.writer_thinking())
+            self.assertEqual(caption_llm.writer_thinking_mode(), "hybrid")
+        with patch.dict(os.environ, {"SPECTRA_CAPTION_LLM_WRITER_THINKING": "auto", "SPECTRA_CAPTION_LLM_THINKING_AUTO_MAX_WORDS": "4"}):
+            self.assertEqual(caption_llm.writer_thinking_mode(), "auto")
+            self.assertEqual(caption_llm.writer_thinking_auto_max_words(), 4)
+            short_path = Path(self.temporary.name) / "short.json"
+            short_words = [{"word": "あ", "start": 0.0, "end": 0.2}, {"word": "い", "start": 0.2, "end": 0.4}]
+            short_path.write_text(json.dumps([{"start": 0, "end": 0.4, "text": "あい", "words": short_words}]), encoding="utf-8")
+            with patch("caption_llm._open_request", side_effect=[self.response({"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"c": [[0, 1, "あい"]]}, ensure_ascii=False)}}]}), self.response({"data": [{"id": "qwen3.6-35b"}]})]) as opened:
+                res = caption.generate_subtitles(str(short_path), str(Path(self.temporary.name) / "short.srt"))
+            self.assertEqual(res["method"], "llm")
+            short_payload = next(json.loads(c.args[0].data) for c in opened.call_args_list if c.args[0].data)
+            self.assertTrue(short_payload["chat_template_kwargs"]["enable_thinking"])
+            long_path = Path(self.temporary.name) / "long.json"
+            long_words = [{"word": f"語{i}", "start": i * 0.2, "end": i * 0.2 + 0.15} for i in range(6)]
+            long_path.write_text(json.dumps([{"start": 0, "end": 1.2, "text": "語0語1語2語3語4語5", "words": long_words}]), encoding="utf-8")
+            answer_fast = json.dumps({"c": [[0, 5, "語0語1語2語3語4語5"]]}, ensure_ascii=False)
+            with patch("caption_llm._open_request", side_effect=[self.response({"choices": [{"finish_reason": "stop", "message": {"content": answer_fast}}]}), self.response({"data": [{"id": "qwen3.6-35b"}]})]) as opened:
+                res = caption.generate_subtitles(str(long_path), str(Path(self.temporary.name) / "long.srt"))
+            self.assertEqual(res["method"], "llm")
+            long_payload = next(json.loads(c.args[0].data) for c in opened.call_args_list if c.args[0].data)
+            self.assertFalse(long_payload["chat_template_kwargs"]["enable_thinking"])
 
 
 if __name__ == "__main__":

@@ -1086,14 +1086,29 @@ def generate_subtitles(
                 start = end + 1
             return ranges
 
-        # 思考ありは区切りとフィラーの判断がはっきり良い（2026-10-22の比較）。時間は長くかかる。
-        thinking = caption_llm.writer_thinking()
+        # always: 全バッチ思考あり。hybrid: 高速な思考なしを先に試し、問題があるバッチだけ思考ありへ上げる。
+        # auto: 短い動画だけ全バッチ思考あり、長尺は hybrid に切り替える。
+        thinking_mode = caption_llm.writer_thinking_mode()
+        use_hybrid = thinking_mode == "hybrid" or (
+            thinking_mode == "auto" and len(words) > caption_llm.writer_thinking_auto_max_words()
+        )
+        always_thinking = thinking_mode == "always" or (
+            thinking_mode == "auto" and len(words) <= caption_llm.writer_thinking_auto_max_words()
+        )
         try:
             written, fallback_batches = write_captions(
                 words,
-                generate=lambda prompt, request_timeout: caption_llm.generate(prompt, model, max(timeout, request_timeout), thinking=thinking),
-                batch_size=40 if thinking else 70,
-                seconds_per_unit=40.0 if thinking else 6.0,
+                generate=lambda prompt, request_timeout: caption_llm.generate(
+                    prompt, model, max(timeout, request_timeout), thinking=always_thinking
+                ),
+                batch_size=40 if always_thinking else 70,
+                seconds_per_unit=40.0 if always_thinking else 6.0,
+                escalate_generate=(
+                    (lambda prompt, request_timeout: caption_llm.generate(prompt, model, max(timeout, request_timeout), thinking=True))
+                    if use_hybrid
+                    else None
+                ),
+                escalate_seconds_per_unit=40.0 if use_hybrid else None,
                 progress=progress_callback,
                 style=caption_llm.writer_style(),
                 topic=topic,

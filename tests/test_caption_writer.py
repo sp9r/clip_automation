@@ -115,6 +115,61 @@ class CaptionWriterTests(unittest.TestCase):
         self.assertEqual(writer_text_status("えー、今日は", "今日は"), "ai_cleaned")
         self.assertEqual(writer_text_status("監視は", "看守は"), "ai_corrected")
 
+    def test_hybrid_mode_skips_thinking_when_fast_pass_is_clean(self):
+        words = _words(["えー、", "今日は", "晴れ。"])
+        fast_calls = []
+        think_calls = []
+
+        def fast(prompt, timeout):
+            fast_calls.append(timeout)
+            return json.dumps({"c": [[0, 2, "今日は晴れ"]]}, ensure_ascii=False)
+
+        def think(prompt, timeout):
+            think_calls.append(timeout)
+            return json.dumps({"c": [[0, 2, "今日は晴れ"]]}, ensure_ascii=False)
+
+        captions, fallback = write_captions(
+            words,
+            generate=fast,
+            escalate_generate=think,
+            escalate_seconds_per_unit=40.0,
+            max_chars=12,
+            max_lines=1,
+            line_capacity=12,
+            hide_punctuation=True,
+            fallback=_rule,
+        )
+        self.assertEqual((fallback, len(fast_calls), len(think_calls)), (0, 1, 0))
+        self.assertEqual([c["text"] for c in captions], ["今日は晴れ"])
+
+    def test_hybrid_mode_escalates_problematic_batch_to_thinking(self):
+        words = _words(["監視", "は", "晴れ。"])
+        fast_calls = []
+        think_calls = []
+
+        def fast(prompt, timeout):
+            fast_calls.append(timeout)
+            return "not json"
+
+        def think(prompt, timeout):
+            think_calls.append(timeout)
+            return json.dumps({"c": [[0, 2, "看守は晴れ"]]}, ensure_ascii=False)
+
+        captions, fallback = write_captions(
+            words,
+            generate=fast,
+            escalate_generate=think,
+            escalate_seconds_per_unit=40.0,
+            max_chars=12,
+            max_lines=1,
+            line_capacity=12,
+            hide_punctuation=True,
+            fallback=_rule,
+        )
+        self.assertEqual((fallback, len(fast_calls), len(think_calls)), (0, 1, 1))
+        self.assertGreater(think_calls[0], fast_calls[0])
+        self.assertEqual([c["text"] for c in captions], ["看守は晴れ"])
+
 
 if __name__ == "__main__":
     unittest.main()

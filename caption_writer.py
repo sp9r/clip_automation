@@ -441,6 +441,8 @@ def write_captions(
     style: str = "correct",
     glossary: list[str] | None = None,
     topic: str = "",
+    escalate_generate: Callable[[str, int], str] | None = None,
+    escalate_seconds_per_unit: float | None = None,
 ) -> tuple[list[dict], int]:
     """字幕を書き、(字幕, LLMが失敗してルール方式にしたバッチ数) を返す。
 
@@ -463,7 +465,15 @@ def write_captions(
         units = [str(word["word"]) for word in batch]
         feedback = ""
         accepted: list[tuple[int, int, str]] | None = None
+        fast_candidate: tuple[list[tuple[int, int, str]], list[tuple[int, str]]] | None = None
         for _attempt in range(MAX_ATTEMPTS):
+            escalating = escalate_generate is not None and _attempt > 0
+            active_generate = escalate_generate if escalating else generate
+            unit_seconds = (
+                escalate_seconds_per_unit
+                if escalating and escalate_seconds_per_unit is not None
+                else seconds_per_unit
+            )
             prompt = build_writer_prompt(
                 units,
                 batch_start,
@@ -477,9 +487,9 @@ def write_captions(
                 glossary=glossary,
                 topic=topic,
             )
-            timeout = int(120 + seconds_per_unit * len(units))
+            timeout = int(120 + unit_seconds * len(units))
             try:
-                parsed = _parse_response(generate(prompt, timeout), batch_start, batch_end - 1)
+                parsed = _parse_response(active_generate(prompt, timeout), batch_start, batch_end - 1)
                 if style == "correct":
                     parsed = [
                         (start, end, tidy_spaces((text.translate(_HIDDEN_PUNCTUATION) if hide_punctuation else text).translate(_FULL_WIDTH_MARKS)))
@@ -489,6 +499,23 @@ def write_captions(
             except (CaptionWriterError, json.JSONDecodeError) as exc:
                 parsed, problems = None, [(-1, str(exc))]
             last_attempt = _attempt == MAX_ATTEMPTS - 1
+            if parsed is not None and not problems:
+                accepted = [
+                    piece
+                    for start, end, text in parsed
+                    for piece in _split_long(start, end, text, words, max_chars=max_chars, line_capacity=line_capacity, max_lines=max_lines, allow_punctuation=hide_punctuation)
+                ]
+                break
+            if escalate_generate is not None and not last_attempt:
+                if parsed is not None:
+                    fast_candidate = (parsed, problems)
+                feedback = "\n".join(message for _, message in problems[:8])
+                log(f"字幕ライター: 単語{batch_start}〜{batch_end - 1}の答えに問題があるため思考モードで再試行します（{len(problems)}件）")
+                continue
+            if last_attempt and fast_candidate is not None:
+                prev_parsed, prev_problems = fast_candidate
+                if parsed is None or len(prev_problems) < len(problems):
+                    parsed, problems = prev_parsed, prev_problems
             if parsed is not None and (not problems or len(problems) <= 2 or last_attempt):
                 # 不合格の字幕だけは元の言葉（句読点だけ除く）にし、区切りはLLMの答えを使う。
                 bad = {position for position, _ in problems}
