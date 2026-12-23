@@ -1,3 +1,4 @@
+import os
 import io
 import json
 import ast
@@ -18,6 +19,9 @@ from spectra_caption_worker import (
     run_worker,
 )
 from transcribe import WhisperAccelerationError
+
+# このPCのcaption_llm.local.jsonが有効だと、モックを通らず実際のローカルLLMへ接続してしまう。
+os.environ["SPECTRA_CAPTION_LLM_DISABLE_LOCAL_CONFIG"] = "1"
 
 
 def request(media_path: str, *, mode: str = "auto") -> dict:

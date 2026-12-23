@@ -9,7 +9,7 @@ from typing import Any, Sequence
 
 from planning_pipeline import PlanningRunResult, run_planning
 from planning_manifest import load_manifest as load_planning_manifest
-from job_control import raise_if_cancelled
+from job_control import PipelineCancelled, raise_if_cancelled
 from render_manifest import (
     load_manifest,
     new_render_manifest,

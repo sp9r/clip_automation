@@ -1,5 +1,6 @@
 """1語(1単位)で上限を超える字幕と、句読点の表示設定のテスト。"""
 
+import os
 import json
 import tempfile
 import unittest
@@ -16,6 +17,9 @@ from caption_text import (
 )
 from japanese_units import merge_bunsetsu_units
 from spectra_caption_resegment import resegment
+
+# このPCのcaption_llm.local.jsonが有効だと、モックを通らず実際のローカルLLMへ接続してしまう。
+os.environ["SPECTRA_CAPTION_LLM_DISABLE_LOCAL_CONFIG"] = "1"
 
 # 実際の実行(max_chars 12 / 1行 / 容量12)で13文字になり、全体をfailsafeへ落としていた単位。
 UNITS = [

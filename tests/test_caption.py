@@ -1,3 +1,4 @@
+import os
 import json
 import tempfile
 import unittest
@@ -5,6 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from caption import generate_subtitles
+
+# このPCのcaption_llm.local.jsonが有効だと、モックを通らず実際のローカルLLMへ接続してしまう。
+os.environ["SPECTRA_CAPTION_LLM_DISABLE_LOCAL_CONFIG"] = "1"
 
 
 def _sample_segments():

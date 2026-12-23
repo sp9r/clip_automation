@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from job_control import PipelineCancelled
 from planning_manifest import new_manifest, record_stage, write_manifest
 from render_manifest import load_manifest
 from render_pipeline import render_planning_outputs
@@ -98,6 +99,29 @@ class Phase5RenderTests(unittest.TestCase):
         self.assertEqual(manifest["clips"][1]["state"], "failed")
         self.assertTrue((self.root / "clips" / "clip_000001" / "automation" / "rendered.mp4").is_file())
         self.assertTrue((self.root / "clips" / "clip_000003" / "automation" / "rendered.mp4").is_file())
+
+    def test_unexpected_renderer_exception_does_not_stop_later_clips(self):
+        self._write_planning_manifest()
+        runner = self._runner()
+        original = runner.render
+
+        def render(invocation, *args, **kwargs):
+            if invocation.clip_id == "clip_000002":
+                raise OSError("disk error")
+            return original(invocation, *args, **kwargs)
+
+        with patch.object(runner, "render", side_effect=render):
+            result = render_planning_outputs(self.root, runner=runner)
+        self.assertEqual(result.manifest["summary"], {"total": 3, "completed": 2, "failed": 1, "skipped": 0})
+        self.assertIn("disk error", result.manifest["clips"][1]["error"])
+
+    def test_cancellation_during_render_propagates(self):
+        self._write_planning_manifest()
+        runner = self._runner()
+        with patch.object(runner, "render", side_effect=PipelineCancelled("stopped")) as render:
+            with self.assertRaises(PipelineCancelled):
+                render_planning_outputs(self.root, runner=runner)
+        self.assertEqual(render.call_count, 1)
 
     def test_exit_zero_missing_or_zero_output_and_invalid_stdout_fail(self):
         for behavior in (

@@ -1,9 +1,13 @@
+import os
 import io
 import json
 import unittest
 from unittest.mock import patch
 
 import caption
+
+# このPCのcaption_llm.local.jsonが有効だと、モックを通らず実際のローカルLLMへ接続してしまう。
+os.environ["SPECTRA_CAPTION_LLM_DISABLE_LOCAL_CONFIG"] = "1"
 
 
 class CaptionRuntimeTests(unittest.TestCase):
